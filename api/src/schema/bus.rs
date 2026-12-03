@@ -244,9 +244,8 @@ impl BusQuery {
                 LEFT JOIN fetch_schedules poll_schedule
                     ON poll_schedule.endpoint = 'nta_realtime'
                 WHERE feed.is_active
-                  -- stop_id equality can use bus_stop_live_stop. coalescing
-                  -- with the timetable forced a scan of every live row, and
-                  -- the live table currently has no null stop ids.
+                  -- the collector fills missing stop ids from the timetable on
+                  -- write so this equality can use bus_stop_live_stop.
                   AND update.stop_id = $1
                   AND UPPER(freshness.schedule_relationship) NOT IN (
                         'CANCELED', 'CANCELLED', 'DELETED'

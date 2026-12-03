@@ -2541,14 +2541,19 @@ class NtaBusDaemon:
                     EXCLUDED.source_timestamp, bus_stop_updates.source_timestamp
                 )"""
 
-        live_statement = """INSERT INTO bus_stop_live
+        live_statement = """WITH timetable_stop AS (
+            SELECT stop_id FROM bus_stop_times
+            WHERE feed_version_id = %s AND trip_id = %s AND stop_sequence = %s
+        )
+            INSERT INTO bus_stop_live
             (feed_version_id, entity_id, trip_id, route_id, service_date,
              vehicle_id, trip_instance_key, stop_id, stop_sequence,
              schedule_relationship, arrival_time, departure_time,
              arrival_delay_seconds, departure_delay_seconds, update_hash,
              source_timestamp, fetched_at, last_seen_at, stop_key)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s,
+                    COALESCE(%s, (SELECT stop_id FROM timetable_stop)),
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (feed_version_id, trip_instance_key, stop_key)
             DO UPDATE SET
                 entity_id = EXCLUDED.entity_id,
@@ -2652,7 +2657,13 @@ class NtaBusDaemon:
                                 await cursor.executemany(update_statement, batch)
 
                         live_rows = [
-                            (*row, update.stop_key)
+                            (
+                                feed_version_id,
+                                update.trip_id,
+                                update.stop_sequence,
+                                *row,
+                                update.stop_key,
+                            )
                             for update, row in zip(changed, rows)
                         ]
                         for batch in _chunks(live_rows, INSERT_BATCH_ROWS):
