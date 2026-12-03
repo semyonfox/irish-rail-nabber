@@ -198,7 +198,7 @@ fn hash_identity(ip: &str) -> String {
     let salt = env::var("API_RATE_LIMIT_IP_SALT").unwrap_or_else(|_| "rail-salt".to_string());
     hasher.update(salt.as_bytes());
     hasher.update(ip.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 fn next_window_reset_unix_ts() -> i64 {
