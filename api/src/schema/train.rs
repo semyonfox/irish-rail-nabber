@@ -4,28 +4,27 @@ use sqlx::PgPool;
 
 use super::bounds::{clamp_i32, TRAIN_HISTORY_HOURS};
 use super::rail_cutoff;
-use super::sql::{irish_coordinates, latest_rows, zero_coordinates};
+use super::sql::{irish_coordinates, zero_coordinates};
 use super::types::{RouteSegment, TrainMovement, TrainPosition};
 use crate::models::{RouteSegmentRow, TrainMovementRow, TrainPositionRow};
 
 macro_rules! live_trains_sql {
     ($filter:literal) => {
-        latest_rows!(
-            "train_code",
-            "fetched_at",
-            concat!(
-                "train_code, train_date,
+        concat!(
+            "SELECT DISTINCT ON (train_code)
+                train_code, train_date,
                 CASE WHEN ",
-                zero_coordinates!(),
-                " THEN NULL ELSE latitude END AS latitude,
+            zero_coordinates!(),
+            " THEN NULL ELSE latitude END AS latitude,
                 CASE WHEN ",
-                zero_coordinates!(),
-                " THEN NULL ELSE longitude END AS longitude,
+            zero_coordinates!(),
+            " THEN NULL ELSE longitude END AS longitude,
                 train_status, direction, train_type, fetched_at
              FROM train_snapshots
              WHERE ",
-                $filter
-            )
+            $filter,
+            "
+             ORDER BY train_code, fetched_at DESC"
         )
     };
 }
@@ -62,10 +61,9 @@ impl TrainQuery {
             })
             .transpose()?;
 
-        let rows = sqlx::query_as::<_, TrainMovementRow>(latest_rows!(
-            "location_order",
-            "fetched_at",
-            "train_code, train_date, location_code, location_full_name,
+        let rows = sqlx::query_as::<_, TrainMovementRow>(
+            "SELECT DISTINCT ON (location_order)
+                train_code, train_date, location_code, location_full_name,
                 location_order, location_type, train_origin, train_destination,
                 scheduled_arrival, scheduled_departure,
                 expected_arrival, expected_departure,
@@ -89,8 +87,9 @@ impl TrainQuery {
                 AND location_type <> 'T'
                 AND EXISTS (
                     SELECT 1 FROM stations s WHERE s.station_code = location_code
-                )"
-        ))
+                )
+             ORDER BY location_order, fetched_at DESC",
+        )
         .bind(&train_code)
         .bind(date)
         .bind(rail_cutoff(Duration::minutes(2)))
@@ -143,17 +142,14 @@ impl TrainQuery {
 
         let rows = sqlx::query_as::<_, RouteSegmentRow>(concat!(
             "WITH latest_stops AS (
-                    ",
-            latest_rows!(
-                "train_code, train_date, location_order",
-                "fetched_at",
-                "train_code, train_date, location_order, location_code, fetched_at
-                    FROM train_movements
-                    WHERE fetched_at > $1
-                        AND location_type <> 'T'
-                        AND location_code IS NOT NULL"
-            ),
-            "\n),
+                SELECT DISTINCT ON (train_code, train_date, location_order)
+                    train_code, train_date, location_order, location_code, fetched_at
+                FROM train_movements
+                WHERE fetched_at > $1
+                    AND location_type <> 'T'
+                    AND location_code IS NOT NULL
+                ORDER BY train_code, train_date, location_order, fetched_at DESC
+             ),
              transitions AS (
                 SELECT
                     train_code,

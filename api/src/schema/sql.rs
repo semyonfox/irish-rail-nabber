@@ -1,19 +1,3 @@
-macro_rules! latest_rows {
-    ($keys:literal, $fetched_at:literal, $query:expr) => {
-        concat!(
-            "SELECT DISTINCT ON (",
-            $keys,
-            ") ",
-            $query,
-            "\nORDER BY ",
-            $keys,
-            ", ",
-            $fetched_at,
-            " DESC"
-        )
-    };
-}
-
 macro_rules! irish_coordinates {
     ($latitude:literal, $longitude:literal) => {
         concat!(
@@ -34,12 +18,6 @@ macro_rules! zero_coordinates {
 macro_rules! null_if_midnight {
     ($column:literal) => {
         concat!("NULLIF(", $column, ", TIME '00:00')")
-    };
-}
-
-macro_rules! trim_to_null {
-    ($column:literal) => {
-        concat!("NULLIF(BTRIM(", $column, "), '')")
     };
 }
 
@@ -107,6 +85,6 @@ macro_rules! country_board_delay_outlier {
 
 pub(super) use {
     country_board_delay_outlier, delay_exceeds_twelve_hours, early_delay_threshold,
-    irish_coordinates, latest_rows, null_if_midnight, scheduled_time, timetable_delay_outlier,
-    timetable_early_outlier, trim_to_null, zero_coordinates,
+    irish_coordinates, null_if_midnight, scheduled_time, timetable_delay_outlier,
+    timetable_early_outlier, zero_coordinates,
 };

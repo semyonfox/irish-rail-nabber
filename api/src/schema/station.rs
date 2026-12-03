@@ -6,7 +6,7 @@ use super::bounds::{clamp_i32, STATION_BOARD_LIMIT};
 use super::rail_cutoff;
 use super::sql::{
     country_board_delay_outlier, delay_exceeds_twelve_hours, early_delay_threshold,
-    irish_coordinates, latest_rows, null_if_midnight, timetable_early_outlier, trim_to_null,
+    irish_coordinates, null_if_midnight, timetable_early_outlier,
 };
 use super::types::{CountryBoardEvent, Station, StationEvent};
 use crate::models::CountryBoardEventRow;
@@ -93,36 +93,27 @@ impl StationQuery {
         // send it to a SkipScan over every train's index entries (266 ms)
         let rows = sqlx::query_as::<_, StationEventRow>(concat!(
             "WITH recent AS MATERIALIZED (
-                    SELECT * FROM station_events
-                    WHERE station_code = $1 AND fetched_at > $3
-                 )
-                 ",
-            latest_rows!(
-                "train_code",
-                "fetched_at",
-                concat!(
-                    "train_code, station_code, train_date, origin, destination, train_type,
-                    direction, ",
-                    trim_to_null!("status"),
-                    " AS status, scheduled_arrival, scheduled_departure,
-                    expected_arrival, expected_departure,
-                    CASE
-                        WHEN ",
-                    delay_exceeds_twelve_hours!("late_minutes"),
-                    " THEN NULL
-                        WHEN ",
-                    timetable_early_outlier!(),
-                    " THEN NULL
-                        ELSE late_minutes
-                    END AS late_minutes,
-                    ",
-                    trim_to_null!("last_location"),
-                    " AS last_location,
-                    due_in, fetched_at
-                 FROM recent"
-                )
-            ),
-            "\nLIMIT $2"
+                SELECT * FROM station_events
+                WHERE station_code = $1 AND fetched_at > $3
+             )
+             SELECT DISTINCT ON (train_code)
+                train_code, station_code, train_date, origin, destination, train_type,
+                direction, NULLIF(BTRIM(status), '') AS status, scheduled_arrival, scheduled_departure,
+                expected_arrival, expected_departure,
+                CASE
+                    WHEN ",
+            delay_exceeds_twelve_hours!("late_minutes"),
+            " THEN NULL
+                    WHEN ",
+            timetable_early_outlier!(),
+            " THEN NULL
+                    ELSE late_minutes
+                END AS late_minutes,
+                NULLIF(BTRIM(last_location), '') AS last_location,
+                due_in, fetched_at
+             FROM recent
+             ORDER BY train_code, fetched_at DESC
+             LIMIT $2"
         ))
         .bind(station_code.trim().to_uppercase())
         .bind(bounded_limit as i64)
@@ -159,17 +150,16 @@ pub(crate) async fn fetch_country_board(
     sqlx::query_as::<_, CountryBoardEventRow>(
         concat!(
             "WITH latest AS (
-                ",
-            latest_rows!("se.train_code, se.station_code, se.train_date", "se.fetched_at", concat!(
-                "se.train_code,
+                SELECT DISTINCT ON (se.train_code, se.station_code, se.train_date)
+                    se.train_code,
                     se.station_code,
                     s.station_desc,
                     se.train_date,
-                    ", trim_to_null!("se.origin"), " AS origin,
-                    ", trim_to_null!("se.destination"), " AS destination,
-                    ", trim_to_null!("se.train_type"), " AS train_type,
-                    ", trim_to_null!("se.direction"), " AS direction,
-                    ", trim_to_null!("se.status"), " AS status,
+                    NULLIF(BTRIM(se.origin), '') AS origin,
+                    NULLIF(BTRIM(se.destination), '') AS destination,
+                    NULLIF(BTRIM(se.train_type), '') AS train_type,
+                    NULLIF(BTRIM(se.direction), '') AS direction,
+                    NULLIF(BTRIM(se.status), '') AS status,
                     ", null_if_midnight!("se.scheduled_arrival"), " AS scheduled_arrival,
                     ", null_if_midnight!("se.scheduled_departure"), " AS scheduled_departure,
                     ", null_if_midnight!("se.expected_arrival"), " AS expected_arrival,
@@ -178,7 +168,7 @@ pub(crate) async fn fetch_country_board(
                         WHEN ", country_board_delay_outlier!(), " THEN NULL
                         ELSE se.late_minutes
                     END AS late_minutes,
-                    ", trim_to_null!("se.last_location"), " AS last_location,
+                    NULLIF(BTRIM(se.last_location), '') AS last_location,
                     se.due_in,
                     se.fetched_at
                 FROM station_events se
@@ -186,9 +176,9 @@ pub(crate) async fn fetch_country_board(
                 WHERE se.fetched_at > $1
                     AND (se.due_in IS NULL OR se.due_in >= -5)
                     AND (se.late_minutes IS NULL OR se.late_minutes >= ", early_delay_threshold!(), ")
-                    AND COALESCE(se.expected_departure, se.expected_arrival, se.scheduled_departure, se.scheduled_arrival) IS NOT NULL"
-            )),
-            "\n)
+                    AND COALESCE(se.expected_departure, se.expected_arrival, se.scheduled_departure, se.scheduled_arrival) IS NOT NULL
+                ORDER BY se.train_code, se.station_code, se.train_date, se.fetched_at DESC
+            )
             SELECT
                 train_code,
                 station_code,

@@ -6,7 +6,7 @@ use super::bounds::{
     clamp_i32, ANALYTICS_HOURS, ROUTE_RELIABILITY_HOURS, ROUTE_RELIABILITY_MIN_TRAINS,
     STATION_DELAY_STATS_LIMIT,
 };
-use super::sql::{latest_rows, timetable_delay_outlier};
+use super::sql::timetable_delay_outlier;
 use super::types::*;
 use crate::models::AuthUser;
 use crate::models::{DelayHistoryRow, FetchHistoryRow, HourlyDelayRow};
@@ -154,15 +154,14 @@ impl AnalyticsQuery {
             let rows = sqlx::query_as::<_, StationDelayStatsRow>(
             concat!(
                 "WITH recent AS (
-                    ",
-                    latest_rows!("train_code, station_code", "fetched_at", concat!(
-                        "train_code, station_code, late_minutes
+                    SELECT DISTINCT ON (train_code, station_code)
+                        train_code, station_code, late_minutes
                     FROM station_events
                     WHERE fetched_at > NOW() - make_interval(hours => $1)
                         AND late_minutes IS NOT NULL
-                        AND NOT (", timetable_delay_outlier!(), ")"
-                    )),
-                    "\n)
+                        AND NOT (", timetable_delay_outlier!(), ")
+                    ORDER BY train_code, station_code, fetched_at DESC
+                )
                 SELECT
                     r.station_code,
                     s.station_desc,
@@ -210,23 +209,20 @@ impl AnalyticsQuery {
             let row = sqlx::query_as::<_, NetworkSummaryRow>(
             concat!(
                 "WITH active AS (
-                    ",
-                    latest_rows!("train_code", "fetched_at",
-                        "train_code, fetched_at
-                         FROM train_snapshots
-                         WHERE fetched_at > NOW() - INTERVAL '2 minutes'"
-                    ),
-                    "\n),
+                    SELECT DISTINCT ON (train_code) train_code, fetched_at
+                    FROM train_snapshots
+                    WHERE fetched_at > NOW() - INTERVAL '2 minutes'
+                    ORDER BY train_code, fetched_at DESC
+                ),
                 delays AS (
-                    ",
-                    latest_rows!("train_code, station_code", "fetched_at", concat!(
-                        "late_minutes
+                    SELECT DISTINCT ON (train_code, station_code)
+                        late_minutes
                     FROM station_events
                     WHERE fetched_at > NOW() - INTERVAL '1 hour'
                         AND late_minutes IS NOT NULL
-                        AND NOT (", timetable_delay_outlier!(), ")"
-                    )),
-                    "\n)
+                        AND NOT (", timetable_delay_outlier!(), ")
+                    ORDER BY train_code, station_code, fetched_at DESC
+                )
                 SELECT
                     (SELECT COUNT(*) FROM active)::int8 AS active_trains,
                     (SELECT COUNT(*) FROM stations)::int8 AS total_stations,
@@ -278,16 +274,15 @@ impl AnalyticsQuery {
             let rows = sqlx::query_as::<_, RouteReliabilityRow>(
             concat!(
                 "WITH recent AS (
-                    ",
-                    latest_rows!("train_code, station_code", "fetched_at", concat!(
-                        "train_code, origin, destination, late_minutes
+                    SELECT DISTINCT ON (train_code, station_code)
+                        train_code, origin, destination, late_minutes
                     FROM station_events
                     WHERE fetched_at > NOW() - make_interval(hours => $1)
                         AND late_minutes IS NOT NULL
                         AND origin IS NOT NULL AND destination IS NOT NULL
-                        AND NOT (", timetable_delay_outlier!(), ")"
-                    )),
-                    "\n)
+                        AND NOT (", timetable_delay_outlier!(), ")
+                    ORDER BY train_code, station_code, fetched_at DESC
+                )
                 SELECT
                     origin,
                     destination,
@@ -325,12 +320,12 @@ impl AnalyticsQuery {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?;
 
-        let rows = sqlx::query_as::<_, FetchHistoryRow>(latest_rows!(
-            "endpoint",
-            "fetched_at",
-            "endpoint, record_count, duration_ms, status, error_msg, fetched_at
-                 FROM fetch_history"
-        ))
+        let rows = sqlx::query_as::<_, FetchHistoryRow>(
+            "SELECT DISTINCT ON (endpoint)
+                endpoint, record_count, duration_ms, status, error_msg, fetched_at
+             FROM fetch_history
+             ORDER BY endpoint, fetched_at DESC",
+        )
         .fetch_all(pool)
         .await?;
 
