@@ -1,26 +1,20 @@
 import LiveMapShell from "../components/LiveMapShell";
 import { useState } from "react";
 import TrainMap, { type MapRouteSelection, type MapStationSelection } from "../components/TrainMap";
-import NetworkStats, { type RailBoardEvent } from "../components/NetworkStats";
+import NetworkStats from "../components/NetworkStats";
 import TrainDetail from "../components/TrainDetail";
 import StationDetail from "../components/StationDetail";
 import RouteDetail from "../components/RouteDetail";
-import { LIVE_RAIL_OVERVIEW, STATIONS } from "../graphql/queries";
+import { STATIONS } from "../graphql/queries";
+import { useLiveRail } from "../utils/useLiveRail";
 import { usePollingQuery } from "../utils/usePollingQuery";
-import type { LiveTrain, RailStation } from "../components/TrainMap";
+import type { RailStation } from "../components/TrainMap";
 import RequestError from "../components/RequestError";
 import { Empty, SearchInput, Segmented } from "../components/ui";
-
-interface LiveRailOverviewData {
-  liveTrains: LiveTrain[];
-  countryBoard: RailBoardEvent[];
-}
 
 interface StationsData {
   stations: RailStation[];
 }
-
-const LIVE_RAIL_POLL_MS = 15_000;
 
 export default function LiveMap() {
   const [selectedTrain, setSelectedTrain] = useState<{
@@ -32,12 +26,7 @@ export default function LiveMap() {
   const [search, setSearch] = useState("");
   const [listMode, setListMode] = useState<"trains" | "stations">("trains");
 
-  const [{ data: liveData, fetching: liveFetching, error: liveError }, retryLive] =
-    usePollingQuery<LiveRailOverviewData>({
-      query: LIVE_RAIL_OVERVIEW,
-      variables: { boardLimit: 100, boardMinutes: 45 },
-      pollInterval: LIVE_RAIL_POLL_MS,
-    });
+  const [{ data: liveData, fetching: liveFetching, error: liveError }, retryLive] = useLiveRail();
   const [{ data: stationsData, fetching: stationsFetching, error: stationsError }, retryStations] =
     usePollingQuery<StationsData>({ query: STATIONS });
 
