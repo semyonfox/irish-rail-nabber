@@ -21,7 +21,7 @@ NTA GTFS + GTFS-Realtime┘
 - **Backend:** Rust, Axum, Tokio, SQLx and async-graphql provide GraphQL queries alongside REST endpoints for account, billing and chat integrations.
 - **Data model:** PostgreSQL with TimescaleDB migrations models historical train positions, station data and time-series queries.
 - **Dashboard:** a React 19/Vite client provides live-map, station, history, analytics and account workflows.
-- **Operational shape:** Docker Compose gates the database schema through a one-shot migrator, then starts independent rail and bus daemons, the API, dashboard and tunnel.
+- **Operational shape:** Docker Compose gates the database schema through a one-shot migrator, then starts independent rail and bus daemons, the API and dashboard. A Cloudflare tunnel serves the public site.
 - **Quality gates:** GitHub Actions is configured to check and test Rust, type-check/build the dashboard, and compile Python sources. A Jenkinsfile defines container-image build and deployment stages.
 
 ## Repository map
@@ -32,6 +32,7 @@ NTA GTFS + GTFS-Realtime┘
 | `bus_daemon.py` | versioned NTA GTFS import, bus timings and vehicle tracking |
 | `api/` | Rust/Axum GraphQL and REST service |
 | `dashboard/` | React client |
+| `mobile/` | Expo app for live trains, stations and buses |
 | `migrations/` | PostgreSQL/TimescaleDB schema evolution |
 | `docs/` | architecture, API, data-ingestion and operations notes |
 | `docker-compose.yml` | local/container service topology |
@@ -52,7 +53,6 @@ Clerk handles identity. Polar handles Coffee and Pro subscriptions as merchant o
 Start at [docs/README.md](./docs/README.md). Useful entry points:
 
 - [Architecture](./docs/architecture.md)
-- [Contributor guide](./docs/ARCHITECTURE.md)
 - [Data ingestion](./docs/scraper.md)
 - [API](./docs/api.md)
 - [Dashboard](./docs/dashboard.md)

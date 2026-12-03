@@ -203,11 +203,11 @@ fetch_history (
 )
 ```
 
-### Retention
+### Compression and retention
 
-- Auto-compress after **7 days** (~90% space savings)
-- Auto-drop after **90 days**
-- Steady-state size: ~2–5 GB
+- `migrations/019_train_compression.sql` compresses the rail hypertables after **2 days** with 1 day chunks.
+- No Timescale retention policy exists, so history is never dropped automatically.
+- `prune_fetch_history` deletes `fetch_history` rows older than 30 days, every hour.
 
 ## Daily volume (steady state)
 

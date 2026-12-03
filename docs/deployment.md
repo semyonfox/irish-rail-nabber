@@ -22,9 +22,9 @@ dashboard     irish-rail-nabber-dashboard:latest     nginx + static SPA
 cloudflared   cloudflare/cloudflared:latest          edge tunnel
 ```
 
-`db` is the only stateful service. Fresh PG18 stacks mount the named `postgres_data` volume at `/var/lib/postgresql`, which contains PG18's actual `PGDATA` directory. The one-shot `migrate` service must complete before either collector or the API starts, so bus startup does not depend on the unrelated Irish Rail healthcheck. The current production container predates the volume correction and must not be recreated until its anonymous volume is safely migrated. Everything else is stateless and can be rebuilt at will.
+Two things hold state. The database lives on the named `postgres_data` volume at `/var/lib/postgresql`, which contains PG18's actual `PGDATA` directory. Production uses the named volume `irish-rail-nabber_postgres_data`. The bus collector's imported GTFS ZIPs live on `bus_gtfs_archives` (a host directory in production) and are needed to restore older matching schedules. Preserve both when recreating services. The one-shot `migrate` service must complete before either collector or the API starts, so bus startup does not depend on the unrelated Irish Rail healthcheck. Everything else is stateless and can be rebuilt at will.
 
-Service responsibilities are described in [architecture.md](architecture.md#service-responsibilities).
+Service responsibilities are described in [architecture.md](architecture.md#services).
 
 ## Env template
 
@@ -125,7 +125,7 @@ sleep 30
 docker compose --env-file stack.env -f stack.yaml logs --tail=50
 ```
 
-This is the existing-production rollout path. Create `stack.env` from `stack.env.example` only during initial setup; never overwrite the existing private production file during a rollout. Do not recreate the PG18 database container until its legacy anonymous data volume has been backed up and migrated to the corrected named-volume mount.
+This is the existing-production rollout path. Create `stack.env` from `stack.env.example` only during initial setup; never overwrite the existing private production file during a rollout. The production database already uses the named-volume mount. Still never recreate it without a verified backup.
 
 Verify the daemon is collecting and the API is up using the checklist in [testing.md](testing.md).
 
@@ -139,11 +139,11 @@ Fix options ranked by quality:
 
 1. **Best**: add an nftables rule allowing the docker bridge subnet outbound. Survives docker upgrades, keeps container isolation.
 2. **Good**: tell docker to manage nftables: `"iptables": false` in `/etc/docker/daemon.json`, then restart docker.
-3. **Quick fix**: `network_mode: host` on the daemon in `docker-compose.yml`. Currently deployed. Breaks isolation but works while option 1 is pending.
+3. **Quick fix**: `network_mode: host` on the daemon. Breaks isolation. Neither compose file uses it today.
 
 ### Cloudflare Tunnel
 
-`cloudflared` is what exposes `traein.semyon.ie` without opening a port. The token is per-tunnel — manage tunnels at `https://one.dash.cloudflare.com/`. No nginx port publishes are needed on the host.
+A Cloudflare tunnel exposes `traein.semyon.ie` without opening a port. The repo compose file runs its own `cloudflared` service. Production does not: the dashboard joins the homelab's shared `ingress` network and the ingress stack's tunnel serves it. Manage tunnels at `https://one.dash.cloudflare.com/`. No port publishes are needed on the host.
 
 ## Cloud options
 
