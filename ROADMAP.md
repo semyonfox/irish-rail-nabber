@@ -8,7 +8,7 @@ Phase status reflects the current state of the codebase, not the original plan.
 
 - Irish Rail polling daemon, TimescaleDB hypertables ([docs/scraper.md](docs/scraper.md))
 - Dedup at four granularities, content-hash based ([docs/scraper.md#deduplication](docs/scraper.md#deduplication))
-- 90-day rolling window with 7-day compression
+- Rail hypertables compress after 2 days. History is kept with no automatic retention policy
 - Ordered Docker Compose deployment with schema-first migrations ([docs/deployment.md](docs/deployment.md))
 
 ## Phase 2 — API, auth, billing (in progress)

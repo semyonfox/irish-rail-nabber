@@ -4,7 +4,7 @@ Single source of truth for irish-rail-nabber. Each doc owns one concern; cross-r
 
 ## Read order for a new contributor
 
-1. [architecture.md](architecture.md). Short map of the services. [ARCHITECTURE.md](ARCHITECTURE.md) is the longer contributor guide, including live table sizes, backups, and where to add a feature.
+1. [architecture.md](architecture.md). Services, data model, compression and retention, and where to add a feature.
 2. [scraper.md](scraper.md) — the Python daemon that collects data
 3. [buses.md](buses.md) — the NTA GTFS and realtime bus collector
 4. [api.md](api.md) — the Rust GraphQL + REST API
@@ -27,7 +27,7 @@ Conclusions drawn from the collected data live separately:
 
 ## Internal specs and plans
 
-Historical design specs and the step-by-step implementation plans that produced the current code live under [superpowers/](superpowers/). They are point-in-time artifacts; if a spec disagrees with the current code, the code wins.
+The original rail network design spec lives under [superpowers/](superpowers/). It is a point-in-time artifact, and if it disagrees with the current code, the code wins.
 
 ## Top-level pointers
 
