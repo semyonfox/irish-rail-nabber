@@ -69,6 +69,45 @@ CONNECT_BASE_URL = "https://connect.irishrail.ie"
 CONNECT_KEY_PAGE = "https://www.irishrail.ie/en-ie/"
 _CONNECT_KEY_RE = re.compile(r'apiKey:"([A-Za-z0-9_-]{16,})"')
 
+# a feed is stale when its last successful fetch is older than this. current
+# trains and the station boards succeed with zero rows overnight, so only a
+# missing success counts. override with FEED_STALE_SECONDS, e.g.
+# "getTrainMovementsXML=3600,getAllStationsXML=259200"
+FEED_STALE_SECONDS = {
+    "getCurrentTrainsXML": 300,
+    "getHaconTrainsXML": 300,
+    "getStationDataByCodeXML": 600,
+    "getTrainMovementsXML": 1800,
+    "getAllStationsXML": 2 * 86400,
+}
+if RAIL_NOTICES_ENABLED:
+    FEED_STALE_SECONDS["connect/messages"] = 6 * 3600
+FEED_HEALTH_INTERVAL = 60
+
+
+def parse_feed_thresholds(raw: str, defaults: Dict[str, int]) -> Dict[str, int]:
+    thresholds = dict(defaults)
+    for item in filter(None, (part.strip() for part in raw.split(","))):
+        endpoint, _, seconds = item.partition("=")
+        thresholds[endpoint.strip()] = int(seconds)
+    return thresholds
+
+
+def stale_feeds(
+    ages: Dict[str, Optional[float]], thresholds: Dict[str, int], uptime: float
+) -> Dict[str, float]:
+    """feeds past their threshold, with how long they have gone without a
+    success. time before this daemon started doesn't count, so a restart after
+    downtime gets one threshold to catch up before anything is reported"""
+    stale = {}
+    for endpoint, threshold in thresholds.items():
+        age = ages.get(endpoint)
+        effective = uptime if age is None else min(age, uptime)
+        if effective > threshold:
+            stale[endpoint] = effective
+    return stale
+
+
 # categories whose delay effect is worth measuring against the rollups
 ALERT_IMPACT_CATEGORIES = ["delay", "disruption", "works"]
 
@@ -529,6 +568,14 @@ class IrishRailDaemon:
 
         # shutdown coordination
         self._shutdown = asyncio.Event()
+
+        self._started_at = time.monotonic()
+        self._stale_feeds: set = set()
+        self.feed_thresholds = parse_feed_thresholds(
+            os.getenv("FEED_STALE_SECONDS", ""), FEED_STALE_SECONDS
+        )
+        # optional, gets a plain text POST (an ntfy topic URL works as is)
+        self.feed_alert_url = os.getenv("FEED_ALERT_WEBHOOK_URL") or None
 
         self._connect_api_key: Optional[str] = None
         self._connect_backoff_seconds = 0
@@ -1403,6 +1450,48 @@ class IrishRailDaemon:
         except Exception as e:
             logger.debug(f"hash cleanup error: {e}")
 
+    async def check_feed_health(self):
+        """report feeds that stopped succeeding, and when they recover. only
+        changes are reported, so an outage sends one alert, not one a minute"""
+        ages: Dict[str, Optional[float]] = {}
+        async with self.pool.connection() as conn:
+            for endpoint in self.feed_thresholds:
+                cursor = await conn.execute(
+                    """SELECT EXTRACT(EPOCH FROM (NOW() AT TIME ZONE 'UTC') - max(fetched_at))
+                       FROM fetch_history
+                       WHERE endpoint = %s AND status = 'success'""",
+                    (endpoint,),
+                )
+                row = await cursor.fetchone()
+                ages[endpoint] = None if row is None or row[0] is None else float(row[0])
+        stale = stale_feeds(
+            ages, self.feed_thresholds, time.monotonic() - self._started_at
+        )
+        went_stale = [
+            f"irish rail feed {endpoint} has had no successful fetch for "
+            f"{int(stale[endpoint] // 60)} min"
+            for endpoint in sorted(stale.keys() - self._stale_feeds)
+        ]
+        recovered = [
+            f"irish rail feed {endpoint} is fetching again"
+            for endpoint in sorted(self._stale_feeds - stale.keys())
+        ]
+        self._stale_feeds = set(stale)
+        for message in went_stale:
+            logger.error(message)
+        for message in recovered:
+            logger.info(message)
+        messages = went_stale + recovered
+        if messages and self.feed_alert_url:
+            try:
+                async with self.session.post(
+                    self.feed_alert_url, data="\n".join(messages).encode()
+                ) as response:
+                    if response.status >= 300:
+                        logger.warning(f"feed alert webhook returned {response.status}")
+            except Exception as e:
+                logger.warning(f"feed alert webhook failed: {e}")
+
     async def prune_fetch_history(self):
         """drop fetch log rows past the retention window, in batches so no
         single delete holds its locks for long"""
@@ -1761,6 +1850,11 @@ class IrishRailDaemon:
                 asyncio.create_task(
                     self.schedule_task(
                         "fetch-history-retention", self.prune_fetch_history, 3600
+                    )
+                ),
+                asyncio.create_task(
+                    self.schedule_task(
+                        "feed-health", self.check_feed_health, FEED_HEALTH_INTERVAL
                     )
                 ),
                 asyncio.create_task(
