@@ -93,6 +93,9 @@ async fn produce(
                 }
             } => {}
         }
+        // nobody is watching, so drop the cached payload rather than hand
+        // the next viewer positions from whenever the last one left
+        updates.send_replace(None);
     }
 }
 
@@ -128,12 +131,19 @@ pub async fn live_rail(Extension(rail): Extension<LiveRail>) -> Response {
     let stream = stream::unfold(
         (receiver, permit, true),
         |(mut receiver, permit, first)| async move {
-            if !first || receiver.borrow().is_none() {
+            if !first {
                 receiver.changed().await.ok()?;
             }
-            let payload = receiver.borrow_and_update().clone()?;
-            let event = Ok::<_, Infallible>(Event::default().data(payload.as_ref()));
-            Some((event, (receiver, permit, false)))
+            // the producer clears the payload when it goes idle, so wait past
+            // an empty value instead of ending the stream on it
+            loop {
+                let current = receiver.borrow_and_update().clone();
+                if let Some(payload) = current {
+                    let event = Ok::<_, Infallible>(Event::default().data(payload.as_ref()));
+                    return Some((event, (receiver, permit, false)));
+                }
+                receiver.changed().await.ok()?;
+            }
         },
     );
     (
