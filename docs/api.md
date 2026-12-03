@@ -261,9 +261,9 @@ Each GET counts once in a separate live rail usage bucket under the existing pla
 
 `railFeedStatus` is available on the stream and as a public GraphQL field for polling clients. Both share a 15-second cache and one indexed lookup for the latest success per feed. Each entry has the feed's `endpoint`, its UTC `lastSuccessAt` (null if no success is on record), and a `stale` boolean. If the freshness lookup fails, the whole field is null.
 
-`railFeedStatus` covers train positions, HACON, station boards, train movements and the station list. A feed is stale when its last success exceeds the limit or there is no success on record. A successful poll with no new rows still counts, including overnight.
+`railFeedStatus` covers train positions, HACON, station boards, train movements and the station list. A feed is stale when its last success exceeds the limit or there is no success on record. A successful poll with no new rows still counts, including overnight. So stale means the fetches are failing, not that upstream keeps serving the same data. A frozen but reachable upstream does not show as stale.
 
-`api/feed-stale-seconds.json` holds the defaults for both the API and the daemon. Compose passes `FEED_STALE_SECONDS` to both services. Set the same overrides on both processes when running them separately. The public status reflects fetch history across restarts. The daemon's startup grace applies to operator alerts.
+`api/feed-stale-seconds.json` holds the defaults for both the API and the daemon. The repo `docker-compose.yml` passes `FEED_STALE_SECONDS` to both services. The production `stack.yaml` passes it to neither, so add it to both the daemon and the API there before relying on an override. The public status reflects fetch history across restarts. The daemon's startup grace applies to operator alerts.
 
 ## Environment
 
