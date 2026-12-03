@@ -4,55 +4,44 @@ use sqlx::PgPool;
 
 use super::bounds::{clamp_i32, TRAIN_HISTORY_HOURS};
 use super::rail_cutoff;
+use super::sql::{irish_coordinates, latest_rows, zero_coordinates};
 use super::types::{RouteSegment, TrainMovement, TrainPosition};
 use crate::models::{RouteSegmentRow, TrainMovementRow, TrainPositionRow};
+
+macro_rules! live_trains_sql {
+    ($filter:literal) => {
+        latest_rows!(
+            "train_code",
+            "fetched_at",
+            concat!(
+                "train_code, train_date,
+                CASE WHEN ",
+                zero_coordinates!(),
+                " THEN NULL ELSE latitude END AS latitude,
+                CASE WHEN ",
+                zero_coordinates!(),
+                " THEN NULL ELSE longitude END AS longitude,
+                train_status, direction, train_type, fetched_at
+             FROM train_snapshots
+             WHERE ",
+                $filter
+            )
+        )
+    };
+}
 
 #[derive(Default)]
 pub struct TrainQuery;
 
 #[Object]
 impl TrainQuery {
-    // live train positions from the latest_train_positions view
-    // scoped to recent data to avoid full hypertable scan
     async fn live_trains(
         &self,
         ctx: &Context<'_>,
         train_type: Option<String>,
     ) -> Result<Vec<TrainPosition>> {
         let pool = ctx.data::<PgPool>()?;
-
-        let rows = if let Some(tt) = train_type {
-            sqlx::query_as::<_, TrainPositionRow>(
-                "SELECT DISTINCT ON (train_code)
-                    train_code, train_date,
-                    CASE WHEN latitude = 0 AND longitude = 0 THEN NULL ELSE latitude END AS latitude,
-                    CASE WHEN latitude = 0 AND longitude = 0 THEN NULL ELSE longitude END AS longitude,
-                    train_status, direction, train_type, fetched_at
-                 FROM train_snapshots
-                 WHERE fetched_at > $2 AND train_type = $1
-                 ORDER BY train_code, fetched_at DESC",
-            )
-            .bind(&tt)
-            .bind(rail_cutoff(Duration::minutes(2)))
-            .persistent(false)
-            .fetch_all(pool)
-            .await?
-        } else {
-            sqlx::query_as::<_, TrainPositionRow>(
-                "SELECT DISTINCT ON (train_code)
-                    train_code, train_date,
-                    CASE WHEN latitude = 0 AND longitude = 0 THEN NULL ELSE latitude END AS latitude,
-                    CASE WHEN latitude = 0 AND longitude = 0 THEN NULL ELSE longitude END AS longitude,
-                    train_status, direction, train_type, fetched_at
-                 FROM train_snapshots
-                 WHERE fetched_at > $1
-                 ORDER BY train_code, fetched_at DESC",
-            )
-            .bind(rail_cutoff(Duration::minutes(2)))
-            .persistent(false)
-            .fetch_all(pool)
-            .await?
-        };
+        let rows = fetch_live_trains(pool, train_type.as_deref()).await?;
 
         Ok(rows.into_iter().map(TrainPosition::from).collect())
     }
@@ -73,9 +62,10 @@ impl TrainQuery {
             })
             .transpose()?;
 
-        let rows = sqlx::query_as::<_, TrainMovementRow>(
-            "SELECT DISTINCT ON (location_order)
-                train_code, train_date, location_code, location_full_name,
+        let rows = sqlx::query_as::<_, TrainMovementRow>(latest_rows!(
+            "location_order",
+            "fetched_at",
+            "train_code, train_date, location_code, location_full_name,
                 location_order, location_type, train_origin, train_destination,
                 scheduled_arrival, scheduled_departure,
                 expected_arrival, expected_departure,
@@ -99,9 +89,8 @@ impl TrainQuery {
                 AND location_type <> 'T'
                 AND EXISTS (
                     SELECT 1 FROM stations s WHERE s.station_code = location_code
-                )
-             ORDER BY location_order, fetched_at DESC",
-        )
+                )"
+        ))
         .bind(&train_code)
         .bind(date)
         .bind(rail_cutoff(Duration::minutes(2)))
@@ -123,12 +112,14 @@ impl TrainQuery {
         let bounded_hours = clamp_i32(hours, TRAIN_HISTORY_HOURS.0, TRAIN_HISTORY_HOURS.1);
 
         let rows = sqlx::query_as::<_, TrainPositionRow>(
-            "SELECT train_code, train_date, latitude, longitude, train_status, direction, train_type, fetched_at
-             FROM train_snapshots
-             WHERE train_code = $1 AND fetched_at > $2
-                AND NOT (latitude = 0 AND longitude = 0)
-             ORDER BY fetched_at DESC
-             LIMIT 500",
+            concat!(
+                "SELECT train_code, train_date, latitude, longitude, train_status, direction, train_type, fetched_at
+                 FROM train_snapshots
+                 WHERE train_code = $1 AND fetched_at > $2
+                    AND NOT (", zero_coordinates!(), ")
+                 ORDER BY fetched_at DESC
+                 LIMIT 500"
+            ),
         )
         .bind(&train_code)
         .bind(rail_cutoff(Duration::hours(i64::from(bounded_hours))))
@@ -150,16 +141,19 @@ impl TrainQuery {
         let bounded_hours = hours.clamp(1, 72);
         let bounded_limit = limit.clamp(50, 500);
 
-        let rows = sqlx::query_as::<_, RouteSegmentRow>(
+        let rows = sqlx::query_as::<_, RouteSegmentRow>(concat!(
             "WITH latest_stops AS (
-                SELECT DISTINCT ON (train_code, train_date, location_order)
-                    train_code, train_date, location_order, location_code, fetched_at
-                FROM train_movements
-                WHERE fetched_at > $1
-                    AND location_type <> 'T'
-                    AND location_code IS NOT NULL
-                ORDER BY train_code, train_date, location_order, fetched_at DESC
-             ),
+                    ",
+            latest_rows!(
+                "train_code, train_date, location_order",
+                "fetched_at",
+                "train_code, train_date, location_order, location_code, fetched_at
+                    FROM train_movements
+                    WHERE fetched_at > $1
+                        AND location_type <> 'T'
+                        AND location_code IS NOT NULL"
+            ),
+            "\n),
              transitions AS (
                 SELECT
                     train_code,
@@ -180,21 +174,29 @@ impl TrainQuery {
                 t.from_code AS from_station_code,
                 sf.station_desc AS from_station_name,
                 CASE
-                    WHEN sf.latitude BETWEEN 51 AND 56 AND sf.longitude BETWEEN -11 AND -5
+                    WHEN ",
+            irish_coordinates!("sf.latitude", "sf.longitude"),
+            "
                     THEN sf.latitude ELSE NULL
                 END AS from_latitude,
                 CASE
-                    WHEN sf.latitude BETWEEN 51 AND 56 AND sf.longitude BETWEEN -11 AND -5
+                    WHEN ",
+            irish_coordinates!("sf.latitude", "sf.longitude"),
+            "
                     THEN sf.longitude ELSE NULL
                 END AS from_longitude,
                 t.to_code AS to_station_code,
                 st.station_desc AS to_station_name,
                 CASE
-                    WHEN st.latitude BETWEEN 51 AND 56 AND st.longitude BETWEEN -11 AND -5
+                    WHEN ",
+            irish_coordinates!("st.latitude", "st.longitude"),
+            "
                     THEN st.latitude ELSE NULL
                 END AS to_latitude,
                 CASE
-                    WHEN st.latitude BETWEEN 51 AND 56 AND st.longitude BETWEEN -11 AND -5
+                    WHEN ",
+            irish_coordinates!("st.latitude", "st.longitude"),
+            "
                     THEN st.longitude ELSE NULL
                 END AS to_longitude,
                 COUNT(DISTINCT t.train_code || ':' || t.train_date::text) AS train_count,
@@ -204,16 +206,18 @@ impl TrainQuery {
              JOIN stations st ON st.station_code = t.to_code
              WHERE t.to_code IS NOT NULL
                 AND t.from_code <> t.to_code
-                AND sf.latitude BETWEEN 51 AND 56
-                AND sf.longitude BETWEEN -11 AND -5
-                AND st.latitude BETWEEN 51 AND 56
-                AND st.longitude BETWEEN -11 AND -5
+                AND ",
+            irish_coordinates!("sf.latitude", "sf.longitude"),
+            "
+                AND ",
+            irish_coordinates!("st.latitude", "st.longitude"),
+            "
              GROUP BY
                 t.from_code, sf.station_desc, sf.latitude, sf.longitude,
                 t.to_code, st.station_desc, st.latitude, st.longitude
              ORDER BY train_count DESC, last_seen DESC
-             LIMIT $2",
-        )
+             LIMIT $2"
+        ))
         .bind(rail_cutoff(Duration::hours(i64::from(bounded_hours))))
         .bind(bounded_limit as i64)
         .persistent(false)
@@ -222,4 +226,19 @@ impl TrainQuery {
 
         Ok(rows.into_iter().map(RouteSegment::from).collect())
     }
+}
+
+pub(crate) async fn fetch_live_trains(
+    pool: &PgPool,
+    train_type: Option<&str>,
+) -> sqlx::Result<Vec<TrainPositionRow>> {
+    let cutoff = rail_cutoff(Duration::minutes(2));
+    let query = match train_type {
+        Some(train_type) => sqlx::query_as(live_trains_sql!("fetched_at > $2 AND train_type = $1"))
+            .bind(train_type)
+            .bind(cutoff),
+        None => sqlx::query_as(live_trains_sql!("fetched_at > $1")).bind(cutoff),
+    };
+
+    query.persistent(false).fetch_all(pool).await
 }

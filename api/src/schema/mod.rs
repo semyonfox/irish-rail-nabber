@@ -5,6 +5,7 @@ pub mod bus_history;
 pub mod bus_live;
 pub mod bus_published;
 mod insights;
+mod sql;
 pub mod station;
 pub mod train;
 pub mod types;

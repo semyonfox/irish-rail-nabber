@@ -6,6 +6,7 @@ use super::bounds::{
     clamp_i32, ANALYTICS_HOURS, ROUTE_RELIABILITY_HOURS, ROUTE_RELIABILITY_MIN_TRAINS,
     STATION_DELAY_STATS_LIMIT,
 };
+use super::sql::{latest_rows, timetable_delay_outlier};
 use super::types::*;
 use crate::models::AuthUser;
 use crate::models::{DelayHistoryRow, FetchHistoryRow, HourlyDelayRow};
@@ -151,36 +152,31 @@ impl AnalyticsQuery {
         let pool = pool.clone();
         let result = cache.station_delay_stats.try_get_with(cache_key, async move {
             let rows = sqlx::query_as::<_, StationDelayStatsRow>(
-            "WITH recent AS (
-                SELECT DISTINCT ON (train_code, station_code)
-                    train_code, station_code, late_minutes
-                FROM station_events
-                WHERE fetched_at > NOW() - make_interval(hours => $1)
-                    AND late_minutes IS NOT NULL
-                    AND NOT (
-                        ABS(late_minutes) > 720
-                        OR (
-                            late_minutes < -60
-                            AND COALESCE(expected_arrival, expected_departure) IS NOT NULL
-                            AND COALESCE(NULLIF(scheduled_arrival, TIME '00:00'), NULLIF(scheduled_departure, TIME '00:00'), scheduled_arrival, scheduled_departure) IS NOT NULL
-                            AND COALESCE(expected_arrival, expected_departure) < COALESCE(NULLIF(scheduled_arrival, TIME '00:00'), NULLIF(scheduled_departure, TIME '00:00'), scheduled_arrival, scheduled_departure)
-                        )
-                    )
-                ORDER BY train_code, station_code, fetched_at DESC
+            concat!(
+                "WITH recent AS (
+                    ",
+                    latest_rows!("train_code, station_code", "fetched_at", concat!(
+                        "train_code, station_code, late_minutes
+                    FROM station_events
+                    WHERE fetched_at > NOW() - make_interval(hours => $1)
+                        AND late_minutes IS NOT NULL
+                        AND NOT (", timetable_delay_outlier!(), ")"
+                    )),
+                    "\n)
+                SELECT
+                    r.station_code,
+                    s.station_desc,
+                    AVG(r.late_minutes)::float8 AS avg_late_minutes,
+                    MAX(r.late_minutes) AS max_late_minutes,
+                    (COUNT(*) FILTER (WHERE r.late_minutes <= 5) * 100.0 / NULLIF(COUNT(*), 0))::float8 AS on_time_pct,
+                    COUNT(*) AS total_events
+                FROM recent r
+                JOIN stations s ON r.station_code = s.station_code
+                GROUP BY r.station_code, s.station_desc
+                HAVING COUNT(*) >= 3
+                ORDER BY avg_late_minutes DESC
+                LIMIT $2"
             )
-            SELECT
-                r.station_code,
-                s.station_desc,
-                AVG(r.late_minutes)::float8 AS avg_late_minutes,
-                MAX(r.late_minutes) AS max_late_minutes,
-                (COUNT(*) FILTER (WHERE r.late_minutes <= 5) * 100.0 / NULLIF(COUNT(*), 0))::float8 AS on_time_pct,
-                COUNT(*) AS total_events
-            FROM recent r
-            JOIN stations s ON r.station_code = s.station_code
-            GROUP BY r.station_code, s.station_desc
-            HAVING COUNT(*) >= 3
-            ORDER BY avg_late_minutes DESC
-            LIMIT $2"
         )
         .bind(bounded_hours)
         .bind(bounded_limit as i64)
@@ -212,38 +208,35 @@ impl AnalyticsQuery {
         let pool = pool.clone();
         let result = cache.network_summary.try_get_with((), async move {
             let row = sqlx::query_as::<_, NetworkSummaryRow>(
-            "WITH active AS (
-                SELECT DISTINCT ON (train_code) train_code, fetched_at
-                FROM train_snapshots
-                WHERE fetched_at > NOW() - INTERVAL '2 minutes'
-                ORDER BY train_code, fetched_at DESC
-            ),
-            delays AS (
-                SELECT DISTINCT ON (train_code, station_code)
-                    late_minutes
-                FROM station_events
-                WHERE fetched_at > NOW() - INTERVAL '1 hour'
-                    AND late_minutes IS NOT NULL
-                    AND NOT (
-                        ABS(late_minutes) > 720
-                        OR (
-                            late_minutes < -60
-                            AND COALESCE(expected_arrival, expected_departure) IS NOT NULL
-                            AND COALESCE(NULLIF(scheduled_arrival, TIME '00:00'), NULLIF(scheduled_departure, TIME '00:00'), scheduled_arrival, scheduled_departure) IS NOT NULL
-                            AND COALESCE(expected_arrival, expected_departure) < COALESCE(NULLIF(scheduled_arrival, TIME '00:00'), NULLIF(scheduled_departure, TIME '00:00'), scheduled_arrival, scheduled_departure)
-                        )
-                    )
-                ORDER BY train_code, station_code, fetched_at DESC
+            concat!(
+                "WITH active AS (
+                    ",
+                    latest_rows!("train_code", "fetched_at",
+                        "train_code, fetched_at
+                         FROM train_snapshots
+                         WHERE fetched_at > NOW() - INTERVAL '2 minutes'"
+                    ),
+                    "\n),
+                delays AS (
+                    ",
+                    latest_rows!("train_code, station_code", "fetched_at", concat!(
+                        "late_minutes
+                    FROM station_events
+                    WHERE fetched_at > NOW() - INTERVAL '1 hour'
+                        AND late_minutes IS NOT NULL
+                        AND NOT (", timetable_delay_outlier!(), ")"
+                    )),
+                    "\n)
+                SELECT
+                    (SELECT COUNT(*) FROM active)::int8 AS active_trains,
+                    (SELECT COUNT(*) FROM stations)::int8 AS total_stations,
+                    COALESCE((SELECT AVG(late_minutes)::float8 FROM delays), 0.0) AS avg_delay_minutes,
+                    COALESCE(
+                        (SELECT (COUNT(*) FILTER (WHERE late_minutes <= 5) * 100.0 / NULLIF(COUNT(*), 0))::float8 FROM delays),
+                        0.0
+                    ) AS on_time_pct,
+                    (SELECT MAX(fetched_at) FROM active) AS last_updated"
             )
-            SELECT
-                (SELECT COUNT(*) FROM active)::int8 AS active_trains,
-                (SELECT COUNT(*) FROM stations)::int8 AS total_stations,
-                COALESCE((SELECT AVG(late_minutes)::float8 FROM delays), 0.0) AS avg_delay_minutes,
-                COALESCE(
-                    (SELECT (COUNT(*) FILTER (WHERE late_minutes <= 5) * 100.0 / NULLIF(COUNT(*), 0))::float8 FROM delays),
-                    0.0
-                ) AS on_time_pct,
-                (SELECT MAX(fetched_at) FROM active) AS last_updated"
         )
             .fetch_one(&pool)
             .await?;
@@ -283,34 +276,29 @@ impl AnalyticsQuery {
         let pool = pool.clone();
         let result = cache.route_reliability.try_get_with(cache_key, async move {
             let rows = sqlx::query_as::<_, RouteReliabilityRow>(
-            "WITH recent AS (
-                SELECT DISTINCT ON (train_code, station_code)
-                    train_code, origin, destination, late_minutes
-                FROM station_events
-                WHERE fetched_at > NOW() - make_interval(hours => $1)
-                    AND late_minutes IS NOT NULL
-                    AND origin IS NOT NULL AND destination IS NOT NULL
-                    AND NOT (
-                        ABS(late_minutes) > 720
-                        OR (
-                            late_minutes < -60
-                            AND COALESCE(expected_arrival, expected_departure) IS NOT NULL
-                            AND COALESCE(NULLIF(scheduled_arrival, TIME '00:00'), NULLIF(scheduled_departure, TIME '00:00'), scheduled_arrival, scheduled_departure) IS NOT NULL
-                            AND COALESCE(expected_arrival, expected_departure) < COALESCE(NULLIF(scheduled_arrival, TIME '00:00'), NULLIF(scheduled_departure, TIME '00:00'), scheduled_arrival, scheduled_departure)
-                        )
-                    )
-                ORDER BY train_code, station_code, fetched_at DESC
+            concat!(
+                "WITH recent AS (
+                    ",
+                    latest_rows!("train_code, station_code", "fetched_at", concat!(
+                        "train_code, origin, destination, late_minutes
+                    FROM station_events
+                    WHERE fetched_at > NOW() - make_interval(hours => $1)
+                        AND late_minutes IS NOT NULL
+                        AND origin IS NOT NULL AND destination IS NOT NULL
+                        AND NOT (", timetable_delay_outlier!(), ")"
+                    )),
+                    "\n)
+                SELECT
+                    origin,
+                    destination,
+                    AVG(late_minutes)::float8 AS avg_late_minutes,
+                    (COUNT(*) FILTER (WHERE late_minutes <= 5) * 100.0 / NULLIF(COUNT(*), 0))::float8 AS on_time_pct,
+                    COUNT(DISTINCT train_code) AS train_count
+                FROM recent
+                GROUP BY origin, destination
+                HAVING COUNT(DISTINCT train_code) >= $2
+                ORDER BY avg_late_minutes DESC"
             )
-            SELECT
-                origin,
-                destination,
-                AVG(late_minutes)::float8 AS avg_late_minutes,
-                (COUNT(*) FILTER (WHERE late_minutes <= 5) * 100.0 / NULLIF(COUNT(*), 0))::float8 AS on_time_pct,
-                COUNT(DISTINCT train_code) AS train_count
-            FROM recent
-            GROUP BY origin, destination
-            HAVING COUNT(DISTINCT train_code) >= $2
-            ORDER BY avg_late_minutes DESC"
         )
         .bind(bounded_hours)
         .bind(bounded_min_trains as i64)
@@ -337,12 +325,12 @@ impl AnalyticsQuery {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?;
 
-        let rows = sqlx::query_as::<_, FetchHistoryRow>(
-            "SELECT DISTINCT ON (endpoint)
-                endpoint, record_count, duration_ms, status, error_msg, fetched_at
-             FROM fetch_history
-             ORDER BY endpoint, fetched_at DESC",
-        )
+        let rows = sqlx::query_as::<_, FetchHistoryRow>(latest_rows!(
+            "endpoint",
+            "fetched_at",
+            "endpoint, record_count, duration_ms, status, error_msg, fetched_at
+                 FROM fetch_history"
+        ))
         .fetch_all(pool)
         .await?;
 
