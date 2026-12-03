@@ -64,7 +64,7 @@ Full DDL and rationale are in [scraper.md](scraper.md#schema), [buses.md](buses.
 
 `schema.sql` first schedules rail compression after 7 days. `migrations/019_train_compression.sql` then sets a 1 day chunk interval and compresses rail hypertables after 2 days. The bus archive hypertables compress after 3 hours (`migrations/014_bus_observation_archive.sql`).
 
-There is no `add_retention_policy` anywhere in this repository, so no observation history is dropped automatically. The only row deletion is daemon code: `prune_fetch_history` deletes `fetch_history` older than 30 days, and the bus cleanup task expires working-table rows once their final state is archived ([buses.md](buses.md)). Plan disk capacity for an archive that only grows.
+There is no `add_retention_policy` anywhere in this repository, so no observation history is dropped automatically. Row deletion is daemon code and never touches observation history: `prune_fetch_history` deletes `fetch_history` older than 30 days, the bus cleanup task expires working-table rows once their final state is archived, retired timetable versions lose their stop times and shape points ([buses.md](buses.md)), and rollup days are rebuilt in place. Plan disk capacity for an archive that only grows.
 
 ## Request shapes
 
@@ -81,7 +81,7 @@ The repository `docker-compose.yml` is the development contract. Production uses
 
 - production has no `cloudflared` service of its own. The dashboard joins the shared `ingress` network and the homelab tunnel serves `traein.semyon.ie`
 - production mounts the GTFS ZIP archive from `/home/semyon/data/irish-rail/bus-gtfs` and imports `GTFS_All.zip`, where the repo compose file uses the `bus_gtfs_archives` volume and `GTFS_Realtime.zip`
-- Clerk production keys, `CORS_ORIGINS=https://traein.semyon.ie` and Polar keys come from `stack.env`
+- `stack.yaml` sets `CORS_ORIGINS=https://traein.semyon.ie`, and Clerk production keys and Polar keys come from `stack.env`
 - the database mounts the named volume `irish-rail-nabber_postgres_data` at `/var/lib/postgresql`. Never recreate it without a verified backup
 
 Backups are not in this repository. They are the 02:00 NAS cron and the 04:30 Backblaze B2 timer under `/home/semyon/server-stacks/backups`. See [deployment.md](deployment.md#backups-and-recovery).
@@ -105,8 +105,6 @@ Backups are not in this repository. They are the 02:00 NAS cron and the 04:30 Ba
 ├── bus_daemon.py         bus collector               (docs/buses.md)
 ├── migrations/           SQL migrations
 ├── scripts/              one-off operator scripts, piped into containers
-├── data/                 static GeoJSON inputs       (docs/network-graph.md)
-├── network_graphs/       generated graph outputs     (docs/network-graph.md)
 ├── docs/                 this folder
 ├── docker-compose.yml    local orchestration         (docs/deployment.md)
 └── Jenkinsfile           build, candidate check and deploy
