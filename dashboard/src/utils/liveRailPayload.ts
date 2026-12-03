@@ -1,9 +1,16 @@
 import type { RailBoardEvent } from "../components/NetworkStats";
 import type { LiveTrain } from "../components/TrainMap";
 
+interface RailFeedStatus {
+  endpoint: string;
+  lastSuccessAt: string | null;
+  stale: boolean;
+}
+
 export interface LiveRailOverviewData {
   liveTrains: LiveTrain[];
   countryBoard: RailBoardEvent[];
+  railFeedStatus: RailFeedStatus[] | null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -40,6 +47,17 @@ function isRailBoardEvent(value: unknown): value is RailBoardEvent {
   );
 }
 
+function isRailFeedStatus(value: unknown): value is RailFeedStatus {
+  return (
+    isRecord(value) &&
+    typeof value.endpoint === "string" &&
+    (value.lastSuccessAt === null ||
+      (typeof value.lastSuccessAt === "string" &&
+        Number.isFinite(Date.parse(value.lastSuccessAt)))) &&
+    typeof value.stale === "boolean"
+  );
+}
+
 export function parseLiveRailPayload(json: string): LiveRailOverviewData | undefined {
   let value: unknown;
   try {
@@ -53,8 +71,14 @@ export function parseLiveRailPayload(json: string): LiveRailOverviewData | undef
     Array.isArray(value.liveTrains) &&
     value.liveTrains.every(isLiveTrain) &&
     Array.isArray(value.countryBoard) &&
-    value.countryBoard.every(isRailBoardEvent)
+    value.countryBoard.every(isRailBoardEvent) &&
+    (value.railFeedStatus == null ||
+      (Array.isArray(value.railFeedStatus) && value.railFeedStatus.every(isRailFeedStatus)))
   ) {
-    return { liveTrains: value.liveTrains, countryBoard: value.countryBoard };
+    return {
+      liveTrains: value.liveTrains,
+      countryBoard: value.countryBoard,
+      railFeedStatus: value.railFeedStatus ?? null,
+    };
   }
 }

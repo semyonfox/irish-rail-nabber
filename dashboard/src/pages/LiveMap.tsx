@@ -6,6 +6,7 @@ import TrainDetail from "../components/TrainDetail";
 import StationDetail from "../components/StationDetail";
 import RouteDetail from "../components/RouteDetail";
 import { STATIONS } from "../graphql/queries";
+import { busUpdateAge as feedUpdateAge } from "../utils/busRealtime";
 import { useLiveRail } from "../utils/useLiveRail";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import type { RailStation } from "../components/TrainMap";
@@ -15,6 +16,14 @@ import { Empty, SearchInput, Segmented } from "../components/ui";
 interface StationsData {
   stations: RailStation[];
 }
+
+const feedLabels = new Map([
+  ["getAllStationsXML", "Station list"],
+  ["getCurrentTrainsXML", "Train positions"],
+  ["getHaconTrainsXML", "Train details"],
+  ["getStationDataByCodeXML", "Station boards"],
+  ["getTrainMovementsXML", "Train movements"],
+]);
 
 export default function LiveMap() {
   const [selectedTrain, setSelectedTrain] = useState<{
@@ -33,6 +42,18 @@ export default function LiveMap() {
   const trains = liveData?.liveTrains ?? [];
   const stations = stationsData?.stations ?? [];
   const board = liveData?.countryBoard ?? [];
+  const feedStatus = liveData?.railFeedStatus;
+  const staleFeeds = feedStatus?.filter((feed) => feed.stale) ?? [];
+  const hasStaleFeed = staleFeeds.length > 0;
+  const status = liveError
+    ? "Updates unavailable"
+    : !liveData
+      ? "Checking rail feed"
+      : hasStaleFeed
+        ? "Stale rail data"
+        : feedStatus
+          ? "Latest rail feed"
+          : "Rail freshness unavailable";
 
   const selectTrain = (trainCode: string) => {
     const trainDate = trains.find((train) => train.trainCode === trainCode)?.trainDate ?? null;
@@ -87,15 +108,24 @@ export default function LiveMap() {
           board={board}
           known={Boolean(liveData)}
           stationsKnown={Boolean(stationsData)}
-          live={Boolean(liveData) && !liveError}
-          status={
-            liveError
-              ? "Updates unavailable"
-              : !liveData
-                ? "Checking rail feed"
-                : "Latest rail feed"
-          }
+          live={Boolean(feedStatus) && !hasStaleFeed && !liveError}
+          status={status}
+          statusTone={hasStaleFeed ? "warn" : undefined}
         >
+          {hasStaleFeed && (
+            <ul className="mt-3 space-y-1 text-sm text-warn" aria-label="Stale rail feeds">
+              {staleFeeds.map(({ endpoint, lastSuccessAt }) => (
+                <li key={endpoint}>
+                  {feedLabels.get(endpoint) ?? endpoint} ·{" "}
+                  {lastSuccessAt ? (
+                    <time dateTime={lastSuccessAt}>{feedUpdateAge(lastSuccessAt)}</time>
+                  ) : (
+                    feedUpdateAge(null)
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
           <p className="mt-3 text-sm text-ink-2">
             Choose a service or station below to open its board. No account needed.
           </p>
@@ -182,7 +212,9 @@ export default function LiveMap() {
               <Empty className="!min-h-16">
                 {needle
                   ? "No trains match. Try a different search."
-                  : "No services in the latest rail feed."}
+                  : staleFeeds.some((feed) => feed.endpoint === "getCurrentTrainsXML")
+                    ? "Train positions may be out of date."
+                    : "No services in the latest rail feed."}
               </Empty>
             ) : null}
             {listMode === "stations" &&

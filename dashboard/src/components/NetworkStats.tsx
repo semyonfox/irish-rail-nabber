@@ -11,6 +11,7 @@ interface Props {
   stations: RailStation[];
   board: RailBoardEvent[];
   status?: string;
+  statusTone?: "warn";
   live?: boolean;
   known?: boolean;
   stationsKnown?: boolean;
@@ -22,6 +23,7 @@ export default function NetworkStats({
   stations,
   board,
   status = "Live now",
+  statusTone,
   live = true,
   known = true,
   stationsKnown = true,
@@ -35,6 +37,7 @@ export default function NetworkStats({
   return (
     <LiveNetworkSummary
       status={status}
+      statusTone={statusTone}
       live={live}
       count={known ? trains.length : "--"}
       caption={trains.length === 1 ? "train running" : "trains running"}

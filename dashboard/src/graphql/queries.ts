@@ -15,6 +15,11 @@ export const LIVE_RAIL_OVERVIEW = gql`
     countryBoard(limit: $boardLimit, minutes: $boardMinutes) {
       lateMinutes
     }
+    railFeedStatus {
+      endpoint
+      lastSuccessAt
+      stale
+    }
   }
 `;
 

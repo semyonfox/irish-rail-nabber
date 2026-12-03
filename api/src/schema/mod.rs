@@ -5,6 +5,7 @@ pub mod bus_history;
 pub mod bus_live;
 pub mod bus_published;
 mod insights;
+pub(crate) mod rail_freshness;
 mod sql;
 pub mod station;
 pub mod train;

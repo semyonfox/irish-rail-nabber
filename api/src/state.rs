@@ -9,6 +9,7 @@ use crate::schema::bus_history::{
 };
 use crate::schema::bus_live::{BusBunch, BusServiceNotice, ShapeKey};
 use crate::schema::bus_published::{BusPublishedDataset, BusPublishedPage};
+use crate::schema::rail_freshness::RailFeedStatus;
 use crate::schema::types::{
     BusDeparture, BusRealtimeStatus, BusRouteDelay, BusRouteShape, BusStop, BusVehicle,
     DelayHistoryPoint, NetworkSummary, RouteReliability, StationDelayStats,
@@ -39,6 +40,7 @@ pub struct QueryCache {
     pub bus_bunching: Cache<(), Arc<Vec<BusBunch>>>,
     pub bus_service_notices: Cache<(), Arc<Vec<BusServiceNotice>>>,
     pub bus_realtime_status: Cache<(), Arc<BusRealtimeStatus>>,
+    pub rail_feed_status: Cache<(), Arc<Vec<RailFeedStatus>>>,
 }
 
 impl QueryCache {
@@ -69,6 +71,7 @@ impl QueryCache {
             bus_bunching: cache(Duration::from_secs(30), 1),
             bus_service_notices: cache(Duration::from_secs(60), 1),
             bus_realtime_status: cache(Duration::from_secs(15), 1),
+            rail_feed_status: cache(Duration::from_secs(15), 1),
         }
     }
 }

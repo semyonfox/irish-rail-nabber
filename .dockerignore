@@ -5,6 +5,9 @@
 !requirements.txt
 !schema.sql
 !daemon.py
+!api/
+api/*
+!api/feed-stale-seconds.json
 !context_collector.py
 !bus_daemon.py
 !migrations/

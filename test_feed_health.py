@@ -1,7 +1,9 @@
 """Feed staleness rules behind the daemon's feed-health alerts."""
 import unittest
+from unittest.mock import AsyncMock
 
-from daemon import parse_feed_thresholds, stale_feeds
+from daemon import IrishRailDaemon, parse_feed_thresholds, stale_feeds
+from test_rail_movements import RecordingPool
 
 
 class StaleFeedsTest(unittest.TestCase):
@@ -33,6 +35,33 @@ class ThresholdsTest(unittest.TestCase):
             ),
             {"trains": 600, "boards": 600, "extra": 60},
         )
+
+
+class OvernightFetchTest(unittest.IsolatedAsyncioTestCase):
+    async def test_empty_polls_still_succeed_after_deduplication(self):
+        daemon = IrishRailDaemon("unused")
+        daemon.pool = RecordingPool()
+        daemon.station_codes = ["BRAY"]
+        daemon._refresh_type_map = AsyncMock()
+        daemon.fetch_api = AsyncMock(return_value="<empty />")
+
+        collectors = (
+            (daemon.fetch_trains, "getCurrentTrainsXML"),
+            (daemon.fetch_hacon, "getHaconTrainsXML"),
+            (daemon.fetch_all_station_boards, "getStationDataByCodeXML"),
+        )
+        for collect, endpoint in collectors:
+            with self.subTest(endpoint=endpoint):
+                await collect()
+                await collect()
+                self.assertEqual(
+                    [row[:3] for row in daemon.pool.rows if row[0] == endpoint],
+                    [(endpoint, 0, "success"), (endpoint, 0, "success")],
+                )
+
+        daemon.fetch_api.return_value = None
+        await daemon.fetch_all_station_boards()
+        self.assertEqual(daemon.pool.rows[-1][:3], ("getStationDataByCodeXML", 0, "failed"))
 
 
 if __name__ == "__main__":

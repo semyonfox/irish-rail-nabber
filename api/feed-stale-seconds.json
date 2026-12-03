@@ -1,0 +1,7 @@
+{
+  "getAllStationsXML": 172800,
+  "getCurrentTrainsXML": 300,
+  "getHaconTrainsXML": 300,
+  "getStationDataByCodeXML": 600,
+  "getTrainMovementsXML": 1800
+}

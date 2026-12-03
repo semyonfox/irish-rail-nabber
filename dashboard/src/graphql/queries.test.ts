@@ -34,8 +34,12 @@ function childFields(document: DocumentNode, rootName: string) {
 }
 
 describe("live overview operations", () => {
-  test("fetches rail map and board data in one operation", () => {
-    expect(rootFields(LIVE_RAIL_OVERVIEW)).toEqual(["liveTrains", "countryBoard"]);
+  test("fetches rail map, board and feed status in one operation", () => {
+    expect(rootFields(LIVE_RAIL_OVERVIEW)).toEqual([
+      "liveTrains",
+      "countryBoard",
+      "railFeedStatus",
+    ]);
     expect(childFields(LIVE_RAIL_OVERVIEW, "liveTrains")).toContain("trainDate");
   });
 
@@ -51,10 +55,21 @@ describe("live overview operations", () => {
       fetchedAt: null,
     };
     const event = { lateMinutes: null };
+    const feed = { endpoint: "getCurrentTrainsXML", lastSuccessAt: null, stale: true };
     expect(Object.keys(train).sort()).toEqual(childFields(LIVE_RAIL_OVERVIEW, "liveTrains").sort());
     expect(Object.keys(event)).toEqual(childFields(LIVE_RAIL_OVERVIEW, "countryBoard"));
-    const snapshot = { liveTrains: [train], countryBoard: [event, { lateMinutes: 5 }] };
+    expect(Object.keys(feed)).toEqual(childFields(LIVE_RAIL_OVERVIEW, "railFeedStatus"));
+    const snapshot = {
+      liveTrains: [train],
+      countryBoard: [event, { lateMinutes: 5 }],
+      railFeedStatus: [feed],
+    };
     expect(parseLiveRailPayload(JSON.stringify(snapshot))).toEqual(snapshot);
+    expect(parseLiveRailPayload('{"liveTrains":[],"countryBoard":[]}')).toEqual({
+      liveTrains: [],
+      countryBoard: [],
+      railFeedStatus: null,
+    });
   });
 
   test("rejects malformed or partial rail stream snapshots", () => {
@@ -64,6 +79,7 @@ describe("live overview operations", () => {
       '{"liveTrains":[{"trainCode":"E123"}],"countryBoard":[]}',
       '{"liveTrains":[],"countryBoard":[{"lateMinutes":"5"}]}',
       '{"liveTrains":[],"countryBoard":[{"lateMinutes":1.5}]}',
+      '{"liveTrains":[],"countryBoard":[],"railFeedStatus":[{"endpoint":"getAllStationsXML","lastSuccessAt":null,"stale":"false"}]}',
     ]) {
       expect(parseLiveRailPayload(payload)).toBeUndefined();
     }
