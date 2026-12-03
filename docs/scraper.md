@@ -32,6 +32,22 @@ Benchmarked April 2026. Earlier 3s intervals were ~75% wasted.
 | Alert impact matching | 15 min | only alerts that ended more than 2h ago, once each |
 | Rail segment rollup | 1h | one service day at a time from 04:00 the next morning, backfilling 3 older days per run |
 
+## Feed health alerts
+
+Every 60s the daemon checks when each feed last fetched successfully. A feed is stale once that is older than its limit:
+
+| Feed | Stale after |
+|------|-------------|
+| `getCurrentTrainsXML`, `getHaconTrainsXML` | 5 min |
+| `getStationDataByCodeXML` | 10 min |
+| `getTrainMovementsXML` | 30 min |
+| `getAllStationsXML` | 2 days |
+| `connect/messages` (only with `RAIL_NOTICES=1`) | 6 h |
+
+Only a missing success counts. Current trains and station boards succeed with zero rows overnight, which is normal. Time before the daemon started doesn't count, so after a restart each feed gets one full limit to catch up.
+
+When a feed goes stale the daemon logs an error, and logs again when it recovers. Nothing repeats while the state holds. Set `FEED_ALERT_WEBHOOK_URL` to also POST those lines as plain text, which an ntfy topic URL accepts as it is. Override limits in seconds with `FEED_STALE_SECONDS`, for example `getTrainMovementsXML=3600,getAllStationsXML=259200`.
+
 ## Deduplication
 
 Hash-based at four granularities. Without this, the database would grow ~10× faster with identical rows.
