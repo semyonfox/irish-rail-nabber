@@ -96,7 +96,7 @@ api.portal()
 
 GraphQL and REST calls attach the current Clerk bearer token. Credentials remain enabled for Clerk's first-party `__session` cookie fallback.
 
-The live rail map opens a same-origin `EventSource` to `/live/rail`. If the connection fails or the first snapshot takes more than 10 seconds, the map switches to the GraphQL overview query with a 60-second poll and retries the stream with backoff and jitter. Hidden tabs close the stream and suspend timed polling.
+The live rail map opens a same-origin `EventSource` to `/live/rail`. If the connection fails, the first snapshot takes more than 10 seconds, or 40 seconds pass without one, the map switches to the GraphQL overview query with a 60-second poll and retries the stream with backoff and jitter. Hidden tabs close the stream and suspend timed polling.
 
 The public bus page searches the active static GTFS snapshot and polls one GraphQL request each minute for the selected stop board, current vehicle positions, and route delay history over 6-, 24-, or 72-hour windows. The API serves cached database state while the collector alternates the upstream NTA TripUpdates and Vehicles operations within one shared request-per-minute budget. Vehicle dots use the latest accepted Vehicles snapshot; when that operation has no current positions, the stop search and static schedule remain available.
 

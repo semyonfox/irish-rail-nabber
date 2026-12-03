@@ -74,6 +74,9 @@ async fn produce(
         while updates.receiver_count() == 0 {
             subscribed.notified().await;
         }
+        // the payload was cleared while idle, so fetch now rather than make
+        // the new viewer wait out the rest of the old tick
+        interval.reset_immediately();
 
         tokio::select! {
             biased;
@@ -88,7 +91,12 @@ async fn produce(
                         Ok(payload) => {
                             updates.send_replace(Some(payload.into()));
                         }
-                        Err(error) => tracing::warn!(%error, "live rail refresh failed"),
+                        Err(error) => {
+                            tracing::warn!(%error, "live rail refresh failed");
+                            // stop serving the old snapshot so clients drop to
+                            // polling and show the error instead of frozen data
+                            updates.send_replace(None);
+                        }
                     }
                 }
             } => {}

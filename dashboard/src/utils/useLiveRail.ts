@@ -4,6 +4,11 @@ import { parseLiveRailPayload, type LiveRailOverviewData } from "./liveRailPaylo
 import { usePollingQuery } from "./usePollingQuery";
 
 const FIRST_PAYLOAD_TIMEOUT_MS = 10_000;
+// the server pushes every 15 s, so this much silence means a stalled stream
+// even if keep-alive comments are still holding the connection open
+const STALL_TIMEOUT_MS = 40_000;
+// only a stream that stayed up this long earns a reset of the backoff
+const STABLE_STREAM_MS = 60_000;
 const MAX_RECONNECT_DELAY_MS = 60_000;
 
 export function useLiveRail() {
@@ -32,10 +37,12 @@ export function useLiveRail() {
     let connectTimeout: ReturnType<typeof setTimeout> | undefined;
     let reconnectTimeout: ReturnType<typeof setTimeout> | undefined;
     let reconnectDelay = 1_000;
+    let liveSince: number | undefined;
 
     const canConnect = () => document.visibilityState === "visible" && navigator.onLine;
 
     function disconnect() {
+      liveSince = undefined;
       source?.close();
       source = undefined;
       clearTimeout(connectTimeout);
@@ -45,6 +52,9 @@ export function useLiveRail() {
     }
 
     function fallBack() {
+      if (liveSince !== undefined && Date.now() - liveSince >= STABLE_STREAM_MS) {
+        reconnectDelay = 1_000;
+      }
       disconnect();
       if (!canConnect()) return;
 
@@ -86,8 +96,8 @@ export function useLiveRail() {
         }
 
         clearTimeout(connectTimeout);
-        connectTimeout = undefined;
-        reconnectDelay = 1_000;
+        connectTimeout = setTimeout(fallBack, STALL_TIMEOUT_MS);
+        liveSince ??= Date.now();
         setPushed(data);
         setStatus("live");
       };
