@@ -1,6 +1,7 @@
 import { Kind, type DocumentNode } from "graphql";
 import { describe, expect, test } from "vite-plus/test";
 
+import { parseLiveRailPayload } from "../utils/liveRailPayload";
 import { BUS_LIVE_OVERVIEW, BUS_SCHEDULED_ROUTE_SHAPES, LIVE_RAIL_OVERVIEW } from "./queries";
 
 function rootFields(document: DocumentNode) {
@@ -36,6 +37,36 @@ describe("live overview operations", () => {
   test("fetches rail map and board data in one operation", () => {
     expect(rootFields(LIVE_RAIL_OVERVIEW)).toEqual(["liveTrains", "countryBoard"]);
     expect(childFields(LIVE_RAIL_OVERVIEW, "liveTrains")).toContain("trainDate");
+  });
+
+  test("accepts rail stream snapshots with the fallback query's fields and nulls", () => {
+    const train = {
+      trainCode: "E123",
+      trainDate: "2026-12-03",
+      latitude: 53.27,
+      longitude: -9.05,
+      trainStatus: null,
+      direction: null,
+      trainType: null,
+      fetchedAt: null,
+    };
+    const event = { lateMinutes: null };
+    expect(Object.keys(train).sort()).toEqual(childFields(LIVE_RAIL_OVERVIEW, "liveTrains").sort());
+    expect(Object.keys(event)).toEqual(childFields(LIVE_RAIL_OVERVIEW, "countryBoard"));
+    const snapshot = { liveTrains: [train], countryBoard: [event, { lateMinutes: 5 }] };
+    expect(parseLiveRailPayload(JSON.stringify(snapshot))).toEqual(snapshot);
+  });
+
+  test("rejects malformed or partial rail stream snapshots", () => {
+    for (const payload of [
+      "<html>",
+      '{"liveTrains":[]}',
+      '{"liveTrains":[{"trainCode":"E123"}],"countryBoard":[]}',
+      '{"liveTrains":[],"countryBoard":[{"lateMinutes":"5"}]}',
+      '{"liveTrains":[],"countryBoard":[{"lateMinutes":1.5}]}',
+    ]) {
+      expect(parseLiveRailPayload(payload)).toBeUndefined();
+    }
   });
 
   test("fetches bus board, vehicles, live shapes and route delays in one operation", () => {

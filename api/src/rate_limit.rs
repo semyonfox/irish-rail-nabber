@@ -181,12 +181,19 @@ fn get_client_ip(request: &Request) -> String {
     client.to_string()
 }
 
-fn resolve_subject_and_role(auth_user: Option<&AuthUser>, ip: &str) -> (String, String) {
+fn resolve_subject_and_role(
+    auth_user: Option<&AuthUser>,
+    ip: &str,
+    prefix: &str,
+) -> (String, String) {
     if let Some(user) = auth_user {
-        return (format!("user:{}", user.id), user.role.clone());
+        return (format!("{prefix}user:{}", user.id), user.role.clone());
     }
 
-    (format!("ip:{}", hash_identity(ip)), "free".to_string())
+    (
+        format!("{prefix}ip:{}", hash_identity(ip)),
+        "free".to_string(),
+    )
 }
 
 fn billing_subject(action: BillingAction, user: &AuthUser) -> String {
@@ -241,12 +248,28 @@ pub async fn graphql_rate_limit(
         return next.run(request).await;
     }
 
+    metered_request(state, request, next, "").await
+}
+
+pub async fn live_rail_rate_limit(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if request.method() != Method::GET {
+        return next.run(request).await;
+    }
+
+    metered_request(state, request, next, "live:").await
+}
+
+async fn metered_request(state: AppState, request: Request, next: Next, prefix: &str) -> Response {
     let maybe_user = request
         .extensions()
         .get::<Option<AuthUser>>()
         .and_then(std::option::Option::as_ref);
     let ip = get_client_ip(&request);
-    let (subject, role) = resolve_subject_and_role(maybe_user, &ip);
+    let (subject, role) = resolve_subject_and_role(maybe_user, &ip, prefix);
     let limit = plan_limit(&role);
     let usage = match usage_store::record_daily_request(&state.pool, &subject, &role).await {
         Ok(usage) => usage,

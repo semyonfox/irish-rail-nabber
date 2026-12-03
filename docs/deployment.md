@@ -101,6 +101,17 @@ Forward it into the API container through the operator stack. Without this
 setting, anonymous visitors share the proxy's quota. See
 [API proxy trust](api.md#anonymous-rate-limits-behind-proxies) for header rules.
 
+## Live rail stream
+
+Deploy the updated API and dashboard images together. Recreating the dashboard
+container loads the new nginx route for `/live/rail`. If nginx is managed
+separately, install the updated config and reload it. The route disables
+buffering and caching so each SSE message reaches the browser as it arrives.
+
+The API allows 256 simultaneous live rail streams per process by default.
+To change it, pass `LIVE_RAIL_MAX_CONNECTIONS` to the API container through the
+operator stack.
+
 ## Existing production rollout
 
 ```bash

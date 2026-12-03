@@ -1,6 +1,7 @@
 use async_graphql::{ComplexObject, SimpleObject};
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, Utc};
+use serde::Serialize;
 
 use crate::models::*;
 
@@ -244,7 +245,8 @@ impl From<BusRouteDelayRow> for BusRouteDelay {
     }
 }
 
-#[derive(SimpleObject)]
+#[derive(SimpleObject, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TrainPosition {
     pub train_code: String,
     pub train_date: Option<String>,

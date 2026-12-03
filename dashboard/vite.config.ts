@@ -28,6 +28,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/graphql": "http://localhost:8001",
+      "/live/rail": "http://localhost:8001",
       "/api/chat": {
         target: "http://localhost:8001",
         rewrite: (path) => path.replace(/^\/api\/chat/, "/chat"),

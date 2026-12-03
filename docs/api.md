@@ -249,6 +249,14 @@ GET `/graphql` serves only the playground HTML, so it remains unmetered.
 GraphQL queries execute via POST and count towards the quota. OPTIONS remains
 unmetered for CORS preflight.
 
+## Live rail stream
+
+`GET /live/rail` sends server-sent events with a JSON snapshot in each `data` message. The top-level fields are `liveTrains`, with the live map's GraphQL train fields, and `countryBoard`, with up to 100 entries of `{ "lateMinutes": number | null }` from the last 45 minutes. New connections receive the current snapshot at once, or the next one if the producer was idle.
+
+One producer per API process refreshes both queries every 15 seconds while subscribers are connected. If a refresh fails, the API drops the previous snapshot rather than serve frozen data, keeps sending keep-alive comments and retries on the next tick.
+
+Each GET counts once in a separate live rail usage bucket under the existing plan limits. The stream returns HTTP 503 at the concurrent connection cap. Set `LIVE_RAIL_MAX_CONNECTIONS` to override the default of 256 per API process. Set it to 0 to disable the stream. The dashboard nginx also caps each client address at 8 concurrent streams.
+
 ## Environment
 
 The API reads `.env.local` first, then `.env`. Required:

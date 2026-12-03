@@ -3,6 +3,7 @@ mod billing;
 mod chat;
 mod db;
 mod geometry;
+mod live_rail;
 mod models;
 mod rate_limit;
 mod schema;
@@ -120,8 +121,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             rate_limit::graphql_rate_limit,
         ));
 
+    let live_rail_routes = Router::new()
+        .route(
+            "/live/rail",
+            get(live_rail::live_rail).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
+        )
+        .layer(Extension(live_rail::LiveRail::spawn(
+            app_state.pool.clone(),
+        )))
+        .layer(axum_middleware::from_fn_with_state(
+            app_state.clone(),
+            rate_limit::live_rail_rate_limit,
+        ));
+
     let app = Router::new()
         .merge(graphql_routes)
+        .merge(live_rail_routes)
         .merge(chat_routes.layer(axum_middleware::from_fn_with_state(
             app_state.clone(),
             rate_limit::graphql_rate_limit,

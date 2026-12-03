@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useQuery, type AnyVariables, type DocumentInput } from "urql";
+import { useQuery, type AnyVariables, type DocumentInput, type RequestPolicy } from "urql";
 
 // urql doesn't have a built-in pollInterval, so we roll our own
 // by re-executing the query on an interval.
@@ -11,11 +11,12 @@ export function usePollingQuery<
   variables?: Variables;
   pause?: boolean;
   pollInterval?: number;
+  requestPolicy?: RequestPolicy;
 }) {
   const [result, reexecute] = useQuery<Data, Variables>({
     query: opts.query,
     variables: opts.variables as Variables,
-    requestPolicy: "cache-first",
+    requestPolicy: opts.requestPolicy ?? "cache-first",
     pause: opts.pause,
   });
 
