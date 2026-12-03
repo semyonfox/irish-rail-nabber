@@ -73,13 +73,11 @@ _CONNECT_KEY_RE = re.compile(r'apiKey:"([A-Za-z0-9_-]{16,})"')
 # trains and the station boards succeed with zero rows overnight, so only a
 # missing success counts. override with FEED_STALE_SECONDS, e.g.
 # "getTrainMovementsXML=3600,getAllStationsXML=259200"
-FEED_STALE_SECONDS = {
-    "getCurrentTrainsXML": 300,
-    "getHaconTrainsXML": 300,
-    "getStationDataByCodeXML": 600,
-    "getTrainMovementsXML": 1800,
-    "getAllStationsXML": 2 * 86400,
-}
+FEED_STALE_SECONDS = json.loads(
+    (Path(__file__).parent / "api" / "feed-stale-seconds.json").read_text(
+        encoding="utf-8"
+    )
+)
 if RAIL_NOTICES_ENABLED:
     FEED_STALE_SECONDS["connect/messages"] = 6 * 3600
 FEED_HEALTH_INTERVAL = 60
@@ -881,7 +879,7 @@ class IrishRailDaemon:
             if content_hash == self.prev_trains_hash:
                 duration = int((datetime.now() - start).total_seconds() * 1000)
                 await self.record_fetch(
-                    "getCurrentTrainsXML", 0, "skipped", duration_ms=duration
+                    "getCurrentTrainsXML", 0, "success", duration_ms=duration
                 )
                 return
 
@@ -965,7 +963,7 @@ class IrishRailDaemon:
             if content_hash == self.prev_hacon_hash:
                 duration = int((datetime.now() - start).total_seconds() * 1000)
                 await self.record_fetch(
-                    "getHaconTrainsXML", 0, "skipped", duration_ms=duration
+                    "getHaconTrainsXML", 0, "success", duration_ms=duration
                 )
                 return
 
@@ -1084,6 +1082,7 @@ class IrishRailDaemon:
         board_results = await asyncio.gather(*fetch_tasks, return_exceptions=True)
 
         changed_count = 0
+        had_success = False
         total_records = 0
         write_error = None
 
@@ -1098,6 +1097,7 @@ class IrishRailDaemon:
 
             content_hash = stable_hash(_TIMESTAMP_RE.sub("", xml))
             if self.prev_boards_hashes.get(station_code) == content_hash:
+                had_success = True
                 continue
 
             try:
@@ -1111,13 +1111,12 @@ class IrishRailDaemon:
                 continue
 
             self.prev_boards_hashes[station_code] = content_hash
+            had_success = True
             changed_count += 1
             total_records += count
 
         duration = int((datetime.now() - start).total_seconds() * 1000)
-        status = "success" if changed_count > 0 else "skipped"
-        if write_error is not None:
-            status = "failed"
+        status = "success" if had_success and write_error is None else "failed"
         await self.record_fetch(
             "getStationDataByCodeXML",
             total_records,

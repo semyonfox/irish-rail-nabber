@@ -17,10 +17,12 @@ use tokio::{
 };
 
 use crate::schema::{
+    rail_freshness::{rail_feed_status, RailFeedStatus},
     station::fetch_country_board,
     train::fetch_live_trains,
     types::{CountryBoardEvent, TrainPosition},
 };
+use crate::state::QueryCache;
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
 const DEFAULT_MAX_CONNECTIONS: usize = 256;
@@ -33,7 +35,7 @@ pub struct LiveRail {
 }
 
 impl LiveRail {
-    pub fn spawn(pool: PgPool) -> Self {
+    pub fn spawn(pool: PgPool, cache: QueryCache) -> Self {
         let max_connections = std::env::var("LIVE_RAIL_MAX_CONNECTIONS")
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
@@ -45,7 +47,12 @@ impl LiveRail {
             subscribed: Arc::new(Notify::new()),
             connections: Arc::new(Semaphore::new(max_connections)),
         };
-        tokio::spawn(produce(pool, rail.updates.clone(), rail.subscribed.clone()));
+        tokio::spawn(produce(
+            pool,
+            cache,
+            rail.updates.clone(),
+            rail.subscribed.clone(),
+        ));
         rail
     }
 }
@@ -55,6 +62,7 @@ impl LiveRail {
 struct LiveRailPayload {
     live_trains: Vec<TrainPosition>,
     country_board: Vec<LiveBoardEvent>,
+    rail_feed_status: Option<Vec<RailFeedStatus>>,
 }
 
 #[derive(Serialize)]
@@ -65,6 +73,7 @@ struct LiveBoardEvent {
 
 async fn produce(
     pool: PgPool,
+    cache: QueryCache,
     updates: Arc<watch::Sender<Option<Arc<str>>>>,
     subscribed: Arc<Notify>,
 ) {
@@ -87,7 +96,7 @@ async fn produce(
                     if updates.receiver_count() == 0 {
                         break;
                     }
-                    match fetch_payload(&pool).await {
+                    match fetch_payload(&pool, &cache).await {
                         Ok(payload) => {
                             updates.send_replace(Some(payload.into()));
                         }
@@ -107,7 +116,10 @@ async fn produce(
     }
 }
 
-async fn fetch_payload(pool: &PgPool) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+async fn fetch_payload(
+    pool: &PgPool,
+    cache: &QueryCache,
+) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     let (trains, board) = tokio::try_join!(
         fetch_live_trains(pool, None),
         fetch_country_board(pool, 100, 45),
@@ -121,6 +133,7 @@ async fn fetch_payload(pool: &PgPool) -> Result<String, Box<dyn std::error::Erro
                 late_minutes: event.late_minutes,
             })
             .collect(),
+        rail_feed_status: rail_feed_status(pool, cache).await,
     };
     Ok(serde_json::to_string(&payload)?)
 }

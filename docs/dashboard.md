@@ -98,6 +98,8 @@ GraphQL and REST calls attach the current Clerk bearer token. Credentials remain
 
 The live rail map opens a same-origin `EventSource` to `/live/rail`. If the connection fails, the first snapshot takes more than 10 seconds, or 40 seconds pass without one, the map switches to the GraphQL overview query with a 60-second poll and retries the stream with backoff and jitter. Hidden tabs close the stream and suspend timed polling.
 
+“Stale rail data” appears in the rail map summary when any public rail feed passes its freshness limit. The summary details list the affected feeds and how long ago each last succeeded. The map keeps showing the data it has. Both the stream and its public GraphQL fallback include freshness in the overview, so visitors see the warning without an account. Successful empty polls keep a quiet overnight feed fresh.
+
 The public bus page searches the active static GTFS snapshot and polls one GraphQL request each minute for the selected stop board, current vehicle positions, and route delay history over 6-, 24-, or 72-hour windows. The API serves cached database state while the collector alternates the upstream NTA TripUpdates and Vehicles operations within one shared request-per-minute budget. Vehicle dots use the latest accepted Vehicles snapshot; when that operation has no current positions, the stop search and static schedule remain available.
 
 ## Auth flow

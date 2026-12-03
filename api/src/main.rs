@@ -72,7 +72,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pool = db::create_pool().await;
     tracing::info!("connected to database");
 
-    let schema = schema::build_schema(pool.clone(), QueryCache::new());
+    let cache = QueryCache::new();
+    let schema = schema::build_schema(pool.clone(), cache.clone());
     let app_state = AppState { pool, schema };
 
     let cors_origins = std::env::var("CORS_ORIGINS")
@@ -128,6 +129,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .layer(Extension(live_rail::LiveRail::spawn(
             app_state.pool.clone(),
+            cache,
         )))
         .layer(axum_middleware::from_fn_with_state(
             app_state.clone(),

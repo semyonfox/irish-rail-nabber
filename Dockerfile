@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -v -r requirements.txt
 
 COPY schema.sql .
 COPY daemon.py .
+COPY api/feed-stale-seconds.json api/
 COPY context_collector.py .
 COPY bus_daemon.py .
 COPY migrations/ ./migrations/

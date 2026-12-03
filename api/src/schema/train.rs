@@ -4,9 +4,11 @@ use sqlx::PgPool;
 
 use super::bounds::{clamp_i32, TRAIN_HISTORY_HOURS};
 use super::rail_cutoff;
+use super::rail_freshness::{self, RailFeedStatus};
 use super::sql::{irish_coordinates, zero_coordinates};
 use super::types::{RouteSegment, TrainMovement, TrainPosition};
 use crate::models::{RouteSegmentRow, TrainMovementRow, TrainPositionRow};
+use crate::state::QueryCache;
 
 macro_rules! live_trains_sql {
     ($filter:literal) => {
@@ -34,6 +36,12 @@ pub struct TrainQuery;
 
 #[Object]
 impl TrainQuery {
+    async fn rail_feed_status(&self, ctx: &Context<'_>) -> Result<Option<Vec<RailFeedStatus>>> {
+        let pool = ctx.data::<PgPool>()?;
+        let cache = ctx.data::<QueryCache>()?;
+        Ok(rail_freshness::rail_feed_status(pool, cache).await)
+    }
+
     async fn live_trains(
         &self,
         ctx: &Context<'_>,

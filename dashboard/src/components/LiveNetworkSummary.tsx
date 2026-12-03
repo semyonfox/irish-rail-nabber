@@ -3,6 +3,7 @@ import { MiniStat } from "./ui";
 
 export default function LiveNetworkSummary({
   status,
+  statusTone,
   live,
   count,
   caption,
@@ -11,6 +12,7 @@ export default function LiveNetworkSummary({
   children,
 }: {
   status: string;
+  statusTone?: "warn";
   live: boolean;
   count: number | string;
   caption: string;
@@ -28,7 +30,7 @@ export default function LiveNetworkSummary({
       aria-label="Live network summary"
     >
       <div className="flex items-center justify-between gap-3">
-        <span className="eyebrow">
+        <span className={statusTone === "warn" ? "eyebrow text-warn" : "eyebrow"} role="status">
           {live && <span className="live-dot" />}
           {status}
         </span>
