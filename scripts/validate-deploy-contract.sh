@@ -43,4 +43,51 @@ grep -Fq 'COPY nginx.conf /etc/nginx/conf.d/default.conf' dashboard/Dockerfile
 grep -Fq 'apk add --no-cache wget' dashboard/Dockerfile
 grep -Fq 'HEALTHCHECK' dashboard/Dockerfile
 
+# migrate replays schema.sql and every migration on each deploy against the
+# live collector, so numbering must stay ordered and no file may delete or
+# rewrite rows. reviewed exceptions are listed as file:statement
+allowed_destructive=(
+  "migrations/016_retire_legacy_bus_stop_updates.sql:DROP TABLE"
+)
+destructive='\b(DELETE[[:space:]]+FROM|TRUNCATE|UPDATE[[:space:]]+[[:alnum:]_."]+[[:space:]]+SET|DROP[[:space:]]+(TABLE|SCHEMA|COLUMN|DATABASE)|drop_chunks|add_retention_policy)\b'
+
+expected=1
+for migration in migrations/*.sql; do
+  name=$(basename "$migration")
+  if [[ ! "$name" =~ ^([0-9]{3})_[a-z0-9_]+\.sql$ ]] || ((10#${BASH_REMATCH[1]} != expected)); then
+    echo "Migration $name is out of sequence, expected prefix $(printf '%03d' "$expected")" >&2
+    exit 1
+  fi
+  expected=$((expected + 1))
+done
+
+for sql in schema.sql migrations/*.sql; do
+  while IFS= read -r statement; do
+    [ -n "$statement" ] || continue
+    statement=$(tr -s '[:space:]' ' ' <<<"$statement" | tr '[:lower:]' '[:upper:]' | sed 's/ *$//')
+    allowed=false
+    for entry in "${allowed_destructive[@]}"; do
+      [[ "$sql:$statement" == "$entry"* ]] && allowed=true
+    done
+    if [ "$allowed" = false ]; then
+      echo "$sql runs '$statement' on every deploy. Migrations must never delete or rewrite collected rows" >&2
+      exit 1
+    fi
+  done < <(sed 's/--.*$//' "$sql" | tr '\n' ' ' | grep -oiE "$destructive" || true)
+done
+
+if git grep -nE 'add_retention_policy|drop_chunks' -- '*.py' '*.rs' '*.sql' '*.sh' ':!scripts/validate-deploy-contract.sh'; then
+  echo "Collected history has no retention policy. Remove the call above" >&2
+  exit 1
+fi
+
+# the dev proxy and nginx must expose the same api prefixes, or a route that
+# works under vp dev 404s in production
+while IFS= read -r prefix; do
+  if ! grep -Eq "location (= )?${prefix}(/| |\{)" dashboard/nginx.conf; then
+    echo "dashboard/vite.config.ts proxies $prefix but dashboard/nginx.conf has no location for it" >&2
+    exit 1
+  fi
+done < <(sed -n '/proxy: {/,/^  },/p' dashboard/vite.config.ts | grep -oE '^ {6}"/[^"]+"' | tr -d ' "')
+
 echo "Deployment contract valid: ${#required_files[@]} inputs"
