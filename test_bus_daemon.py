@@ -515,6 +515,44 @@ class ParseVehiclePositionsTests(unittest.TestCase):
 
 
 class BusRealtimeFilterTests(unittest.TestCase):
+    def test_new_trips_survive_filter_in_numeric_and_named_forms(self) -> None:
+        bus_ids = ActiveBusIds(7, frozenset({"bus-route"}), {})
+        results = []
+        for relationship in (8, "8", "NEW"):
+            trip = {
+                "tripId": "extra-trip",
+                "routeId": "bus-route",
+                "startDate": "20261204",
+                "scheduleRelationship": relationship,
+            }
+            feed = parse_realtime_feed(
+                {
+                    "entity": [
+                        {
+                            "id": "extra-trip",
+                            "tripUpdate": {
+                                "trip": trip,
+                                "stopTimeUpdate": {"stopId": "stop", "stopSequence": 1},
+                            },
+                        },
+                        {
+                            "id": "extra-vehicle",
+                            "vehicle": {"trip": trip, "vehicle": {"id": "bus"}},
+                        },
+                    ],
+                }
+            )
+            filtered = filter_bus_realtime_feed(feed, bus_ids)
+            results.append(filtered)
+            with self.subTest(relationship=relationship):
+                self.assertEqual(
+                    [trip.schedule_relationship for trip in filtered.trip_freshness],
+                    ["NEW"],
+                )
+                self.assertEqual(len(filtered.stop_updates), 1)
+                self.assertEqual(len(filtered.vehicle_positions), 1)
+        self.assertEqual(results, [results[0]] * len(results))
+
     def test_static_bus_trips_and_added_bus_routes_are_kept(self) -> None:
         entities = []
         cases = (

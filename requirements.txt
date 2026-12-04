@@ -1,6 +1,7 @@
 psycopg[binary]==3.3.9
 psycopg_pool==3.3.3
 aiohttp==3.14.5
+gtfs-realtime-bindings==3.0.0
 python-dotenv==1.2.4
 networkx==3.6
 pyproj==3.7.2; python_version < "3.15"

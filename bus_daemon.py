@@ -45,6 +45,13 @@ from pathlib import Path
 from types import FrameType
 from typing import Any, BinaryIO, cast
 
+from google.transit.gtfs_realtime_pb2 import (
+    FeedHeader,
+    TripDescriptor,
+    TripUpdate,
+    VehiclePosition,
+)
+
 try:
     import aiohttp
 except ModuleNotFoundError:
@@ -319,72 +326,25 @@ def _enum_text(value: object) -> str | None:
     return cleaned.upper() if cleaned is not None else None
 
 
+def _enum_names(items: Iterable[tuple[str, int]]) -> dict[str, str]:
+    return {str(number): name for name, number in items}
+
+
+_INCREMENTALITY = _enum_names(FeedHeader.Incrementality.items())
+_TRIP_RELATIONSHIPS = _enum_names(TripDescriptor.ScheduleRelationship.items())
+_STOP_RELATIONSHIPS = _enum_names(TripUpdate.StopTimeUpdate.ScheduleRelationship.items())
+_VEHICLE_STOP_STATUSES = _enum_names(VehiclePosition.VehicleStopStatus.items())
+_CONGESTION_LEVELS = _enum_names(VehiclePosition.CongestionLevel.items())
+_OCCUPANCY_STATUSES = _enum_names(VehiclePosition.OccupancyStatus.items())
+
+
+def _decode_enum(value: object, names: Mapping[str, str]) -> str | None:
+    text = _enum_text(value)
+    return names.get(text, text) if text is not None else None
+
+
 def _trip_schedule_relationship(value: object) -> str:
-    relationship = _enum_text(value)
-    if relationship is None:
-        return "SCHEDULED"
-    return {
-        "0": "SCHEDULED",
-        "1": "ADDED",
-        "2": "UNSCHEDULED",
-        "3": "CANCELED",
-        "5": "REPLACEMENT",
-        "6": "DUPLICATED",
-        "7": "DELETED",
-    }.get(relationship, relationship)
-
-
-def _stop_schedule_relationship(value: object) -> str | None:
-    relationship = _enum_text(value)
-    if relationship is None:
-        return None
-    return {
-        "0": "SCHEDULED",
-        "1": "SKIPPED",
-        "2": "NO_DATA",
-        "3": "UNSCHEDULED",
-    }.get(relationship, relationship)
-
-
-def _vehicle_stop_status(value: object) -> str | None:
-    status = _enum_text(value)
-    if status is None:
-        return None
-    return {
-        "0": "INCOMING_AT",
-        "1": "STOPPED_AT",
-        "2": "IN_TRANSIT_TO",
-    }.get(status, status)
-
-
-def _congestion_level(value: object) -> str | None:
-    level = _enum_text(value)
-    if level is None:
-        return None
-    return {
-        "0": "UNKNOWN_CONGESTION_LEVEL",
-        "1": "RUNNING_SMOOTHLY",
-        "2": "STOP_AND_GO",
-        "3": "CONGESTION",
-        "4": "SEVERE_CONGESTION",
-    }.get(level, level)
-
-
-def _occupancy_status(value: object) -> str | None:
-    status = _enum_text(value)
-    if status is None:
-        return None
-    return {
-        "0": "EMPTY",
-        "1": "MANY_SEATS_AVAILABLE",
-        "2": "FEW_SEATS_AVAILABLE",
-        "3": "STANDING_ROOM_ONLY",
-        "4": "CRUSHED_STANDING_ROOM_ONLY",
-        "5": "FULL",
-        "6": "NOT_ACCEPTING_PASSENGERS",
-        "7": "NO_DATA_AVAILABLE",
-        "8": "NOT_BOARDABLE",
-    }.get(status, status)
+    return _decode_enum(value, _TRIP_RELATIONSHIPS) or "SCHEDULED"
 
 
 def _parse_timestamp(value: object) -> datetime | None:
@@ -485,15 +445,6 @@ def _normalized_start_time(value: object) -> int | str | None:
         return parse_gtfs_time(cleaned)
     except ValueError:
         return cleaned
-
-
-def _normalized_incrementality(value: object) -> str:
-    incrementality = _enum_text(value)
-    if incrementality in {None, "0", "FULL_DATASET"}:
-        return "FULL_DATASET"
-    if incrementality in {"1", "DIFFERENTIAL"}:
-        return "DIFFERENTIAL"
-    return incrementality
 
 
 @dataclass(frozen=True, slots=True)
@@ -788,7 +739,7 @@ def _parse_trip_update_entity(
         stop_id = _optional_text(_get(stop_update, "stopId"))
         stop_sequence = _optional_int(_get(stop_update, "stopSequence"))
         relationship = (
-            _stop_schedule_relationship(_get(stop_update, "scheduleRelationship"))
+            _decode_enum(_get(stop_update, "scheduleRelationship"), _STOP_RELATIONSHIPS)
             or trip_relationship
         )
         arrival_time = _parse_timestamp(_get(arrival, "time"))
@@ -863,9 +814,15 @@ def _parse_vehicle_position_entity(
     speed = _optional_float(_get(position, "speed"))
     current_stop_sequence = _optional_int(_get(vehicle_position, "currentStopSequence"))
     stop_id = _optional_text(_get(vehicle_position, "stopId"))
-    current_status = _vehicle_stop_status(_get(vehicle_position, "currentStatus"))
-    congestion_level = _congestion_level(_get(vehicle_position, "congestionLevel"))
-    occupancy_status = _occupancy_status(_get(vehicle_position, "occupancyStatus"))
+    current_status = _decode_enum(
+        _get(vehicle_position, "currentStatus"), _VEHICLE_STOP_STATUSES
+    )
+    congestion_level = _decode_enum(
+        _get(vehicle_position, "congestionLevel"), _CONGESTION_LEVELS
+    )
+    occupancy_status = _decode_enum(
+        _get(vehicle_position, "occupancyStatus"), _OCCUPANCY_STATUSES
+    )
     occupancy_percentage = _optional_int(_get(vehicle_position, "occupancyPercentage"))
     parsed_position = ParsedVehiclePosition(
         entity_id=entity_id,
@@ -915,7 +872,9 @@ def parse_realtime_feed(
 
     header = _as_mapping(_get(decoded, "header"))
     header_timestamp = _parse_timestamp(_get(header, "timestamp"))
-    incrementality = _normalized_incrementality(_get(header, "incrementality"))
+    incrementality = (
+        _decode_enum(_get(header, "incrementality"), _INCREMENTALITY) or "FULL_DATASET"
+    )
     updates: list[ParsedStopUpdate] = []
     trip_freshness: dict[str, ParsedTripFreshness] = {}
     vehicle_positions: list[ParsedVehiclePosition] = []
@@ -1153,6 +1112,7 @@ _DYNAMIC_TRIP_RELATIONSHIPS = frozenset(
         "REPLACEMENT",
         "DUPLICATED",
         "DELETED",
+        "NEW",
     }
 )
 
