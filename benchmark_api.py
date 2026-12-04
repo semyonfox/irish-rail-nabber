@@ -49,11 +49,10 @@ class HaconStats:
     changes: int = 0
     polls: int = 0
     errors: int = 0
-    # per-train tracking
-    per_train_gps: dict = field(default_factory=lambda: defaultdict(list))  # train_code -> [(round, lat, lon)]
-    per_train_lastloc: dict = field(default_factory=lambda: defaultdict(list))  # train_code -> [(round, val)]
-    per_train_diff: dict = field(default_factory=lambda: defaultdict(list))  # train_code -> [(round, val)]
-    per_train_types: dict = field(default_factory=dict)  # train_code -> type
+    per_train_gps: dict = field(default_factory=lambda: defaultdict(list))
+    per_train_lastloc: dict = field(default_factory=lambda: defaultdict(list))
+    per_train_diff: dict = field(default_factory=lambda: defaultdict(list))
+    per_train_types: dict = field(default_factory=dict)
     per_train_has_gps: dict = field(default_factory=lambda: defaultdict(bool))
 
 
@@ -111,11 +110,11 @@ def infer_train_type(code: str) -> str:
     prefix = code[0].upper()
     # Irish Rail convention: E=DART, P=Suburban/Commuter, A/D/B=Mainline
     if prefix == "E":
-        return "D"  # DART
+        return "D"
     elif prefix == "P":
-        return "S"  # Suburban
+        return "S"
     else:
-        return "M"  # Mainline (A, D, B, etc.)
+        return "M"
 
 
 def parse_hacon_trains(xml_text: str) -> dict:
@@ -200,7 +199,6 @@ async def main():
     print("=" * 80)
 
     async with aiohttp.ClientSession() as session:
-        # -- setup phase --
         print("\n[setup] fetching station list...")
         stations = await fetch_station_list(session)
         print(f"  found {len(stations)} stations")
@@ -212,7 +210,6 @@ async def main():
         else:
             print("  WARNING: no running trains found, movement tracking will be skipped")
 
-        # -- init stats --
         current_trains = EndpointStats(name="getCurrentTrainsXML")
         hacon_stats = HaconStats()
         by_type = {
@@ -235,13 +232,10 @@ async def main():
             round_start = time.monotonic()
             tasks = {}
 
-            # 1. getCurrentTrainsXML
             tasks["current"] = poll_endpoint(session, f"{API_BASE}/getCurrentTrainsXML")
 
-            # 2. getHaconTrainsXML
             tasks["hacon"] = poll_endpoint(session, f"{API_BASE}/getHaconTrainsXML")
 
-            # 3. by-type
             for t in ("D", "M", "S"):
                 tasks[f"type_{t}"] = poll_endpoint(
                     session,
@@ -249,7 +243,6 @@ async def main():
                     {"TrainType": t},
                 )
 
-            # 5. movements
             for code, date in running_trains:
                 tasks[f"move_{code}"] = poll_endpoint(
                     session,
@@ -257,7 +250,6 @@ async def main():
                     {"TrainId": code, "TrainDate": date},
                 )
 
-            # fire all non-station tasks + station boards concurrently
             non_station_keys = list(tasks.keys())
             non_station_coros = [tasks[k] for k in non_station_keys]
 
@@ -265,7 +257,6 @@ async def main():
 
             all_results = await asyncio.gather(*non_station_coros, station_coro, return_exceptions=True)
 
-            # unpack non-station results
             for i, key in enumerate(non_station_keys):
                 result = all_results[i]
                 if isinstance(result, Exception):
@@ -303,7 +294,6 @@ async def main():
                     if hacon_stats.hashes and hacon_stats.hashes[-1] != h:
                         hacon_stats.changes += 1
                     hacon_stats.hashes.append(h)
-                    # parse per-train data
                     try:
                         trains = parse_hacon_trains(text)
                         for tcode, tdata in trains.items():
@@ -335,7 +325,6 @@ async def main():
                         movement_stats[code].changes += 1
                     movement_stats[code].hashes.append(h)
 
-            # unpack station board result
             station_result = all_results[-1]
             if isinstance(station_result, Exception):
                 station_stats.errors += 1
@@ -354,7 +343,6 @@ async def main():
                             station_stats.per_station_changes[code] += 1
                 prev_station_hashes = new_hashes
 
-            # progress
             elapsed = (time.monotonic() - round_start) * 1000
             hacon_change = "CHG" if hacon_stats.hashes and len(hacon_stats.hashes) > 1 and hacon_stats.hashes[-1] != hacon_stats.hashes[-2] else "---"
             current_change = "CHG" if current_trains.hashes and len(current_trains.hashes) > 1 and current_trains.hashes[-1] != current_trains.hashes[-2] else "---"
@@ -366,12 +354,10 @@ async def main():
                 f"stations changed: {stn_changed:3d}/{len(stations)}"
             )
 
-            # wait for next interval
             if round_num < ROUNDS:
                 sleep_time = max(0, INTERVAL - (time.monotonic() - round_start))
                 await asyncio.sleep(sleep_time)
 
-    # ========== REPORT ==========
     print("\n" + "=" * 80)
     print("BENCHMARK REPORT")
     print("=" * 80)
@@ -392,7 +378,6 @@ async def main():
         else:
             print(f"  response time (ms): single={times[0]:.0f}")
         print(f"  content changes: {stats.changes}/{stats.polls} ({stats.changes / stats.polls * 100:.1f}%)")
-        # detect change intervals
         if stats.hashes and stats.changes > 1:
             change_rounds = []
             for i in range(1, len(stats.hashes)):
@@ -404,10 +389,8 @@ async def main():
                     avg_interval = statistics.mean(intervals) * INTERVAL
                     print(f"  avg change interval: {avg_interval:.1f}s (in rounds: {statistics.mean(intervals):.1f})")
 
-    # 1. getCurrentTrainsXML
     print_endpoint_stats(current_trains)
 
-    # 2. getHaconTrainsXML
     print(f"\n--- getHaconTrainsXML ---")
     if hacon_stats.response_times:
         times = hacon_stats.response_times
@@ -422,7 +405,6 @@ async def main():
             print(f"  response time (ms): single={times[0]:.0f}")
         print(f"  content changes: {hacon_stats.changes}/{hacon_stats.polls} ({hacon_stats.changes / hacon_stats.polls * 100:.1f}%)")
 
-        # change intervals for hacon overall
         if hacon_stats.hashes and hacon_stats.changes > 1:
             change_rounds = []
             for i in range(1, len(hacon_stats.hashes)):
@@ -434,7 +416,6 @@ async def main():
                     avg_interval = statistics.mean(intervals) * INTERVAL
                     print(f"  avg change interval: {avg_interval:.1f}s (in rounds: {statistics.mean(intervals):.1f})")
 
-        # per-train analysis
         total_trains_seen = len(hacon_stats.per_train_types)
         gps_trains = sum(1 for v in hacon_stats.per_train_has_gps.values() if v)
         no_gps = total_trains_seen - gps_trains
@@ -461,7 +442,6 @@ async def main():
             if total:
                 print(f"    {label}: {total} trains, {gps} with GPS ({gps/total*100:.0f}%)")
 
-        # per-train GPS update intervals
         print(f"\n  per-train GPS update intervals (trains with >1 GPS change):")
         gps_interval_data = []
         for tcode, entries in hacon_stats.per_train_gps.items():
@@ -493,7 +473,6 @@ async def main():
         else:
             print("    no trains with >1 GPS change detected")
 
-        # per-train LastLocation update intervals
         print(f"\n  per-train LastLocation update intervals (trains with >1 change):")
         loc_interval_data = []
         for tcode, entries in hacon_stats.per_train_lastloc.items():
@@ -515,7 +494,6 @@ async def main():
         else:
             print("    no trains with >1 LastLocation change detected")
 
-        # Difference field changes
         print(f"\n  per-train Difference field update intervals (trains with >1 change):")
         diff_interval_data = []
         for tcode, entries in hacon_stats.per_train_diff.items():
@@ -537,11 +515,9 @@ async def main():
         else:
             print("    no trains with >1 Difference change detected")
 
-    # 3. by-type
     for t in ("D", "M", "S"):
         print_endpoint_stats(by_type[t])
 
-    # 4. station boards
     print(f"\n--- station boards (all {len(stations)} stations) ---")
     if station_stats.response_times:
         times = station_stats.response_times
@@ -572,7 +548,6 @@ async def main():
             else:
                 print(f"\n  no bulk flushes detected (no round with >50% stations changing)")
 
-            # most active stations
             if station_stats.per_station_changes:
                 sorted_stations = sorted(station_stats.per_station_changes.items(), key=lambda x: -x[1])
                 print(f"\n  most active stations (top 15):")
@@ -583,12 +558,10 @@ async def main():
                 total_with_changes = sum(1 for c in station_stats.per_station_changes.values() if c > 0)
                 print(f"\n  stations with at least 1 change: {total_with_changes}/{len(stations)} ({total_with_changes/len(stations)*100:.0f}%)")
 
-    # 5. movements
     if movement_stats:
         for code, stats in movement_stats.items():
             print_endpoint_stats(stats)
 
-    # ========== SERVER-SIDE REFRESH PATTERN SUMMARY ==========
     print("\n" + "=" * 80)
     print("SERVER-SIDE REFRESH PATTERN SUMMARY")
     print("=" * 80)
@@ -602,7 +575,6 @@ async def main():
         ("Suburban trains", by_type["S"]),
     ]
 
-    # also treat hacon as an EndpointStats-like for the summary
     class _HaconSummary:
         def __init__(self, hs):
             self.hashes = hs.hashes

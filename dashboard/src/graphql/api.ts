@@ -122,7 +122,6 @@ async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
   }
 }
 
-// sign-in and sign-up are handled by clerk; the api only knows the app account
 export const api = {
   config() {
     return request<AuthConfig>("/auth/config");
@@ -161,8 +160,7 @@ export const api = {
     return request<ChatResponse>("/api/chat", {
       method: "POST",
       body: JSON.stringify({ message }),
-      // The API stops model/tool work at 110s. Leave enough time to receive its
-      // timeout response before the browser gives up.
+      // ADR-0006
       timeoutMs: 120_000,
     });
   },

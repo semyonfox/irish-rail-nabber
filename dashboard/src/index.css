@@ -10,7 +10,6 @@
   --font-display: "Instrument Serif", ui-serif, Georgia, serif;
   --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
 
-  /* warm paper chrome with a deep rail green */
   --color-paper: #f3f1ec;
   --color-card: #ffffff;
   --color-wash: #f7f6f2;
@@ -76,7 +75,6 @@
   --chart-cursor: rgb(18 24 20 / 0.04);
   --chart-tooltip-shadow: 0 12px 28px -10px rgb(18 24 20 / 0.25);
 
-  /* older names still referenced in a few spots */
   --rail-bg: var(--color-paper);
   --rail-surface: var(--color-card);
   --rail-border: var(--color-line);
@@ -184,7 +182,6 @@
 }
 
 @layer components {
-  /* header */
   .app-header {
     position: relative;
     z-index: 50;
@@ -423,7 +420,6 @@
     font-weight: 700;
   }
 
-  /* buttons */
   .btn {
     display: inline-flex;
     align-items: center;
@@ -538,7 +534,6 @@
     height: 18px;
   }
 
-  /* surfaces */
   .card {
     border-radius: 18px;
     background: var(--color-card);
@@ -582,7 +577,6 @@
     text-align: center;
   }
 
-  /* form controls */
   .control {
     height: 38px;
     padding: 0 12px;
@@ -700,7 +694,6 @@
       0 0 0 1px rgb(18 24 20 / 0.05);
   }
 
-  /* figures */
   .kpi {
     padding: 18px 20px 20px;
   }
@@ -856,7 +849,6 @@
     background: var(--color-warn-mark);
   }
 
-  /* tables */
   .data-table {
     width: 100%;
     border-collapse: separate;
@@ -938,7 +930,6 @@
     font-size: 12.5px;
   }
 
-  /* page frame */
   .page {
     height: 100%;
     overflow: auto;
@@ -982,7 +973,6 @@
     font-size: 15.5px;
   }
 
-  /* map overlays */
   .map-shell {
     position: relative;
     height: 100%;
@@ -1080,7 +1070,6 @@
     background: var(--color-ink);
   }
 
-  /* train calling points */
   .timeline {
     margin: 0;
     padding: 0;
@@ -1151,7 +1140,6 @@
     letter-spacing: -0.02em;
   }
 
-  /* notices */
   .notice {
     display: flex;
     flex-wrap: wrap;
@@ -1190,7 +1178,6 @@
     height: 20px;
   }
 
-  /* auth art panel */
   .auth-art {
     background:
       radial-gradient(900px 520px at 85% 110%, rgb(238 162 27 / 0.22), transparent 60%),
@@ -1712,12 +1699,10 @@
   }
 }
 
-/* Both transport modes use the same full-height live-map workspace. */
 .map-shell > .bus-map-frame {
   height: 100%;
   border-top: 0;
 }
-/* MapLibre's unlayered positioning overrides rules in @layer components. */
 .bus-map-canvas.maplibregl-map {
   position: absolute;
   inset: 0;
@@ -1725,7 +1710,6 @@
   height: 100%;
 }
 
-/* Keep the map available while browsing network totals on a phone. */
 .live-summary {
   width: min(300px, calc(100vw - 24px));
 }
@@ -1768,7 +1752,6 @@
   }
 }
 
-/* Shared page content must be allowed to shrink inside flex and grid layouts. */
 .card,
 .card-head > div,
 .card-body,
@@ -2182,7 +2165,6 @@
   }
 }
 
-/* MapLibre's unlayered positioning overrides rules in @layer components. */
 .bus-map-canvas.maplibregl-map {
   position: absolute;
   inset: 0;
@@ -2190,7 +2172,6 @@
   height: 100%;
 }
 
-/* keep board text and selection controls usable at narrow widths */
 .skip-link {
   position: fixed;
   z-index: 100;

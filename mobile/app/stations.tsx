@@ -32,9 +32,7 @@ const dublinClock = new Intl.DateTimeFormat("en-IE", {
 const minutesOf = (hhmm: string) =>
   Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
-// minutes from now until hh:mm in Dublin, in [-60, 1380) so a board that
-// crosses midnight still sorts. dueIn isn't used: the daemon only stores rows
-// when something changes, so it can be minutes stale, and it counts to arrival
+// ADR-0005
 function minutesUntil(hhmm: string, at: number) {
   const now = minutesOf(dublinClock.format(at));
   return ((minutesOf(hhmm) - now + 1440 + 60) % 1440) - 60;

@@ -13,7 +13,6 @@ def test_files():
     
     tests = []
     
-    # Test interactive HTML
     html_file = output_dir / "network_interactive.html"
     if html_file.exists():
         with open(html_file, 'r') as f:
@@ -24,7 +23,6 @@ def test_files():
     else:
         tests.append(("Interactive HTML", False, f"missing {html_file}"))
     
-    # Test PNG image
     png_file = output_dir / "network_graph.png"
     if png_file.exists():
         size_kb = png_file.stat().st_size / 1024
@@ -33,7 +31,6 @@ def test_files():
     else:
         tests.append(("PNG Image", False, f"missing {png_file}"))
     
-    # Test graph data
     graph_file = output_dir / "irish_rail_network_proximity.pkl"
     if graph_file.exists():
         with open(graph_file, 'rb') as f:
@@ -42,7 +39,6 @@ def test_files():
     else:
         tests.append(("Graph Data", False, f"missing {graph_file}"))
     
-    # Test stations
     stations_file = output_dir / "irish_rail_stations.json"
     if stations_file.exists():
         with open(stations_file, 'r') as f:
@@ -51,7 +47,6 @@ def test_files():
     else:
         tests.append(("Station Data", False, f"missing {stations_file}"))
     
-    # Print results
     print("=" * 60)
     print("VISUALIZATION TEST RESULTS")
     print("=" * 60)

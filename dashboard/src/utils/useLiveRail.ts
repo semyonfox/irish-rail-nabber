@@ -4,8 +4,7 @@ import { parseLiveRailPayload, type LiveRailOverviewData } from "./liveRailPaylo
 import { usePollingQuery } from "./usePollingQuery";
 
 const FIRST_PAYLOAD_TIMEOUT_MS = 10_000;
-// the server pushes every 15 s, so this much silence means a stalled stream
-// even if keep-alive comments are still holding the connection open
+// ADR-0005
 const STALL_TIMEOUT_MS = 40_000;
 // only a stream that stayed up this long earns a reset of the backoff
 const STABLE_STREAM_MS = 60_000;

@@ -526,7 +526,6 @@ export default function BusVehicleMap({
   const speed = selectedVehicle ? speedKmh(selectedVehicle.speedMetersPerSecond) : null;
   const status = selectedVehicle ? humanizeGtfsValue(selectedVehicle.currentStatus) : null;
   const occupancy = selectedVehicle ? humanizeGtfsValue(selectedVehicle.occupancyStatus) : null;
-  // NTA leaves most of these empty for most buses, so only show what was reported
   const facts: [string, string][] = selectedVehicle
     ? (
         [

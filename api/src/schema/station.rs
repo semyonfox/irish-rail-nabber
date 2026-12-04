@@ -34,7 +34,6 @@ pub struct StationQuery;
 
 #[Object]
 impl StationQuery {
-    // all stations, optionally filtered by type or dart status
     async fn stations(
         &self,
         ctx: &Context<'_>,
@@ -66,7 +65,6 @@ impl StationQuery {
         Ok(rows.into_iter().map(Station::from).collect())
     }
 
-    // single station by code
     async fn station(&self, ctx: &Context<'_>, station_code: String) -> Result<Option<Station>> {
         let pool = ctx.data::<PgPool>()?;
 
@@ -78,7 +76,6 @@ impl StationQuery {
         Ok(row.map(Station::from))
     }
 
-    // live station board: latest events for a specific station
     async fn station_board(
         &self,
         ctx: &Context<'_>,
@@ -88,9 +85,7 @@ impl StationQuery {
         let pool = ctx.data::<PgPool>()?;
         let bounded_limit = clamp_i32(limit, STATION_BOARD_LIMIT.0, STATION_BOARD_LIMIT.1);
 
-        // materialising the station's recent rows first keeps the planner on
-        // the (station_code, fetched_at) index. without it a bound cutoff can
-        // send it to a SkipScan over every train's index entries (266 ms)
+        // ADR-0003
         let rows = sqlx::query_as::<_, StationEventRow>(concat!(
             "WITH recent AS MATERIALIZED (
                 SELECT * FROM station_events
@@ -125,7 +120,6 @@ impl StationQuery {
         Ok(rows.into_iter().map(StationEvent::from).collect())
     }
 
-    // country-wide arrivals/departures board from the latest station events
     async fn country_board(
         &self,
         ctx: &Context<'_>,

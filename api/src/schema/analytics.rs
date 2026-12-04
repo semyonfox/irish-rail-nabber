@@ -94,7 +94,6 @@ impl AnalyticsQuery {
         Ok((*result).clone())
     }
 
-    // hourly delay aggregates from the continuous aggregate
     async fn hourly_delays(
         &self,
         ctx: &Context<'_>,
@@ -131,7 +130,6 @@ impl AnalyticsQuery {
         Ok(rows.into_iter().map(HourlyDelay::from).collect())
     }
 
-    // per-station delay statistics
     async fn station_delay_stats(
         &self,
         ctx: &Context<'_>,
@@ -198,7 +196,6 @@ impl AnalyticsQuery {
         Ok((*result).clone())
     }
 
-    // network-wide summary
     async fn network_summary(&self, ctx: &Context<'_>) -> Result<NetworkSummary> {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?;
@@ -251,7 +248,6 @@ impl AnalyticsQuery {
         Ok((*result).clone())
     }
 
-    // route reliability grouped by origin-destination
     async fn route_reliability(
         &self,
         ctx: &Context<'_>,
@@ -315,7 +311,6 @@ impl AnalyticsQuery {
         Ok((*result).clone())
     }
 
-    // fetch status for monitoring
     async fn fetch_status(&self, ctx: &Context<'_>) -> Result<Vec<FetchStatus>> {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?;
@@ -333,7 +328,6 @@ impl AnalyticsQuery {
     }
 }
 
-// internal row types for complex aggregate queries
 #[derive(sqlx::FromRow)]
 struct StationDelayStatsRow {
     station_code: String,

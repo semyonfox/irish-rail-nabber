@@ -38,7 +38,6 @@ function AnonymousAuth({
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-// maps the clerk session onto our own account (plan role, billing)
 function ClerkIdentityBridge({
   billingEnabled,
   children,

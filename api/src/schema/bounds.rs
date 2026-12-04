@@ -1,27 +1,17 @@
-//! Bounds for numeric GraphQL resolver inputs.
-//!
-//! Keep these limits next to the schema so direct GraphQL callers receive the
-//! same protection as callers using the chat wrapper.
+//! ADR-0003
 
-/// Clamp a public numeric input to its inclusive, documented range before it
-/// is bound into a SQL query.
 pub(crate) fn clamp_i32(value: i32, min: i32, max: i32) -> i32 {
     debug_assert!(min <= max);
     value.clamp(min, max)
 }
 
-/// `stationBoard.limit`: 1 through 200 rows.
 pub(crate) const STATION_BOARD_LIMIT: (i32, i32) = (1, 200);
-/// `trainHistory.hours`: one hour through one week.
 pub(crate) const TRAIN_HISTORY_HOURS: (i32, i32) = (1, 168);
-/// `hourlyDelays.hours` and `stationDelayStats.hours`: one hour through one week.
 pub(crate) const ANALYTICS_HOURS: (i32, i32) = (1, 168);
 /// `stationDelayStats.limit`: 1 through 200, above the 171 stations Irish Rail lists,
 /// so the station table can search every station rather than the 100 most delayed
 pub(crate) const STATION_DELAY_STATS_LIMIT: (i32, i32) = (1, 200);
-/// `routeReliability.hours`: one hour through 30 days.
 pub(crate) const ROUTE_RELIABILITY_HOURS: (i32, i32) = (1, 720);
-/// `routeReliability.minTrains`: require between 1 and 20 trains.
 pub(crate) const ROUTE_RELIABILITY_MIN_TRAINS: (i32, i32) = (1, 20);
 
 #[cfg(test)]

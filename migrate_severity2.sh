@@ -1,6 +1,4 @@
 #!/bin/bash
-# Severity 2 Schema Migration - Data-Preserving
-# Fixes broken view and adds new columns without data loss
 
 set -e
 
@@ -28,14 +26,12 @@ restart_daemon() {
 }
 trap restart_daemon EXIT
 
-# 1. Stop daemon (release locks)
 echo -e "\n[1/5] Stopping daemon to release database locks..."
 docker stop irish_rail_daemon >/dev/null
 daemon_stopped=true
 sleep 3
 echo "✅ Daemon stopped"
 
-# 2. Run migration
 echo -e "\n[2/5] Applying schema fixes and migrations..."
 python3 << 'PYMIGRATION'
 import os
@@ -98,7 +94,6 @@ except Exception as e:
     sys.exit(1)
 PYMIGRATION
 
-# 3. Verify schema changes
 echo -e "\n[3/5] Verifying schema changes..."
 python3 << 'PYVERIFY'
 import os
@@ -107,7 +102,6 @@ import psycopg
 conn = psycopg.connect(os.environ["DATABASE_URL"])
 
 with conn.cursor() as cur:
-    # Check stations columns
     cur.execute("""
         SELECT column_name FROM information_schema.columns 
         WHERE table_name = 'stations' 
@@ -120,7 +114,6 @@ with conn.cursor() as cur:
     else:
         print(f"  ⚠️  Missing columns: {stations_cols}")
     
-    # Check station_events columns
     cur.execute("""
         SELECT column_name FROM information_schema.columns 
         WHERE table_name = 'station_events' 
@@ -133,7 +126,6 @@ with conn.cursor() as cur:
     else:
         print(f"  ⚠️  Missing columns: {events_cols}")
     
-    # Check data integrity
     cur.execute("SELECT COUNT(*) FROM stations")
     station_count = cur.fetchone()[0]
     print(f"  ✅ {station_count} stations preserved")
@@ -153,14 +145,12 @@ with conn.cursor() as cur:
 conn.close()
 PYVERIFY
 
-# 4. Restart daemon
 echo -e "\n[4/5] Restarting daemon with latest code..."
 docker start irish_rail_daemon >/dev/null
 daemon_stopped=false
 sleep 5
 echo "✅ Daemon started"
 
-# 5. Verify daemon is running
 echo -e "\n[5/5] Verifying daemon health..."
 if [ "$(docker inspect -f '{{.State.Running}}' irish_rail_daemon)" = true ]; then
     echo "✅ Daemon is running"

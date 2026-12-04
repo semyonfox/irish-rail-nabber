@@ -1275,7 +1275,6 @@ class WorkingTableExpiryTests(unittest.IsolatedAsyncioTestCase):
             if "CREATE TEMP TABLE expired_bus_trips" in statement
         ]
         self.assertEqual(len(lookups), 2)
-        # the second batch starts after the stuck one's latest trip
         self.assertEqual(
             lookups[1][0], datetime(2026, 10, 30, 9, 15, tzinfo=timezone.utc)
         )

@@ -102,9 +102,6 @@ WEATHER_STATIONS = (
 )
 
 
-# ============================================================================
-# parsing (pure)
-# ============================================================================
 
 
 def _number(value: object) -> Optional[float]:
@@ -330,9 +327,6 @@ def warning_rows(payload: object) -> list[tuple]:
     return rows
 
 
-# ============================================================================
-# collector
-# ============================================================================
 
 WEATHER_UPSERT = """
 INSERT INTO weather_hourly (
@@ -423,7 +417,6 @@ class ContextCollector:
             finally:
                 self._tii_last_call = loop.time()
 
-    # ---- weather -----------------------------------------------------------
 
     async def ensure_weather_stations(self) -> None:
         if self._stations_ready:
@@ -573,7 +566,6 @@ class ContextCollector:
                 await conn.commit()
         await self.record_fetch("met/warnings", len(rows), "success", None)
 
-    # ---- TII ---------------------------------------------------------------
 
     async def refresh_tii_sites(self) -> None:
         """runs hourly but only refreshes once a day, so a failed first call

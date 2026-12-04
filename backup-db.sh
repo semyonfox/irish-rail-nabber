@@ -1,11 +1,7 @@
 #!/bin/bash
-# Irish Rail Database Backup Script
-# Hourly backups (keep 6) + Daily backups (keep indefinitely)
 
 set -e -o pipefail
 
-# Configuration
-# Note: Database is in Docker container, use docker exec to connect
 DB_HOST="localhost"
 DB_PORT="5432"
 DB_USER="irish_data"
@@ -16,11 +12,10 @@ HOURLY_DIR="$BACKUP_DIR/hourly"
 DAILY_DIR="$BACKUP_DIR/daily"
 LOG_FILE="$BACKUP_DIR/backup.log"
 
-# Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
+NC='\033[0m'
 
 log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE"
@@ -45,7 +40,6 @@ backup_database() (
     mkdir -p -- "$backup_dir"
     log "Starting $backup_type backup: $filename"
     
-    # Perform the dump via Docker exec
     log "Connecting via docker exec to $DB_CONTAINER..."
     temp_file=$(mktemp -- "$backup_dir/.$filename.XXXXXX")
     trap 'rm -f -- "$temp_file"' EXIT
@@ -68,7 +62,6 @@ backup_database() (
     size=$(du -h "$backup_file" | cut -f1)
     log "${GREEN}✓ $backup_type backup successful: $filename ($size)${NC}"
     
-    # Cleanup old backups (keep only the last N)
     cleanup_old_backups "$backup_dir" "$max_files"
 )
 
@@ -76,14 +69,12 @@ cleanup_old_backups() {
     local backup_dir=$1
     local max_files=$2
     
-    # Count current backups
     local file_count=$(ls -1 "$backup_dir"/*.sql.gz 2>/dev/null | wc -l)
     
     if [ "$file_count" -gt "$max_files" ]; then
         local to_delete=$((file_count - max_files))
         log "Cleaning up $to_delete old backup(s) (keeping $max_files)"
         
-        # Delete oldest files
         ls -1t "$backup_dir"/*.sql.gz 2>/dev/null | tail -n "$to_delete" | while read file; do
             size=$(du -h "$file" | cut -f1)
             rm -f "$file"
@@ -92,7 +83,6 @@ cleanup_old_backups() {
     fi
 }
 
-# Main execution
 main() {
     if [ "$1" = "hourly" ] || [ -z "$1" ]; then
         backup_database "hourly" "$HOURLY_DIR"
@@ -110,5 +100,4 @@ main() {
     log "${GREEN}Backup process complete${NC}"
 }
 
-# Run main function
 main "$1"

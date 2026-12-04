@@ -33,10 +33,8 @@ def load_stations():
     with open(STATIONS_FILE) as f:
         stations = json.load(f)
 
-    # Project coordinates and deduplicate
     unique_stations = {}
     for station in stations:
-        # Transform to Irish National Grid
         x, y = TRANSFORMER.transform(station["longitude"], station["latitude"])
         station["projected_x"] = x
         station["projected_y"] = y
@@ -87,7 +85,6 @@ def build_network(stations, rail_segments_data):
     """Build network graph connecting actual stations via rail segments."""
     G = nx.Graph()
 
-    # Add nodes for each unique station
     station_index = {}
     for i, station in enumerate(stations):
         station_id = f"{station['code']}_{station['name'].replace(' ', '_')}"
@@ -101,11 +98,10 @@ def build_network(stations, rail_segments_data):
         )
         station_index[station_id] = station
 
-    # Connect stations via rail segments
     segments = rail_segments_data["features"]
     edges_added = set()
     processed = 0
-    stations_on_segment = set()  # Track which stations appear on any segment
+    stations_on_segment = set()
 
     print("Connecting stations via rail segments...")
     for segment in segments:
@@ -117,7 +113,6 @@ def build_network(stations, rail_segments_data):
         if len(coords) < 2:
             continue
 
-        # Find all unique stations near any point on this segment
         segment_stations = set()
         for coord in coords:
             coord_tuple = tuple(coord)
@@ -126,7 +121,6 @@ def build_network(stations, rail_segments_data):
                 station_id = f"{station['code']}_{station['name'].replace(' ', '_')}"
                 segment_stations.add(station_id)
 
-        # Connect all pairs of different stations found on this segment
         stations_list = list(segment_stations)
         for i in range(len(stations_list)):
             for j in range(i + 1, len(stations_list)):
@@ -146,14 +140,11 @@ def save_graph(G, filename):
     """Save graph in multiple formats."""
     base_path = OUTPUT_DIR / filename
 
-    # Save as pickle
     with open(f"{base_path}.pkl", "wb") as f:
         pickle.dump(G, f)
 
-    # Save as GML
     nx.write_gml(G, f"{base_path}.gml")
 
-    # Save statistics
     stats = {
         "num_stations": G.number_of_nodes(),
         "num_connections": G.number_of_edges(),
@@ -184,7 +175,6 @@ def main():
     print(f"  - Connected components: {nx.number_connected_components(G)}")
     print(f"  - Network density: {nx.density(G):.6f}")
 
-    # Save
     print("\nSaving graph...")
     save_graph(G, "irish_rail_network_real")
 

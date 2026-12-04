@@ -1,4 +1,3 @@
-# Environment
 .env
 .env.local
 .env.*.local
@@ -6,7 +5,6 @@
 .env.*.production
 !.env*.example
 
-# Python
 __pycache__/
 *.py[cod]
 *$py.class
@@ -32,14 +30,12 @@ wheels/
 .installed.cfg
 *.egg
 
-# IDE
 .idea/
 .vscode/
 *.swp
 *.swo
 *~
 
-# OS
 .DS_Store
 .DS_Store?
 ._*
@@ -47,17 +43,14 @@ wheels/
 .Trashes
 ehthumbs.db
 
-# Database
 *.db
 *.sqlite
 *.sqlite3
 postgres_data/
 
-# Logs
 *.log
 logs/
 
-# Cache
 .ruff_cache/
 .pytest_cache/
 .mypy_cache/
@@ -65,15 +58,12 @@ logs/
 # Docker
 # (keep .dockerignore tracked)
 
-# Build artifacts
 api/target/
 dashboard/node_modules/
 dashboard/dist/
 
-# Backups
 backups/
 
-# Data
 data/
 network_graphs/
 output.txt

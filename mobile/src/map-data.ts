@@ -26,9 +26,7 @@ export const ireland: Viewport = {
   longitudeDelta: 6.2,
 };
 
-// buses at a terminus often report the same position, which would stack the
-// pins. fan those out in a ring wide enough that neighbouring 44pt targets
-// don't overlap. 320 is the shortest map, so the ring is never too small
+// ADR-0002
 const MIN_MAP_HEIGHT = 320;
 function spread(points: MapPoint[], latitudeDelta: number) {
   const byPosition = new Map<string, MapPoint[]>();

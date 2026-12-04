@@ -74,7 +74,7 @@ def get_train_journey(train_code, train_date):
                 elif stop['type'] == 'D':
                     destination = location
                 
-                if location:  # Skip entries with no location
+                if location:
                     stops.append(stop)
             
             if stops:
@@ -97,7 +97,6 @@ def main():
     print("FETCHING IRISH RAIL TRAIN JOURNEYS")
     print("=" * 60)
     
-    # Get today's date in format needed by API
     today = datetime.now().strftime("%d/%m/%Y")
     
     print(f"\nFetching trains for: {today}")
@@ -120,18 +119,16 @@ def main():
         else:
             print("✗ Failed")
         
-        time.sleep(0.5)  # Be nice to the API
+        time.sleep(0.5)
     
     print(f"\n✓ Successfully fetched {successful} journeys")
     
-    # Save to JSON
     output_file = OUTPUT_DIR / "train_journeys_sample.json"
     with open(output_file, 'w') as f:
         json.dump(journeys, f, indent=2)
     
     print(f"✓ Saved to {output_file}")
     
-    # Print summary
     print(f"\n=== SUMMARY ===")
     print(f"Total journeys: {len(journeys)}")
     print(f"Total unique stations in journeys: {len(set(stop['location'] for j in journeys for stop in j['stops'] if stop['location']))}")

@@ -56,7 +56,7 @@ export function busFeedState(status: BusRealtimeStatus | null, fetching: boolean
   };
 }
 
-// A healthy TripUpdates feed must not make stale vehicle positions look live.
+// ADR-0004
 export function busSourceStatus(
   status: BusRealtimeStatus | null,
   source: "vehicles" | "tripUpdates",
@@ -67,8 +67,7 @@ export function busSourceStatus(
     (source === "vehicles" ? status.vehiclesLastSuccessAt : status.tripUpdatesLastSuccessAt) ??
     null;
   const age = lastSuccessAt == null ? NaN : now - Date.parse(lastSuccessAt);
-  // the daemon alternates vehicles and trip updates on one 61 s slot and gives
-  // alerts a slot every 10 min, so a healthy feed lands every 135 to 200 s
+  // ADR-0004
   return { ...status, lastSuccessAt, isLive: Number.isFinite(age) && age >= 0 && age < 240_000 };
 }
 

@@ -53,7 +53,6 @@ impl TrainQuery {
         Ok(rows.into_iter().map(TrainPosition::from).collect())
     }
 
-    // full journey for a specific train (all stops, most recent snapshot)
     async fn train_journey(
         &self,
         ctx: &Context<'_>,
@@ -108,7 +107,6 @@ impl TrainQuery {
         Ok(rows.into_iter().map(TrainMovement::from).collect())
     }
 
-    // historical positions for a train (for trail rendering on map)
     async fn train_history(
         &self,
         ctx: &Context<'_>,
@@ -137,7 +135,6 @@ impl TrainQuery {
         Ok(rows.into_iter().map(TrainPosition::from).collect())
     }
 
-    // observed station-to-station route segments from recent train movements
     async fn route_segments(
         &self,
         ctx: &Context<'_>,

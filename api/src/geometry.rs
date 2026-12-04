@@ -1,6 +1,4 @@
-//! small helpers for route geometry. points are (latitude, longitude) in
-//! degrees. distances use a local equirectangular projection, which is well
-//! under a metre out across the span of one bus route in Ireland
+//! ADR-0002
 
 const EARTH_RADIUS_M: f64 = 6_371_008.8;
 
@@ -83,7 +81,6 @@ pub fn encode_polyline(points: &[LatLon]) -> String {
     output
 }
 
-/// a route line with cumulative distance, for placing vehicles along it
 pub struct RouteLine {
     origin: LatLon,
     projected: Vec<(f64, f64)>,
@@ -91,9 +88,7 @@ pub struct RouteLine {
 }
 
 pub struct Projection {
-    /// metres from the start of the line
     pub along_m: f64,
-    /// metres from the point to the line
     pub offset_m: f64,
 }
 

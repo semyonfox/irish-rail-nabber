@@ -19,7 +19,6 @@ export interface TransitMapPalette {
   ink: string;
   brand: string;
   bus: string;
-  /** marks buses running bunched */
   alert: string;
   track: string;
   casing: string;

@@ -47,12 +47,12 @@ from typing import Any, BinaryIO, cast
 
 try:
     import aiohttp
-except ModuleNotFoundError:  # Pure parser tests do not need runtime packages.
+except ModuleNotFoundError:
     aiohttp = None  # type: ignore[assignment]
 
 try:
     from psycopg_pool import AsyncConnectionPool
-except ModuleNotFoundError:  # Pure parser tests do not need runtime packages.
+except ModuleNotFoundError:
     AsyncConnectionPool = None  # type: ignore[assignment,misc]
 
 
@@ -115,18 +115,10 @@ RETIRED_TIMETABLES_SQL = """SELECT version.id FROM transit_feed_versions version
          SELECT 1 FROM bus_stop_live live WHERE live.feed_version_id = version.id
      )"""
 
-# signed gain buckets in seconds. sums and means get dragged around by the odd
-# prediction reset, a histogram lets read time take a median instead.
-# bucket 0 is below -300 s, bucket 9 is above 300 s
+# ADR-0004
 BUS_GAIN_BUCKET_EDGES = [-300, -120, -60, -30, 0, 30, 60, 120, 300]
 
-# a trip leaves bus_stop_live 30 minutes after its last update, holding the last
-# delay NTA predicted for every stop, which is as close to actual as the feed
-# gets. NTA sends delays without times, so run times come from the timetable
-# plus the delay picked up. each finished trip is folded into stop-to-stop
-# totals in the same statement that deletes it, so nothing rescans the archive.
-# stop ids are stable across NTA's daily timetable versions, so totals are kept
-# per stop pair and only remember the newest version for names and routes
+# ADR-0004
 BUS_SEGMENT_ROLLUP_SQL = f"""
 WITH finished AS (
     DELETE FROM bus_stop_live live
@@ -152,10 +144,7 @@ WITH finished AS (
            lead(COALESCE(f.arrival_delay_seconds, f.departure_delay_seconds)) OVER trip
                AS reached_delay,
            seen.last_seen_at AS trip_last_seen,
-           -- the daily timetable switch leaves a frozen copy of running trips
-           -- under the old version. a leg starting at a stop the active version
-           -- still tracks will be counted from there, so the old copy skips it.
-           -- checked after pairing so the old copy keeps legs the new one can't
+           -- ADR-0004
            EXISTS (
                SELECT 1 FROM bus_stop_live current
                WHERE current.feed_version_id = (
@@ -461,9 +450,7 @@ def _stable_payload_hash(fields: Mapping[str, object]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-# the compacted archives store the first 8 bytes of the hex hash as a bigint.
-# random hex doesn't compress and was 71% of each stop-observation chunk.
-# scripts/compact_bus_archive.py converts old rows with this same expression
+# ADR-0004
 ARCHIVE_HASH_SQL = "('x' || left(%s, 16))::bit(64)::bigint"
 
 
@@ -651,8 +638,7 @@ class ActiveBusIds:
     trip_routes: Mapping[str, str]
 
 
-# NTA renumbers entity ids every poll, so they stay out of the change hashes.
-# with them in, about three quarters of archived rows were unchanged states
+# ADR-0004
 def _stop_update_state_hash(update: ParsedStopUpdate) -> str:
     return _stable_payload_hash(
         {
@@ -706,11 +692,7 @@ def _trip_instance_key(
     start_time: int | str | None,
     vehicle_id: str | None,
 ) -> str:
-    # NTA's entity ids are positions in each poll (T577, then T576 a poll
-    # later), not trip identities, so a dated trip descriptor comes first. keying
-    # on the entity split one trip into a new key almost every poll. a trip id
-    # with no date or start can be shared by separate added trips, so it doesn't
-    # count. NTA's added trips carry no trip id at all and still use the entity
+    # ADR-0004
     if trip_id is not None and (service_date is not None or start_time is not None):
         fields: dict[str, object] = {
             "trip_id": trip_id,
@@ -1949,9 +1931,7 @@ class NtaBusDaemon:
                         "matching static feed version exists but was never imported"
                     )
 
-                # Inactive versions keep identity/reference rows, but their large
-                # stop-time and shape-point sets are pruned. Existing active feeds
-                # also need one re-import after the shapes migration is applied.
+                # keep inactive feed identities, but prune their stop times and shape points
                 if not existing[2] or not existing[3]:
                     return None
 
@@ -2592,10 +2572,7 @@ class NtaBusDaemon:
                 END,
                 update_hash = EXCLUDED.update_hash,
                 last_seen_at = EXCLUDED.last_seen_at"""
-        # the realtime filter already resolved route_id from the active
-        # timetable. joining bus_trips again probed a 16M-row index once per
-        # changed stop. route_id is NOT NULL, so a missing route still has to
-        # be filled from the timetable or the row is dropped.
+        # ADR-0004
         delay_statement = """INSERT INTO bus_delay_samples
             (feed_version_id, trip_instance_key, stop_key, route_id,
              delay_seconds, last_seen_at)
@@ -3071,7 +3048,6 @@ class NtaBusDaemon:
                 )
                 if (await legacy.fetchone())[0]:
                     return
-                # see the expiry loop below, parallel plans fail on this container
                 await connection.execute("SET LOCAL max_parallel_workers_per_gather = 0")
                 live = await connection.execute(BUS_SEGMENT_ROLLUP_SQL)
                 finished_stops, rolled_segments = await live.fetchone() or (0, 0)
@@ -3112,8 +3088,6 @@ class NtaBusDaemon:
             after = datetime(1970, 1, 1, tzinfo=UTC)
             while True:
                 async with connection.transaction():
-                    # parallel workers need dynamic shared memory, and the
-                    # database container's 64 MB /dev/shm made most runs fail
                     await connection.execute(
                         "SET LOCAL max_parallel_workers_per_gather = 0"
                     )
@@ -3134,9 +3108,7 @@ class NtaBusDaemon:
                     candidates, earliest, latest = await bounds.fetchone()
                     if not candidates:
                         break
-                    # a trip expires only once its final state is archived. the
-                    # bound range lets TimescaleDB skip every other archive
-                    # chunk, where a correlated check alone decompressed them all
+                    # ADR-0004
                     await connection.execute(
                         """DELETE FROM expired_bus_trips expired
                            WHERE NOT EXISTS (

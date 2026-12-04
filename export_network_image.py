@@ -41,7 +41,6 @@ def create_matplotlib_image(G):
     else:
         import matplotlib.pyplot as plt
 
-    # Get bounds
     lats = []
     lons = []
 
@@ -54,18 +53,15 @@ def create_matplotlib_image(G):
     lat_min, lat_max = min(lats), max(lats)
     lon_min, lon_max = min(lons), max(lons)
 
-    # Create figure with dark theme
     fig, ax = plt.subplots(figsize=(20, 16), dpi=150)
     fig.patch.set_facecolor("#0a0e27")
     ax.set_facecolor("#0a0e27")
 
-    # Normalize coordinates
     def normalize_coords(lat, lon):
         y = (lat - lat_min) / (lat_max - lat_min) if lat_max > lat_min else 0.5
         x = (lon - lon_min) / (lon_max - lon_min) if lon_max > lon_min else 0.5
         return x, y
 
-    # Draw edges first
     for source, target in G.edges():
         source_lat = G.nodes[source].get("latitude", 0)
         source_lon = G.nodes[source].get("longitude", 0)
@@ -79,7 +75,6 @@ def create_matplotlib_image(G):
             [sx, tx], [sy, ty], color="#ffffff", alpha=0.15, linewidth=0.5, zorder=1
         )
 
-    # Draw nodes
     node_x = []
     node_y = []
     node_colors = []
@@ -109,18 +104,15 @@ def create_matplotlib_image(G):
         zorder=2,
     )
 
-    # Styling
     ax.set_xlim(-0.05, 1.05)
     ax.set_ylim(-0.05, 1.05)
     ax.set_aspect("equal")
     ax.axis("off")
 
-    # Add colorbar
     cbar = plt.colorbar(scatter, ax=ax, fraction=0.046, pad=0.04)
     cbar.set_label("Station Connections", color="#e0e0e0", fontsize=10)
     cbar.ax.tick_params(colors="#e0e0e0")
 
-    # Add title and stats
     num_stations = G.number_of_nodes()
     num_lines = G.number_of_edges()
     num_components = len(list(__import__("networkx").connected_components(G)))
@@ -138,7 +130,6 @@ def create_matplotlib_image(G):
         family="monospace",
     )
 
-    # Save
     output_file = OUTPUT_DIR / "network_graph.png"
     plt.savefig(
         output_file, facecolor="#0a0e27", edgecolor="none", bbox_inches="tight", dpi=150

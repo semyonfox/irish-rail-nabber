@@ -12,9 +12,7 @@ import { ireland, mapGroups, type VehicleMapProps } from "./map-data";
 import { fonts, usePalette } from "./theme";
 import { useReducedMotion } from "./ui";
 
-// custom view markers re-snapshot on every frame unless tracking is off, but
-// android can snapshot a blank view if it's off from the start. track briefly,
-// then stop. the key changes with the content, which remounts the marker
+// ADR-0002
 function StillMarker(props: ComponentProps<typeof Marker>) {
   const [tracking, setTracking] = useState(true);
   useEffect(() => {

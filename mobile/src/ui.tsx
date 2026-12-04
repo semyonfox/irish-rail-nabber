@@ -497,7 +497,6 @@ export function Skeleton({
   );
 }
 
-// a clock that ticks, so countdowns move between polls
 export function useNow(interval = 30_000) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
