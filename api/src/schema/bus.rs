@@ -659,6 +659,7 @@ impl BusQuery {
             .bus_route_delays
             .try_get_with(cache_key, async move {
                 let mut transaction = pool.begin().await?;
+                // parallel hash joins over the national history can exhaust Docker shared memory
                 sqlx::query("SET LOCAL enable_parallel_hash = off")
                     .execute(&mut *transaction)
                     .await?;

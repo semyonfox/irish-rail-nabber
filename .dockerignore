@@ -1,3 +1,4 @@
+# allowlist the daemon image inputs so local files stay out of the build context
 *
 
 !requirements.txt

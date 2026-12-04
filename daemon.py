@@ -54,8 +54,12 @@ STATION_FETCH_CONCURRENCY = 30
 
 HASH_CLEANUP_INTERVAL = 3600
 
+# the notices API key is public browser config. Read it from the Irish Rail
+# homepage so key rotation does not require a deploy. Keep notice data private
+# because the site's terms restrict copying its content
 # ADR-0005
 RAIL_NOTICES_ENABLED = os.getenv("RAIL_NOTICES", "1") == "1"
+# back off after refusals or outages so the poller does not keep retrying on schedule
 CONNECT_BACKOFF_START_SECONDS = 600
 CONNECT_BACKOFF_MAX_SECONDS = 6 * 3600
 DUBLIN_TZ = ZoneInfo("Europe/Dublin")

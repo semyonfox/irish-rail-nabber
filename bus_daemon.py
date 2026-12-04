@@ -118,6 +118,8 @@ RETIRED_TIMETABLES_SQL = """SELECT version.id FROM transit_feed_versions version
 # ADR-0004
 BUS_GAIN_BUCKET_EDGES = [-300, -120, -60, -30, 0, 30, 60, 120, 300]
 
+# fold finished trips into stop-to-stop totals in the same statement that deletes
+# them from the live table so a failed rollup preserves the source rows
 # ADR-0004
 BUS_SEGMENT_ROLLUP_SQL = f"""
 WITH finished AS (
@@ -144,6 +146,9 @@ WITH finished AS (
            lead(COALESCE(f.arrival_delay_seconds, f.departure_delay_seconds)) OVER trip
                AS reached_delay,
            seen.last_seen_at AS trip_last_seen,
+           -- a timetable switch leaves a frozen copy of running trips under the old version
+           -- skip legs the active version will count after pairing stops so the old copy
+           -- keeps legs the new version cannot reconstruct
            -- ADR-0004
            EXISTS (
                SELECT 1 FROM bus_stop_live current
@@ -450,6 +455,8 @@ def _stable_payload_hash(fields: Mapping[str, object]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+# keep the archive hash conversion in sync with scripts/compact_bus_archive.py
+# so old and new rows use the same fingerprint representation
 # ADR-0004
 ARCHIVE_HASH_SQL = "('x' || left(%s, 16))::bit(64)::bigint"
 
@@ -638,6 +645,7 @@ class ActiveBusIds:
     trip_routes: Mapping[str, str]
 
 
+# NTA renumbers entity ids each poll. Exclude them so unchanged rows keep the same hash
 # ADR-0004
 def _stop_update_state_hash(update: ParsedStopUpdate) -> str:
     return _stable_payload_hash(
@@ -692,6 +700,8 @@ def _trip_instance_key(
     start_time: int | str | None,
     vehicle_id: str | None,
 ) -> str:
+    # NTA entity ids are poll positions and can split one trip into several keys.
+    # Prefer the dated or timed descriptor and fall back for added trips without one
     # ADR-0004
     if trip_id is not None and (service_date is not None or start_time is not None):
         fields: dict[str, object] = {
@@ -2572,6 +2582,8 @@ class NtaBusDaemon:
                 END,
                 update_hash = EXCLUDED.update_hash,
                 last_seen_at = EXCLUDED.last_seen_at"""
+        # the realtime filter resolves route IDs before writes. An unresolved ID
+        # needs a timetable lookup because delay samples cannot store a null route
         # ADR-0004
         delay_statement = """INSERT INTO bus_delay_samples
             (feed_version_id, trip_instance_key, stop_key, route_id,
@@ -3048,6 +3060,7 @@ class NtaBusDaemon:
                 )
                 if (await legacy.fetchone())[0]:
                     return
+                # use the same shared-memory workaround as the expiry loop below
                 await connection.execute("SET LOCAL max_parallel_workers_per_gather = 0")
                 live = await connection.execute(BUS_SEGMENT_ROLLUP_SQL)
                 finished_stops, rolled_segments = await live.fetchone() or (0, 0)
@@ -3088,6 +3101,7 @@ class NtaBusDaemon:
             after = datetime(1970, 1, 1, tzinfo=UTC)
             while True:
                 async with connection.transaction():
+                    # parallel workers exhausted the database container's 64 MB of shared memory
                     await connection.execute(
                         "SET LOCAL max_parallel_workers_per_gather = 0"
                     )
@@ -3108,6 +3122,8 @@ class NtaBusDaemon:
                     candidates, earliest, latest = await bounds.fetchone()
                     if not candidates:
                         break
+                    # expire a trip only after its final state is archived. Bound the
+                    # lookup so TimescaleDB can exclude unrelated archive chunks
                     # ADR-0004
                     await connection.execute(
                         """DELETE FROM expired_bus_trips expired

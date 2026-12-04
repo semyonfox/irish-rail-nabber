@@ -43,6 +43,9 @@ grep -Fq 'COPY nginx.conf /etc/nginx/conf.d/default.conf' dashboard/Dockerfile
 grep -Fq 'apk add --no-cache wget' dashboard/Dockerfile
 grep -Fq 'HEALTHCHECK' dashboard/Dockerfile
 
+# the migrator replays schema.sql and every migration on each deploy against
+# the live collector. Keep numbering ordered and reject statements that delete
+# or rewrite rows. List reviewed exceptions by file and statement
 # ADR-0006
 allowed_destructive=(
   "migrations/016_retire_legacy_bus_stop_updates.sql:DROP TABLE"

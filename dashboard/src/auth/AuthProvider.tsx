@@ -38,6 +38,7 @@ function AnonymousAuth({
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
+// link the Clerk session to the app account that holds the plan role and billing state
 function ClerkIdentityBridge({
   billingEnabled,
   children,
