@@ -47,22 +47,15 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "http://api.irishrail.ie/realtime/realtime.asmx"
 
-# how often to refresh the train type map (seconds)
 TYPE_MAP_REFRESH_INTERVAL = 300
 
 # max concurrent station board fetches (171 stations, pool max 20)
 STATION_FETCH_CONCURRENCY = 30
 
-# stale movement hash cleanup interval (seconds)
 HASH_CLEANUP_INTERVAL = 3600
 
-# customer notices live on the API behind irishrail.ie, not the legacy ASMX feed.
-# its key is the public one the website ships to every browser, so we read it
-# from the homepage instead of pinning a copy that breaks when they rotate it.
-# the irishrail.ie terms restrict copying site content, so the data stays
-# private. RAIL_NOTICES=0 turns the poller off
+# ADR-0005
 RAIL_NOTICES_ENABLED = os.getenv("RAIL_NOTICES", "1") == "1"
-# after a refusal or an outage, wait this long, doubling up to the cap
 CONNECT_BACKOFF_START_SECONDS = 600
 CONNECT_BACKOFF_MAX_SECONDS = 6 * 3600
 DUBLIN_TZ = ZoneInfo("Europe/Dublin")
@@ -70,10 +63,7 @@ CONNECT_BASE_URL = "https://connect.irishrail.ie"
 CONNECT_KEY_PAGE = "https://www.irishrail.ie/en-ie/"
 _CONNECT_KEY_RE = re.compile(r'apiKey:"([A-Za-z0-9_-]{16,})"')
 
-# a feed is stale when its last successful fetch is older than this. current
-# trains and the station boards succeed with zero rows overnight, so only a
-# missing success counts. override with FEED_STALE_SECONDS, e.g.
-# "getTrainMovementsXML=3600,getAllStationsXML=259200"
+# ADR-0005
 FEED_STALE_SECONDS = json.loads(
     (Path(__file__).parent / "api" / "feed-stale-seconds.json").read_text(
         encoding="utf-8"
@@ -120,9 +110,7 @@ class FeedEvent(Enum):
     DELIVERED = "alert delivered"
 
 
-# a feed only counts as announced once the alert is delivered, so a webhook
-# outage retries the alert on the next check instead of losing it. an alert
-# nobody received is dropped when the feed flips back, there is nothing to undo
+# ADR-0005
 FEED_HEALTH_TRANSITIONS: Dict[tuple[FeedHealth, FeedEvent], FeedHealth] = {
     (FeedHealth.HEALTHY, FeedEvent.FRESH): FeedHealth.HEALTHY,
     (FeedHealth.HEALTHY, FeedEvent.STALE): FeedHealth.STALE_UNSENT,
@@ -146,10 +134,8 @@ def next_feed_health(state: FeedHealth, event: FeedEvent) -> FeedHealth:
         ) from None
 
 
-# categories whose delay effect is worth measuring against the rollups
 ALERT_IMPACT_CATEGORIES = ["delay", "disruption", "works"]
 
-# first match wins, head is checked before body
 _ALERT_CATEGORY_RULES = (
     # lift notices often blame works, they are still accessibility
     ("accessibility", re.compile(r"\blifts?\b|escalator", re.I)),
@@ -167,11 +153,7 @@ _ALERT_CATEGORY_RULES = (
     ("booking", re.compile(r"\bbook|ticket", re.I)),
 )
 
-# an alert names its endpoints (e.g. MHIDE, GSTNS), not every station between.
-# the corridor is every stop between those endpoints on trains that ran through
-# both that day, so a Malahide-Greystones notice also covers Connolly and Bray.
-# delays then come from the hourly rollups, which keeps this around a
-# second where scanning station_events for four weeks took over a minute.
+# ADR-0005
 ALERT_IMPACT_SQL = """
 WITH stops AS (
     SELECT DISTINCT m.train_code, m.location_code, m.location_order
@@ -224,9 +206,7 @@ RAIL_SEGMENT_DAYS_PER_RUN = 3
 RAIL_SEGMENT_LOGIC = 2
 RAIL_SEGMENT_LOOKBACK_DAYS = 400
 
-# seconds late from two time-of-day values, wrapped into +-12h so a 23:58
-# schedule and an 00:03 actual reads as 5 minutes late, not 23h55 early.
-# %% is how psycopg spells a literal % once the query has parameters
+# ADR-0005
 _LATE = "((EXTRACT(EPOCH FROM {a} - {s})::int + 129600) %% 86400 - 43200)"
 _RUN = "((EXTRACT(EPOCH FROM {b} - {a})::int + 86400) %% 86400)"
 
@@ -276,10 +256,7 @@ FROM (
       AND sd IS NOT NULL AND ad IS NOT NULL
       AND nsa IS NOT NULL AND naa IS NOT NULL
 ) segs
--- an hour gained between neighbouring stations is a bad actual, not a stretch.
--- the clocks are to the second, so a run of 0 is an arrival the feed copied
--- from the previous departure (Ashtown, Pelletstown and Broombridge on the
--- Maynooth line, every train since June 2026), not a measurement
+-- ADR-0005
 WHERE abs(gain) <= 3600 AND sched_run <= 21600 AND sched_run + gain > 0
 GROUP BY hour_local, from_code, to_code
 """
@@ -328,9 +305,6 @@ _TIMESTAMP_RE = re.compile(
 )
 
 
-# ============================================================================
-# helpers (pure functions, synchronous)
-# ============================================================================
 
 
 def parse_xml(xml_str: str) -> ET.Element:
@@ -571,9 +545,6 @@ def load_canonical_station_coords() -> Dict[str, tuple[float, float]]:
     return coords
 
 
-# ============================================================================
-# daemon
-# ============================================================================
 
 
 class IrishRailDaemon:
@@ -583,20 +554,14 @@ class IrishRailDaemon:
         self.session: Optional[aiohttp.ClientSession] = None
         self.station_codes: List[str] = []
 
-        # dedup state
         self.prev_trains_hash: Optional[str] = None
         self.prev_boards_hashes: Dict[str, str] = {}
         self.prev_movement_hashes: Dict[tuple[str, str, str, int], str] = {}
         self.prev_train_at_station_hashes: Dict[str, str] = {}
-        # key: "train_code:station_code:train_date"
-        # value: hash of (status, late_minutes, last_location, due_in, expected_arrival, expected_departure)
 
-        # HACON dedup state
         self.prev_hacon_hash: Optional[str] = None
         self.prev_hacon_train_hashes: Dict[str, str] = {}
-        # key: train_code, value: per-train fingerprint of moveable fields
 
-        # cached train type map: train_code -> "DART"/"Mainline"/"Suburban"
         self._type_map: Dict[str, str] = {}
         self._type_map_updated: Optional[datetime] = None
 
@@ -604,7 +569,6 @@ class IrishRailDaemon:
         # coordinates, e.g. the known 0,0 sentinel stations.
         self.canonical_station_coords = load_canonical_station_coords()
 
-        # shutdown coordination
         self._shutdown = asyncio.Event()
 
         self._started_at = time.monotonic()
@@ -655,9 +619,6 @@ class IrishRailDaemon:
         logger.info(f"received {sig.name}, shutting down gracefully...")
         self._shutdown.set()
 
-    # ====================================================================
-    # API + DB helpers
-    # ====================================================================
 
     async def fetch_api(self, endpoint: str, params: Dict = None) -> Optional[str]:
         """hit Irish Rail API with retry backoff (3 attempts)"""
@@ -703,9 +664,6 @@ class IrishRailDaemon:
         except Exception as e:
             logger.warning(f"failed to record fetch: {e}")
 
-    # ====================================================================
-    # train type map (cached, refreshed every 5 min)
-    # ====================================================================
 
     async def _refresh_type_map(self):
         """rebuild train_code -> type map from type-filtered endpoints.
@@ -758,9 +716,6 @@ class IrishRailDaemon:
             logger.debug(f"error fetching {train_type} trains: {e}")
             return set()
 
-    # ====================================================================
-    # fetch tasks
-    # ====================================================================
 
     async def fetch_stations(self):
         """load all Irish Rail stations into database (once daily)"""
@@ -819,7 +774,6 @@ class IrishRailDaemon:
 
                 await conn.commit()
 
-            # classify station types
             logger.info("fetching station type classifications...")
             try:
                 (
@@ -855,7 +809,6 @@ class IrishRailDaemon:
             except Exception as e:
                 logger.warning(f"could not fetch station types: {e}")
 
-            # reload station code list
             async with self.pool.connection() as conn:
                 rows = await conn.execute(
                     "SELECT station_code FROM stations ORDER BY station_code"
@@ -905,7 +858,6 @@ class IrishRailDaemon:
         try:
             root = parse_xml(xml)
 
-            # build content fingerprint for dedup
             trains_data = []
             for train in root:
                 code = extract_text(train, "TrainCode")
@@ -923,7 +875,6 @@ class IrishRailDaemon:
                 )
                 return
 
-            # refresh type map if stale (every 5 min instead of every 3s)
             await self._refresh_type_map()
 
             count = 0
@@ -1227,7 +1178,6 @@ class IrishRailDaemon:
                         expected_departure,
                     )
 
-                    # row-level dedup: only insert if train state changed
                     fingerprint = stable_hash(
                         extract_text(board, "Status"),
                         late_minutes,
@@ -1433,9 +1383,6 @@ class IrishRailDaemon:
             logger.error(f"train movements fetch failed for {train_code}: {e}")
             return 0
 
-    # ====================================================================
-    # maintenance tasks
-    # ====================================================================
 
     async def cleanup_stale_hashes(self):
         """remove movement hashes for trains that are no longer running.
@@ -1460,19 +1407,16 @@ class IrishRailDaemon:
             for key in stale_keys:
                 del self.prev_movement_hashes[key]
 
-            # clean HACON per-train hashes for trains no longer running
             active_codes = {key.split(":")[0] for key in active_keys}
             stale_hacon = set(self.prev_hacon_train_hashes.keys()) - active_codes
             for code in stale_hacon:
                 del self.prev_hacon_train_hashes[code]
 
-            # also clean train_at_station hashes for trains no longer running
-            # keys are "train_code:station_code:train_date", extract "train_code:train_date" to check
             stale_train_station_keys = set()
             for key in self.prev_train_at_station_hashes.keys():
                 parts = key.split(":")
                 if len(parts) == 3:
-                    train_part = f"{parts[0]}:{parts[2]}"  # train_code:train_date
+                    train_part = f"{parts[0]}:{parts[2]}"
                     if train_part not in active_keys:
                         stale_train_station_keys.add(key)
 
@@ -1573,9 +1517,6 @@ class IrishRailDaemon:
         if deleted:
             logger.info(f"pruned {deleted} fetch_history rows")
 
-    # ====================================================================
-    # customer notices (connect.irishrail.ie)
-    # ====================================================================
 
     async def _refresh_connect_api_key(self) -> Optional[str]:
         async with self.session.get(CONNECT_KEY_PAGE) as resp:
@@ -1806,9 +1747,6 @@ class IrishRailDaemon:
                     )
                 logger.info(f"rail segments {service_date}: {segments.rowcount} segment-hours")
 
-    # ====================================================================
-    # schedulers
-    # ====================================================================
 
     async def refresh_delay_history_rollups(self):
         """Recompute only recent mutable hourly history buckets."""
@@ -1864,12 +1802,11 @@ class IrishRailDaemon:
             except Exception as e:
                 logger.error(f"task {name} error: {e}")
 
-            # wait for interval or shutdown, whichever comes first
             try:
                 await asyncio.wait_for(self._shutdown.wait(), timeout=interval_seconds)
-                break  # shutdown was set
+                break
             except asyncio.TimeoutError:
-                pass  # interval elapsed, loop again
+                pass
 
         logger.info(f"task '{name}' stopped")
 

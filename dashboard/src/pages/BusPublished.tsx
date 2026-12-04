@@ -57,7 +57,6 @@ function PublishedRecords({ dataset }: { dataset: BusPublishedDataset }) {
   const offsetParam = Number(params.get("offset"));
   const requestedOffset = Number.isSafeInteger(offsetParam) && offsetParam > 0 ? offsetParam : 0;
 
-  // any filter change starts again from the first page
   const update = (changes: Record<string, string | undefined>) =>
     setParams(
       (previous) => {

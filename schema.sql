@@ -1,11 +1,6 @@
--- Irish Rail Archive - TimescaleDB Schema
--- PostgreSQL 16 + TimescaleDB
 
 CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;
 
--- ============================================================================
--- REFERENCE DATA (Static)
--- ============================================================================
 
 CREATE TABLE IF NOT EXISTS stations (
     station_code TEXT PRIMARY KEY,
@@ -22,11 +17,7 @@ CREATE TABLE IF NOT EXISTS stations (
 CREATE INDEX IF NOT EXISTS idx_stations_desc ON stations(station_desc);
 CREATE INDEX IF NOT EXISTS idx_stations_code ON stations(station_code);
 
--- ============================================================================
--- TIME-SERIES TABLES (Hypertables for compression)
--- ============================================================================
 
--- Live train positions (30s snapshots)
 CREATE TABLE IF NOT EXISTS train_snapshots (
     id BIGSERIAL,
     train_code TEXT NOT NULL,
@@ -53,7 +44,6 @@ SELECT add_compression_policy('train_snapshots', INTERVAL '7 days', if_not_exist
 
 CREATE INDEX IF NOT EXISTS idx_train_snapshots_code ON train_snapshots(train_code, fetched_at DESC);
 
--- Station board events (arrivals/departures - expanded for full analytics)
 CREATE TABLE IF NOT EXISTS station_events (
     id BIGSERIAL,
     train_code TEXT NOT NULL,
@@ -133,7 +123,6 @@ SELECT add_compression_policy('train_movements', INTERVAL '7 days', if_not_exist
 
 CREATE INDEX IF NOT EXISTS idx_train_movements_code ON train_movements(train_code, train_date, fetched_at DESC);
 
--- Fetch metadata
 CREATE TABLE IF NOT EXISTS fetch_history (
     id BIGSERIAL PRIMARY KEY,
     endpoint TEXT,
@@ -146,7 +135,6 @@ CREATE TABLE IF NOT EXISTS fetch_history (
 
 CREATE INDEX IF NOT EXISTS idx_fetch_history_endpoint ON fetch_history(endpoint, fetched_at DESC);
 
--- Fetch schedule
 CREATE TABLE IF NOT EXISTS fetch_schedules (
     endpoint TEXT PRIMARY KEY,
     interval_seconds INT,
@@ -156,9 +144,6 @@ CREATE TABLE IF NOT EXISTS fetch_schedules (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
--- ============================================================================
--- INITIALIZATION
--- ============================================================================
 
 INSERT INTO fetch_schedules (endpoint, interval_seconds) VALUES
     ('getAllStationsXML', 86400),
@@ -166,9 +151,6 @@ INSERT INTO fetch_schedules (endpoint, interval_seconds) VALUES
     ('getStationDataByCodeXML', 3)
 ON CONFLICT DO NOTHING;
 
--- ============================================================================
--- VIEWS FOR EASY QUERYING
--- ============================================================================
 
 CREATE OR REPLACE VIEW latest_train_positions AS
 SELECT DISTINCT ON (train_code)
@@ -193,9 +175,6 @@ SELECT DISTINCT ON (train_code, station_code)
 FROM station_events
 ORDER BY train_code, station_code, fetched_at DESC;
 
--- ============================================================================
--- CONTINUOUS AGGREGATES (For analytics)
--- ============================================================================
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS hourly_delays
 WITH (timescaledb.continuous) AS
@@ -237,9 +216,6 @@ SELECT add_continuous_aggregate_policy('hourly_delays',
     if_not_exists => TRUE
 );
 
--- ============================================================================
--- GRANTS (For safety)
--- ============================================================================
 
 -- The migrator may use a disposable database/user in CI. Quote the actual
 -- connection identity instead of hard-coding production names.

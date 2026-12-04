@@ -1,7 +1,5 @@
 #!/bin/bash
-# Backup script for Irish Rail database
-# Run this from a machine with PostgreSQL client tools installed
-# or from the Docker container
+# run on a host with PostgreSQL client tools or inside the database container
 
 set -e
 

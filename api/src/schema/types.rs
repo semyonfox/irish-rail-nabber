@@ -5,7 +5,6 @@ use serde::Serialize;
 
 use crate::models::*;
 
-// helper to convert BigDecimal to f64 for graphql
 fn bd_to_f64(bd: &Option<BigDecimal>) -> Option<f64> {
     bd.as_ref().and_then(|v| {
         use bigdecimal::ToPrimitive;

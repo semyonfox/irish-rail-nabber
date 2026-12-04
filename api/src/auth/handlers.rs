@@ -7,8 +7,7 @@ use crate::{
     state::AppState,
 };
 
-// sign-in, sign-up and sessions live in clerk; these endpoints only expose the
-// app-side account (plan role, billing) for the signed-in clerk user
+// ADR-0001
 
 #[derive(Debug, Serialize)]
 pub struct MeResponse {

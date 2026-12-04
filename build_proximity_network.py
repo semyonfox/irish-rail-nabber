@@ -25,7 +25,6 @@ def load_stations():
     with open(STATIONS_FILE) as f:
         stations = json.load(f)
 
-    # Project coordinates and deduplicate
     unique_stations = {}
     for station in stations:
         x, y = TRANSFORMER.transform(station["longitude"], station["latitude"])
@@ -48,7 +47,6 @@ def build_proximity_network(stations, max_distance=50000):
     """Build network by connecting nearby stations."""
     G = nx.Graph()
 
-    # Add nodes
     station_index = {}
     for station in stations:
         station_id = f"{station['code']}_{station['name'].replace(' ', '_')}"
@@ -62,7 +60,6 @@ def build_proximity_network(stations, max_distance=50000):
         )
         station_index[station_id] = station
 
-    # Connect stations based on proximity
     print(f"Connecting {len(stations)} stations by proximity (max distance: {max_distance}m)...")
     stations_list = list(stations)
     edges_added = 0
@@ -125,7 +122,6 @@ def main():
     print(f"  - Connected components: {nx.number_connected_components(G)}")
     print(f"  - Network density: {nx.density(G):.6f}")
 
-    # Analyze connectivity
     degrees = dict(G.degree())
     isolated = len([n for n in degrees if degrees[n] == 0])
     print(f"  - Isolated stations: {isolated}")

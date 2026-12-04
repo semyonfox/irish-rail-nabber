@@ -11,7 +11,6 @@ from collections import defaultdict
 import pickle
 import math
 
-# File paths
 DATA_DIR = Path("./data")
 OUTPUT_DIR = Path("./network_graphs")
 OUTPUT_DIR.mkdir(exist_ok=True)
@@ -23,8 +22,8 @@ RAIL_NETWORK_FILE = (
     / "Rail_Network___OSi_National_250k_Map_Of_Ireland_-86053660579710107.geojson"
 )
 
-DISTANCE_THRESHOLD = 200  # meters - points within this distance could be connected
-SEGMENT_ENDPOINT_THRESHOLD = 1000  # meters - closest point to segment endpoint
+DISTANCE_THRESHOLD = 200  # metres
+SEGMENT_ENDPOINT_THRESHOLD = 1000  # metres
 
 
 def load_geojson(filepath):
@@ -35,9 +34,8 @@ def load_geojson(filepath):
 
 def create_spatial_index(points):
     """Create a simple spatial index for faster lookups."""
-    # Group points into grid cells (1km cells)
     grid = defaultdict(list)
-    grid_size = 1000  # 1km cells
+    grid_size = 1000
 
     for obj_id, point_data in points.items():
         lon, lat = point_data["coords"]
@@ -64,7 +62,6 @@ def find_station_clusters(points_data):
     features = points_data["features"]
     points = {}
 
-    # Extract all points with their coordinates
     for feature in features:
         obj_id = feature["id"]
         coords = feature["geometry"]["coordinates"]
@@ -74,7 +71,6 @@ def find_station_clusters(points_data):
             "properties": feature.get("properties", {}),
         }
 
-    # Cluster nearby points using spatial index (faster approach)
     clusters = {}
     visited = set()
     grid, grid_size = create_spatial_index(points)
@@ -83,7 +79,6 @@ def find_station_clusters(points_data):
         if obj_id in visited:
             continue
 
-        # Start a new cluster with BFS
         cluster = [obj_id]
         visited.add(obj_id)
         queue = [obj_id]
@@ -92,7 +87,6 @@ def find_station_clusters(points_data):
             current_id = queue.pop(0)
             current_coords = points[current_id]["coords"]
 
-            # Get grid cells to check (current + neighbors)
             lon, lat = current_coords
             grid_x = int(lon / grid_size)
             grid_y = int(lat / grid_size)
@@ -102,7 +96,6 @@ def find_station_clusters(points_data):
                 for dy in [-1, 0, 1]:
                     cells_to_check.add((grid_x + dx, grid_y + dy))
 
-            # Check nearby points in grid
             for cell in cells_to_check:
                 for neighbor_id in grid.get(cell, []):
                     if neighbor_id not in visited:
@@ -127,13 +120,11 @@ def build_network_graph(rail_segments_data, clusters):
     """
     G = nx.Graph()
 
-    # Create a mapping from point IDs to their cluster representative
     point_to_cluster = {}
     for cluster_id, point_ids in clusters.items():
         for point_id in point_ids:
             point_to_cluster[point_id] = cluster_id
 
-    # Load points data for coordinates
     points_data = load_geojson(RAIL_POINTS_FILE)
     cluster_coords = {}
 
@@ -150,7 +141,6 @@ def build_network_graph(rail_segments_data, clusters):
         if cluster_id:
             cluster_coords[cluster_id]["points"].append(obj_id)
 
-    # Add station nodes
     for cluster_id, coord_info in cluster_coords.items():
         G.add_node(
             cluster_id,
@@ -174,11 +164,9 @@ def build_network_graph(rail_segments_data, clusters):
         if len(coords) < 2:
             continue
 
-        # Get the start and end points of the segment
         start_coord = tuple(coords[0])
         end_coord = tuple(coords[-1])
 
-        # Find closest stations
         start_station = find_closest_station(
             start_coord, cluster_coords, SEGMENT_ENDPOINT_THRESHOLD
         )
@@ -218,7 +206,6 @@ def segment_length(coordinates):
     for i in range(len(coordinates) - 1):
         p1 = coordinates[i]
         p2 = coordinates[i + 1]
-        # Rough approximation: 1 degree ~111km at this latitude
         dx = (p2[0] - p1[0]) * 111000 * 0.85  # 0.85 factor for Irish latitude
         dy = (p2[1] - p1[1]) * 111000
         total_length += (dx**2 + dy**2) ** 0.5
@@ -230,22 +217,18 @@ def save_graph(G, filename):
     """Save graph to file in multiple formats."""
     base_path = OUTPUT_DIR / filename
 
-    # Save as pickle
     with open(f"{base_path}.pkl", "wb") as f:
         pickle.dump(G, f)
 
-    # Save as GML (simplified, without list attributes)
     G_simplified = G.copy()
     for node in G_simplified.nodes():
         if "point_ids" in G_simplified.nodes[node]:
-            # Convert list to string
             G_simplified.nodes[node]["point_ids"] = str(
                 G_simplified.nodes[node]["point_ids"]
             )
 
     nx.write_gml(G_simplified, f"{base_path}.gml")
 
-    # Save basic statistics as JSON
     stats = {
         "num_stations": G.number_of_nodes(),
         "num_rail_lines": G.number_of_edges(),
@@ -253,7 +236,6 @@ def save_graph(G, filename):
         "num_components": nx.number_connected_components(G),
     }
 
-    # Try to calculate some metrics if graph is small enough
     try:
         if G.number_of_nodes() < 500:
             stats["average_degree"] = (
@@ -272,19 +254,16 @@ def save_graph(G, filename):
 def main():
     print("Loading rail network data...")
 
-    # Load data
     rail_points_data = load_geojson(RAIL_POINTS_FILE)
     rail_segments_data = load_geojson(RAIL_SEGMENTS_FILE)
 
     print(f"Found {len(rail_points_data['features'])} rail points")
     print(f"Found {len(rail_segments_data['features'])} rail segments")
 
-    # Find station clusters
     print("\nClustering nearby points into stations...")
     clusters, points = find_station_clusters(rail_points_data)
     print(f"Identified {len(clusters)} station clusters")
 
-    # Build graph
     print("\nBuilding network graph...")
     G = build_network_graph(rail_segments_data, clusters)
 
@@ -293,7 +272,6 @@ def main():
     print(f"  - Edges (rail lines): {G.number_of_edges()}")
     print(f"  - Connected components: {nx.number_connected_components(G)}")
 
-    # Save graph
     print("\nSaving graph...")
     save_graph(G, "irish_rail_network")
 

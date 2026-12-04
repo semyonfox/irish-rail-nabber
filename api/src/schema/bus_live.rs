@@ -17,9 +17,7 @@ const MAX_ROUTE_OFFSET_M: f64 = 150.0;
 // buses lay over together at a terminus on purpose
 const TERMINUS_MARGIN_M: f64 = 600.0;
 const BUNCHED_WITHIN_M: f64 = 400.0;
-// two buses closer than this are parked nose to tail at a stand, a moving
-// pair is rarely this tight. in November 2026 the pairs under 15 m were all
-// heading into Sandyford garage, Heuston or Ballinteer, past the margin above
+// ADR-0002
 const STACKED_WITHIN_M: f64 = 25.0;
 const MIN_SCHEDULED_GAP_SECONDS: i32 = 6 * 60;
 // a pair timetabled further apart means one bus is very late or is reporting
@@ -390,9 +388,7 @@ impl BusLiveQuery {
                            AND stop_time.trip_id = trip.trip_id
                      ) timing ON timing.start_seconds IS NOT NULL
                      WHERE vehicle.last_seen_at > NOW() - INTERVAL '5 minutes'
-                       -- buses keep reporting a finished trip while they lay
-                       -- over or return to the depot, so only trips the
-                       -- timetable has running now, allowing 45 minutes late
+                       -- ADR-0004
                        AND EXTRACT(EPOCH FROM NOW() - (
                            COALESCE(
                                vehicle.service_date,
@@ -597,10 +593,8 @@ mod tests {
         let mut diverted = vehicle("diverted", 53.3705, 700);
         diverted.longitude = -6.31;
         let vehicles = [
-            // laying over at the first stop
             vehicle("layover-1", 53.3001, 600),
             vehicle("layover-2", 53.3002, 620),
-            // timetabled two minutes apart
             vehicle("close-1", 53.320, 600),
             vehicle("close-2", 53.321, 602),
             vehicle("fresh", 53.350, 600),
@@ -610,7 +604,6 @@ mod tests {
             // parked nose to tail, about 11 m apart
             vehicle("stand-1", 53.3300, 600),
             vehicle("stand-2", 53.3301, 620),
-            // timetabled 40 minutes apart
             vehicle("late-1", 53.3800, 600),
             vehicle("late-2", 53.3810, 640),
         ];

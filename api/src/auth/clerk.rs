@@ -1,6 +1,4 @@
-// clerk session verification. clerk issues short-lived RS256 session jwts signed
-// by the instance's jwks; we verify them locally and map the clerk user onto our
-// own users row so Polar can manage plan roles independently of identity
+// ADR-0001
 use std::{
     sync::OnceLock,
     time::{Duration, Instant},
@@ -356,7 +354,6 @@ struct Profile {
     display_name: Option<String>,
 }
 
-// only called the first time we see a clerk user
 async fn fetch_profile(cfg: &ClerkConfig, clerk_user_id: &str) -> Option<Profile> {
     if !clerk_user_id
         .chars()

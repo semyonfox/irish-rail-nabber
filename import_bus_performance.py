@@ -188,7 +188,6 @@ def normalize(families: dict[str, list[dict]]) -> list[dict]:
         for raw in rows:
             operator, route = raw["Operator"], raw["Line"]
             year, period = number(raw["Year"]), raw["Period"]
-            # Null dimensions cannot identify a route/period. Do not silently discard them.
             if not isinstance(operator, str) or not operator.strip() or not isinstance(route, str) or not route.strip():
                 raise ValueError("Missing published route/operator identity")
             if year is None or not year.is_integer() or not 2000 <= year <= datetime.now(timezone.utc).year:

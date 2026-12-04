@@ -66,10 +66,7 @@ function LiveBuses({ onStops }: { onStops: () => void }) {
   const { busPositions } = useApi();
   const live = useResource(busPositions, { interval: 60_000 });
   const lastSuccess = live.data?.lastSuccess;
-  // vehicle age, not the server's isLive, which also counts trip updates that
-  // can stay healthy while positions stall. the daemon alternates feeds so
-  // vehicles land about every 135 to 200 s, and a minute of slack covers a phone
-  // clock running slightly behind
+  // ADR-0004
   const age =
     lastSuccess && live.data
       ? live.data.receivedAt - Date.parse(lastSuccess)
@@ -341,9 +338,7 @@ function BusBoard({ stop, onBack }: { stop: BusStop; onBack: () => void }) {
                 <Delay
                   minutes={busDelay(bus)}
                   cancelled={cancelled}
-                  // the api falls back to the scheduled time when there is no
-                  // realtime data, and gtfs can also send an on-time absolute
-                  // time with no delay. the fields can't tell those apart
+                  // ADR-0004
                   scheduled={
                     busDelay(bus) == null &&
                     bus.scheduledTime != null &&

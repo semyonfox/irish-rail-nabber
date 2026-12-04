@@ -21,12 +21,9 @@ def load_graph():
 def create_html_visualization(G):
     """Create an interactive HTML visualization of the graph."""
 
-    # Calculate node positions using a spring layout approximation
-    # For large graphs, we'll use geographic coordinates directly
     nodes_data = []
     edges_data = []
 
-    # Get bounds for normalization
     lats = []
     lons = []
 
@@ -43,7 +40,6 @@ def create_html_visualization(G):
     canvas_size = 1000
 
     def normalize_coords(lat, lon):
-        # Mercator-like projection for better visual representation
         y = (
             (lat - lat_min) / (lat_max - lat_min) * canvas_size
             if lat_max > lat_min
@@ -56,14 +52,13 @@ def create_html_visualization(G):
         )
         return x, y
 
-    # Add nodes
     for node_id in G.nodes():
         lat = G.nodes[node_id].get("lat", 0)
         lon = G.nodes[node_id].get("lon", 0)
         x, y = normalize_coords(lat, lon)
 
         degree = G.degree(node_id)
-        size = max(3, min(15, 3 + degree / 10))  # Size based on connections
+        size = max(3, min(15, 3 + degree / 10))
 
         nodes_data.append(
             {
@@ -77,7 +72,6 @@ def create_html_visualization(G):
             }
         )
 
-    # Add edges
     for source, target in G.edges():
         source_node = next(n for n in nodes_data if n["id"] == source)
         target_node = next(n for n in nodes_data if n["id"] == target)
@@ -93,12 +87,10 @@ def create_html_visualization(G):
             }
         )
 
-    # Load stats
     stats_file = OUTPUT_DIR / "irish_rail_network_stats.json"
     with open(stats_file) as f:
         stats = json.load(f)
 
-    # Create HTML
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -249,7 +241,6 @@ def create_html_visualization(G):
         const nodes = {json.dumps(nodes_data)};
         const edges = {json.dumps(edges_data)};
         
-        // Set canvas size
         function resizeCanvas() {{
             canvas.width = window.innerWidth - 320;
             canvas.height = window.innerHeight;
@@ -259,7 +250,6 @@ def create_html_visualization(G):
         window.addEventListener('resize', resizeCanvas);
         resizeCanvas();
         
-        // Mouse tracking
         let hoveredNode = null;
         canvas.addEventListener('mousemove', (e) => {{
             const rect = canvas.getBoundingClientRect();
@@ -279,13 +269,10 @@ def create_html_visualization(G):
             draw();
         }});
         
-        // Drawing function
         function draw() {{
-            // Clear canvas
             ctx.fillStyle = '#0a0e27';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             
-            // Draw edges
             ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
             ctx.lineWidth = 1;
             for (const edge of edges) {{
@@ -295,7 +282,6 @@ def create_html_visualization(G):
                 ctx.stroke();
             }}
             
-            // Draw nodes
             for (const node of nodes) {{
                 const isHovered = hoveredNode && hoveredNode.id === node.id;
                 
@@ -317,7 +303,6 @@ def create_html_visualization(G):
                 ctx.shadowColor = 'transparent';
             }}
             
-            // Update info panel
             if (hoveredNode) {{
                 document.getElementById('nodeInfo').style.display = 'block';
                 document.getElementById('nodeId').textContent = hoveredNode.id;
@@ -327,7 +312,6 @@ def create_html_visualization(G):
             }}
         }}
         
-        // Initial draw
         draw();
     </script>
 </body>
@@ -343,7 +327,6 @@ def main():
     print("Creating visualization...")
     html = create_html_visualization(G)
 
-    # Save HTML
     output_file = OUTPUT_DIR / "network_visualization.html"
     with open(output_file, "w") as f:
         f.write(html)

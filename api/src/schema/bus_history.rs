@@ -111,10 +111,7 @@ fn history_hours(ctx: &Context<'_>, hours: i32, kind: HistoryKind) -> i32 {
     hours.clamp(1, max_history_hours(role, kind))
 }
 
-/// the archive has one chunk per hour and keeps everything, so a cutoff written
-/// as NOW() - interval can't exclude chunks while planning and planning alone took
-/// seconds. Binding an absolute cutoff and forcing custom plans lets TimescaleDB
-/// skip old chunks up front, including after the pool reuses a prepared statement
+// ADR-0003
 async fn history_transaction(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET LOCAL statement_timeout = '15s'")

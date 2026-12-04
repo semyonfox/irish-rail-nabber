@@ -27,7 +27,7 @@ from datetime import datetime, timedelta
 import psycopg
 from psycopg import sql
 
-# same expression as bus_daemon.ARCHIVE_HASH_SQL
+# ADR-0004
 HASH_SQL = "('x' || left({}, 16))::bit(64)::bigint"
 
 # rows arrive with fetched_at at poll time and commit within seconds, so an
@@ -36,12 +36,7 @@ SETTLE = timedelta(minutes=10)
 STEP = timedelta(hours=1)
 LOCK_ATTEMPTS = 10
 
-# until November 2026 the trip key and change hash included NTA's entity id,
-# which is renumbered every poll, so about 87% of archived stop rows repeat
-# the stop's previous state. the copy keeps the first row of each run. rows
-# are compared per dated trip and stop sequence because the old trip keys
-# split one trip into a key per poll. polls are minutes apart, so a row whose
-# predecessor is further back than this is kept rather than compared
+# ADR-0004
 REPEAT_LOOKBACK = timedelta(minutes=15)
 STOP_TRIP = ("feed_version_id", "trip_id", "service_date", "stop_sequence")
 STOP_STATE = (
@@ -393,7 +388,7 @@ def swap(conn: psycopg.Connection, archive: Archive) -> None:
                     )
                 )
                 rename_indexes(conn, archive.name, archive.compact, archive.name)
-                # the same policy migration 014 creates
+                # ADR-0004
                 conn.execute(
                     """SELECT add_compression_policy(%s::regclass, INTERVAL '3 hours',
                            schedule_interval => INTERVAL '30 minutes')""",
@@ -469,8 +464,6 @@ def main() -> None:
         if not conn.execute("SELECT pg_try_advisory_lock(2026110801)").fetchone()[0]:
             raise RuntimeError("another archive compaction is running")
         conn.execute("SET work_mem = '64MB'")
-        # parallel workers share the container's 64 MB /dev/shm and have
-        # failed on it before, see the working-table upkeep notes
         conn.execute("SET max_parallel_workers_per_gather = 0")
         for name in args.archive or ARCHIVES:
             archive = ARCHIVES[name]

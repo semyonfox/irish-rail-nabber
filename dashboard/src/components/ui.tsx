@@ -105,7 +105,6 @@ export function Icon({ name, className }: { name: IconName; className?: string }
   );
 }
 
-// a roundel with a sleeper-dotted track and a train on it
 export function BrandMark({ className = "h-9 w-9" }: { className?: string }) {
   const track = "M7 24.5c5.5-.5 8.5-3.2 11-7.2s5.5-6.6 11-7.3";
   return (

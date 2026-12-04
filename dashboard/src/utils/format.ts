@@ -39,7 +39,6 @@ export function shortDelay(minutes: number | null | undefined, precise = false):
 
 export function formatTime(time: string | null | undefined): string {
   if (!time) return "-";
-  // "HH:MM:SS" -> "HH:MM"
   return time.slice(0, 5);
 }
 

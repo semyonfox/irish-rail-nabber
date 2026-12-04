@@ -26,7 +26,6 @@ test("charts the metric the NTA actually published for a route", () => {
   expect(defaultPublishedMetric([row, { ...row, onTimePct: 81 }])).toBe("onTimePct");
   expect(defaultPublishedMetric([{ ...row, excessWaitMinutes: 1.26 }])).toBe("excessWaitMinutes");
   expect(defaultPublishedMetric([row])).toBe("lostKm");
-  // zero is a published value, not a missing one
   expect(defaultPublishedMetric([{ ...row, onTimePct: 0 }])).toBe("onTimePct");
 });
 

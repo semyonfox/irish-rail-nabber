@@ -32,7 +32,7 @@ const dark: typeof light = {
   wash: "#1d2621",
   line: "#2b352f",
   lineStrong: "#3c4942",
-  // 4.58:1 on paper and 4.21:1 on card
+  // text field boundary, 4.58:1 on paper and 4.21:1 on card
   control: "#77817b",
   ink: "#f2f0e9",
   secondary: "#c6cdc7",

@@ -43,9 +43,7 @@ grep -Fq 'COPY nginx.conf /etc/nginx/conf.d/default.conf' dashboard/Dockerfile
 grep -Fq 'apk add --no-cache wget' dashboard/Dockerfile
 grep -Fq 'HEALTHCHECK' dashboard/Dockerfile
 
-# migrate replays schema.sql and every migration on each deploy against the
-# live collector, so numbering must stay ordered and no file may delete or
-# rewrite rows. reviewed exceptions are listed as file:statement
+# ADR-0006
 allowed_destructive=(
   "migrations/016_retire_legacy_bus_stop_updates.sql:DROP TABLE"
 )

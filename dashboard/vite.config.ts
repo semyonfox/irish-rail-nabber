@@ -20,9 +20,6 @@ export default defineConfig({
     },
   },
   build: {
-    // MapLibre is isolated behind the lazy live-map route. Keep the warning
-    // budget above that vendor chunk so future non-map route regressions are
-    // visible without treating the intentionally split map engine as app code.
     chunkSizeWarningLimit: 1100,
     rollupOptions: {
       output: {

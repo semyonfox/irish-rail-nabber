@@ -28,11 +28,9 @@ def load_stats():
 def create_interactive_html(G, stats):
     """Create an interactive HTML visualization using Cytoscape.js."""
 
-    # Prepare nodes and edges for Cytoscape
     nodes = []
     edges = []
 
-    # Get bounds for normalization
     lats = [G.nodes[n].get("latitude", 0) for n in G.nodes()]
     lons = [G.nodes[n].get("longitude", 0) for n in G.nodes()]
 
@@ -44,7 +42,6 @@ def create_interactive_html(G, stats):
         x = (lon - lon_min) / (lon_max - lon_min) * 800 if lon_max > lon_min else 400
         return x, y
 
-    # Add nodes
     for node_id in G.nodes():
         lat = G.nodes[node_id].get("latitude", 0)
         lon = G.nodes[node_id].get("longitude", 0)
@@ -64,7 +61,6 @@ def create_interactive_html(G, stats):
             }
         )
 
-    # Add edges
     edge_set = set()
     for source, target in G.edges():
         edge_id = f"{min(source, target)}-{max(source, target)}"
@@ -292,12 +288,10 @@ def create_interactive_html(G, stats):
             autoungrabify: true,
         }});
         
-        // Double click to fit
         cy.on('dbltap', function() {{
             cy.fit();
         }});
         
-        // Node selection
         cy.on('tap', 'node', function(evt) {{
             var node = evt.target;
             cy.$('node').removeClass('selected');
@@ -311,7 +305,6 @@ def create_interactive_html(G, stats):
             document.getElementById('nodeInfo').classList.add('active');
         }});
         
-        // Click background to deselect
         cy.on('tap', function(evt) {{
             if (evt.target === cy) {{
                 cy.$('node').removeClass('selected');
@@ -319,7 +312,6 @@ def create_interactive_html(G, stats):
             }}
         }});
         
-        // Initial layout
         cy.layout({{name: 'cose', directed: false, animate: false}}).run();
     </script>
 </body>
@@ -338,7 +330,6 @@ def main():
     print("Creating interactive visualization...")
     html = create_interactive_html(G, stats)
 
-    # Save HTML
     output_file = OUTPUT_DIR / "network_interactive.html"
     with open(output_file, "w") as f:
         f.write(html)
