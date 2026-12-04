@@ -206,7 +206,7 @@ def segment_length(coordinates):
     for i in range(len(coordinates) - 1):
         p1 = coordinates[i]
         p2 = coordinates[i + 1]
-        dx = (p2[0] - p1[0]) * 111000 * 0.85  # 0.85 factor for Irish latitude
+        dx = (p2[0] - p1[0]) * 111000 * 0.85
         dy = (p2[1] - p1[1]) * 111000
         total_length += (dx**2 + dy**2) ** 0.5
 

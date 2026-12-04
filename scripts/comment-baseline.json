@@ -24,7 +24,7 @@
   "backup-db.sh": 1,
   "backup.sh": 1,
   "benchmark_api.py": 4,
-  "build_rail_network_graph.py": 4,
+  "build_rail_network_graph.py": 3,
   "build_real_network.py": 3,
   "bus_daemon.py": 31,
   "context_collector.py": 16,
