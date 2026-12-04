@@ -4,6 +4,21 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  lint: {
+    rules: {
+      // vite-plus wraps vite and vitest, so a direct import bypasses the pinned toolchain
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            { name: "vite", message: "Import from vite-plus instead." },
+            { name: "vitest", message: "Import from vite-plus/test instead." },
+          ],
+          patterns: [{ group: ["vitest/*"], message: "Import from vite-plus/test instead." }],
+        },
+      ],
+    },
+  },
   build: {
     // MapLibre is isolated behind the lazy live-map route. Keep the warning
     // budget above that vendor chunk so future non-map route regressions are

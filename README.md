@@ -39,8 +39,6 @@ NTA GTFS + GTFS-Realtime┘
 
 ## Development and scope
 
-Use `main` as the base for new worktrees and pull requests. The former rail-only
-`master` branch is preserved as `archive/legacy-master` and is no longer maintained.
 Bus collection, route geometry, delays and update limits are documented in
 [Bus data](./docs/buses.md).
 

@@ -71,10 +71,12 @@ jobs:
             echo "python=$python"
             echo "mobile=$mobile"
           } >> "$GITHUB_OUTPUT"
-      - name: Reject tracked production env files
+      - name: Reject tracked secrets
         run: |
-          if git ls-files --error-unmatch .env.production >/dev/null 2>&1; then
-            echo "::error::.env.production must not be tracked. Use .env.production.example plus deployment secrets."
+          tracked=$(git ls-files -- '.env' '.env.production' '*stack.env' '*.pem' '*.key' '*id_rsa*' '*id_ed25519*')
+          if [ -n "$tracked" ]; then
+            echo "::error::secrets must not be tracked. Use .env.production.example and the private stack.env in server-stacks."
+            echo "$tracked"
             exit 1
           fi
       - name: Validate deploy contract
