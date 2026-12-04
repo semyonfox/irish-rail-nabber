@@ -2,6 +2,7 @@
 
 set -e -o pipefail
 
+# pg_dump runs inside the database container, so localhost is the container itself
 DB_HOST="localhost"
 DB_PORT="5432"
 DB_USER="irish_data"
@@ -27,12 +28,13 @@ backup_database() (
     local timestamp=$(date '+%Y%m%d_%H%M%S')
     local filename max_files backup_file temp_file size
     
+    # keep six hourly dumps and up to 999 daily dumps, with one file per date
     if [ "$backup_type" = "hourly" ]; then
         filename="ireland_public_${timestamp}.sql.gz"
         max_files=6
     else
         filename="ireland_public_daily_$(date '+%Y%m%d').sql.gz"
-        max_files=999  # keep all daily backups
+        max_files=999
     fi
     
     backup_file="$backup_dir/$filename"
@@ -62,6 +64,7 @@ backup_database() (
     size=$(du -h "$backup_file" | cut -f1)
     log "${GREEN}✓ $backup_type backup successful: $filename ($size)${NC}"
     
+    # prune older dumps only after the new backup has been published
     cleanup_old_backups "$backup_dir" "$max_files"
 )
 

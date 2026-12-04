@@ -7,6 +7,8 @@ use crate::{
     state::AppState,
 };
 
+// Clerk owns sign-in, sign-up and sessions. Account endpoints expose the signed-in
+// user's local plan role and billing state
 // ADR-0001
 
 #[derive(Debug, Serialize)]

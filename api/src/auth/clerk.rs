@@ -1,3 +1,6 @@
+// Clerk issues short-lived RS256 session JWTs. Verify them locally against the
+// instance's JWKS and link the subject to an app user so Polar can manage
+// plan roles independently of Clerk identity
 // ADR-0001
 use std::{
     sync::OnceLock,
@@ -433,6 +436,7 @@ pub async fn resolve_user(pool: &PgPool, claims: &SessionClaims) -> Option<AuthU
     let row = match users::find_user_by_clerk_id(pool, clerk_user_id).await {
         Ok(Some(row)) => row,
         Ok(None) => {
+            // fetch the Clerk profile only when provisioning a missing local user
             let profile = fetch_profile(config()?, clerk_user_id).await?;
             match users::link_or_create_clerk_user(
                 pool,

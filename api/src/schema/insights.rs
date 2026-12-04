@@ -188,6 +188,7 @@ async fn insights_transaction(pool: &PgPool) -> Result<Transaction<'static, Post
         .execute(&mut *tx)
         .await
         .map_err(query_error)?;
+    // parallel queries can exhaust shared memory in the database container
     sqlx::query("SET LOCAL max_parallel_workers_per_gather = 0")
         .execute(&mut *tx)
         .await

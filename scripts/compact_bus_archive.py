@@ -27,6 +27,7 @@ from datetime import datetime, timedelta
 import psycopg
 from psycopg import sql
 
+# match bus_daemon.ARCHIVE_HASH_SQL so copied rows use the live collector's hash format
 # ADR-0004
 HASH_SQL = "('x' || left({}, 16))::bit(64)::bigint"
 
@@ -36,6 +37,9 @@ SETTLE = timedelta(minutes=10)
 STEP = timedelta(hours=1)
 LOCK_ATTEMPTS = 10
 
+# the old trip key included NTA's per-poll entity id, so compare stop states per
+# dated trip and stop sequence. The lookback lets the first row in a copy window
+# see its predecessor so a repeated state spanning two windows is copied once
 # ADR-0004
 REPEAT_LOOKBACK = timedelta(minutes=15)
 STOP_TRIP = ("feed_version_id", "trip_id", "service_date", "stop_sequence")
@@ -388,6 +392,7 @@ def swap(conn: psycopg.Connection, archive: Archive) -> None:
                     )
                 )
                 rename_indexes(conn, archive.name, archive.compact, archive.name)
+                # restore the compression policy from migration 014 on the replacement archive
                 # ADR-0004
                 conn.execute(
                     """SELECT add_compression_policy(%s::regclass, INTERVAL '3 hours',
@@ -464,6 +469,7 @@ def main() -> None:
         if not conn.execute("SELECT pg_try_advisory_lock(2026110801)").fetchone()[0]:
             raise RuntimeError("another archive compaction is running")
         conn.execute("SET work_mem = '64MB'")
+        # parallel workers share the database container's 64 MB of shared memory and have exhausted it
         conn.execute("SET max_parallel_workers_per_gather = 0")
         for name in args.archive or ARCHIVES:
             archive = ARCHIVES[name]

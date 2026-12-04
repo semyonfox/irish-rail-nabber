@@ -122,6 +122,7 @@ async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
   }
 }
 
+// Clerk handles sign-in and sign-up. The API exposes the app account
 export const api = {
   config() {
     return request<AuthConfig>("/auth/config");
@@ -160,6 +161,7 @@ export const api = {
     return request<ChatResponse>("/api/chat", {
       method: "POST",
       body: JSON.stringify({ message }),
+      // allow the API's structured 110s timeout to arrive before the browser gives up
       // ADR-0006
       timeoutMs: 120_000,
     });

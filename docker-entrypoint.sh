@@ -12,6 +12,7 @@ if [ "${SKIP_DB_MIGRATIONS:-0}" != "1" ]; then
   echo "Database is ready. Initializing schema..."
   psql -v ON_ERROR_STOP=1 "$DATABASE_URL" < schema.sql
 
+  # migrations run in order on every replay, so their statements must be safe to repeat
   if [ -d "/app/migrations" ]; then
     echo "Running migrations..."
     for migration in /app/migrations/*.sql; do

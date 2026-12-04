@@ -38,6 +38,7 @@ jobs:
           changed_files=$(mktemp)
           trap 'rm -f "$changed_files"' EXIT
 
+          # only narrow checks against a verified pull request merge
           if [[ "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]] &&
              [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] &&
              git rev-parse --verify HEAD^2 >/dev/null 2>&1 &&

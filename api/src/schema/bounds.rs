@@ -1,3 +1,5 @@
+//! apply input limits here so direct GraphQL callers get the same protection
+//! as callers using the chat wrapper
 //! ADR-0003
 
 pub(crate) fn clamp_i32(value: i32, min: i32, max: i32) -> i32 {

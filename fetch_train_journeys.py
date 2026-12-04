@@ -119,7 +119,7 @@ def main():
         else:
             print("✗ Failed")
         
-        time.sleep(0.5)
+        time.sleep(0.5)  # space out requests to the public Irish Rail API
     
     print(f"\n✓ Successfully fetched {successful} journeys")
     
