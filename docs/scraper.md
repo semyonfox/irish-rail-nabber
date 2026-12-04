@@ -46,7 +46,7 @@ Every 60s the daemon checks when each feed last fetched successfully. A feed is 
 
 Only a missing success counts. Current trains and station boards succeed with zero rows overnight, which is normal. Time before the daemon started doesn't count, so after a restart each feed gets one full limit to catch up.
 
-When a feed goes stale the daemon logs an error, and logs again when it recovers. Nothing repeats while the state holds. Set `FEED_ALERT_WEBHOOK_URL` to also POST those lines as plain text, which an ntfy topic URL accepts as it is. Override limits in seconds with `FEED_STALE_SECONDS`, for example `getTrainMovementsXML=3600,getAllStationsXML=259200`.
+When a feed goes stale the daemon logs an error, and logs again when it recovers. Nothing repeats while the state holds. Set `FEED_ALERT_WEBHOOK_URL` to also POST those lines as plain text, which an ntfy topic URL accepts as it is. If the POST fails or gets an error status, the same alert goes again on the next check, a minute later. An outage that ends before any alert got through ends quietly, with no recovery message. Override limits in seconds with `FEED_STALE_SECONDS`, for example `getTrainMovementsXML=3600,getAllStationsXML=259200`.
 
 ## Deduplication
 
