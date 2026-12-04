@@ -331,6 +331,7 @@ def _trip_schedule_relationship(value: object) -> str:
         "5": "REPLACEMENT",
         "6": "DUPLICATED",
         "7": "DELETED",
+        "8": "NEW",
     }.get(relationship, relationship)
 
 
@@ -1153,6 +1154,7 @@ _DYNAMIC_TRIP_RELATIONSHIPS = frozenset(
         "REPLACEMENT",
         "DUPLICATED",
         "DELETED",
+        "NEW",
     }
 )
 
