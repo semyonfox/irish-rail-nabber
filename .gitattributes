@@ -1,0 +1,2 @@
+# built by dashboard/scripts/build-rail-network.mjs (pnpm build:rail-asset)
+dashboard/src/assets/rail-network.geojson linguist-generated

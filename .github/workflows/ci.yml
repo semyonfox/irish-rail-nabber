@@ -79,6 +79,8 @@ jobs:
             echo "$tracked"
             exit 1
           fi
+      - name: Check file token sizes
+        run: python3 scripts/check-file-size.py --all --base HEAD^1
       - name: Validate deploy contract
         run: bash scripts/validate-deploy-contract.sh
 

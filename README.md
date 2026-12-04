@@ -46,6 +46,8 @@ This is an actively developed portfolio system. Runtime availability, LLM config
 
 Clerk handles identity. Polar handles Coffee and Pro subscriptions as merchant of record, while the API keeps the resulting plan role locally for access checks.
 
+Installing the dashboard or mobile dependencies installs the repo's git hooks. Without them, run `sh scripts/install-hooks.sh`. The pre-commit hook blocks staged files over 5,000 tokens (bytes / 4). Files that were already over the limit are listed in `scripts/file-size-baseline.txt`, which may only shrink.
+
 ## Documentation
 
 Start at [docs/README.md](./docs/README.md). Useful entry points:

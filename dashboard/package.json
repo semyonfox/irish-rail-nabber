@@ -8,6 +8,7 @@
     "dev": "vp dev",
     "build": "tsc -b && vp build",
     "lint": "eslint .",
+    "prepare": "sh ../scripts/install-hooks.sh || true",
     "preview": "vp preview"
   },
   "dependencies": {
