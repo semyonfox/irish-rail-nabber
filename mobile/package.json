@@ -7,6 +7,7 @@
   "scripts": {
     "start": "expo start",
     "lint": "expo lint",
+    "prepare": "sh ../scripts/install-hooks.sh || true",
     "update:preview": "pnpm dlx eas-cli update --channel preview",
     "update:production": "pnpm dlx eas-cli update --channel production --rollout-percentage 10"
   },

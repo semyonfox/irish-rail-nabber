@@ -1,0 +1,20 @@
+# files already over the token limit when the pre-commit hook landed
+# this list may only shrink. Split a file, then delete its line
+api/src/billing/handlers.rs
+api/src/chat.rs
+api/src/schema/bus.rs
+api/src/schema/bus_history.rs
+api/src/schema/bus_live.rs
+benchmark_api.py
+build_actual_network.py
+bus_daemon.py
+context_collector.py
+daemon.py
+dashboard/src/components/BusVehicleMap.tsx
+dashboard/src/components/TrainMap.tsx
+dashboard/src/index.css
+dashboard/src/pages/Buses.tsx
+dashboard/src/pages/Insights.tsx
+docs/analysis/rail_math_report/build_report.py
+docs/buses.md
+test_bus_daemon.py
