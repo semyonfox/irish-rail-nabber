@@ -1,8 +1,20 @@
 """Feed staleness rules behind the daemon's feed-health alerts."""
+import time
 import unittest
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from daemon import IrishRailDaemon, parse_feed_thresholds, stale_feeds
+import aiohttp
+
+from daemon import (
+    FeedEvent,
+    FeedHealth,
+    IrishRailDaemon,
+    next_feed_health,
+    parse_feed_thresholds,
+    stale_feeds,
+)
 from test_rail_movements import RecordingPool
 
 
@@ -62,6 +74,102 @@ class OvernightFetchTest(unittest.IsolatedAsyncioTestCase):
         daemon.fetch_api.return_value = None
         await daemon.fetch_all_station_boards()
         self.assertEqual(daemon.pool.rows[-1][:3], ("getStationDataByCodeXML", 0, "failed"))
+
+
+class AgesPool:
+    """answers the feed-health query with a fixed age per endpoint"""
+
+    def __init__(self, ages):
+        self.ages = ages
+
+    @asynccontextmanager
+    async def connection(self):
+        yield self
+
+    async def execute(self, _statement, values):
+        age = self.ages.get(values[0])
+        return SimpleNamespace(fetchone=AsyncMock(return_value=(age,)))
+
+
+class AlertSession:
+    """records webhook bodies, and fails while `status` is an error"""
+
+    def __init__(self):
+        self.sent = []
+        self.status = 200
+
+    @asynccontextmanager
+    async def post(self, _url, data):
+        if self.status is None:
+            raise aiohttp.ClientConnectionError("unreachable")
+        self.sent.append(data.decode())
+        yield SimpleNamespace(status=self.status)
+
+
+class FeedAlertDeliveryTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.daemon = IrishRailDaemon("unused")
+        self.daemon._started_at = time.monotonic() - 3600
+        self.daemon.feed_thresholds = {"trains": 300}
+        self.daemon.feed_alert_url = "http://alerts.invalid/topic"
+        self.session = AlertSession()
+        self.daemon.session = self.session
+
+    async def check(self, age):
+        self.daemon.pool = AgesPool({"trains": age})
+        await self.daemon.check_feed_health()
+
+    async def test_a_failed_alert_is_sent_on_the_next_check(self):
+        self.session.status = None
+        await self.check(400.0)
+        self.assertEqual(self.session.sent, [])
+
+        self.session.status = 200
+        await self.check(460.0)
+        self.assertEqual(len(self.session.sent), 1)
+        self.assertIn("trains has had no successful fetch", self.session.sent[0])
+
+        await self.check(520.0)
+        self.assertEqual(len(self.session.sent), 1)
+
+    async def test_an_error_response_counts_as_undelivered(self):
+        self.session.status = 503
+        await self.check(400.0)
+        self.session.status = 200
+        await self.check(460.0)
+        self.assertEqual(len(self.session.sent), 2)
+        self.assertIn("trains has had no successful fetch", self.session.sent[1])
+
+    async def test_a_failed_recovery_is_sent_on_the_next_check(self):
+        await self.check(400.0)
+        self.session.status = None
+        await self.check(5.0)
+        self.session.status = 200
+        await self.check(10.0)
+        self.assertEqual(self.session.sent[-1], "irish rail feed trains is fetching again")
+        self.assertEqual(len(self.session.sent), 2)
+
+    async def test_an_outage_nobody_heard_about_ends_quietly(self):
+        self.session.status = None
+        await self.check(400.0)
+        self.session.status = 200
+        await self.check(5.0)
+        await self.check(5.0)
+        self.assertEqual(self.session.sent, [])
+
+    async def test_a_recovery_nobody_heard_about_is_dropped_if_it_goes_stale_again(self):
+        await self.check(400.0)
+        self.session.status = None
+        await self.check(5.0)
+        self.session.status = 200
+        await self.check(400.0)
+        await self.check(460.0)
+        self.assertEqual(len(self.session.sent), 1)
+
+    def test_only_a_pending_alert_can_be_marked_delivered(self):
+        for state in (FeedHealth.HEALTHY, FeedHealth.STALE):
+            with self.subTest(state=state), self.assertRaises(ValueError):
+                next_feed_health(state, FeedEvent.DELIVERED)
 
 
 if __name__ == "__main__":

@@ -29,6 +29,7 @@ import signal
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -104,6 +105,45 @@ def stale_feeds(
         if effective > threshold:
             stale[endpoint] = effective
     return stale
+
+
+class FeedHealth(Enum):
+    HEALTHY = "healthy"
+    STALE_UNSENT = "stale, alert not delivered"
+    STALE = "stale"
+    RECOVERED_UNSENT = "recovered, alert not delivered"
+
+
+class FeedEvent(Enum):
+    STALE = "seen stale"
+    FRESH = "seen fresh"
+    DELIVERED = "alert delivered"
+
+
+# a feed only counts as announced once the alert is delivered, so a webhook
+# outage retries the alert on the next check instead of losing it. an alert
+# nobody received is dropped when the feed flips back, there is nothing to undo
+FEED_HEALTH_TRANSITIONS: Dict[tuple[FeedHealth, FeedEvent], FeedHealth] = {
+    (FeedHealth.HEALTHY, FeedEvent.FRESH): FeedHealth.HEALTHY,
+    (FeedHealth.HEALTHY, FeedEvent.STALE): FeedHealth.STALE_UNSENT,
+    (FeedHealth.STALE_UNSENT, FeedEvent.STALE): FeedHealth.STALE_UNSENT,
+    (FeedHealth.STALE_UNSENT, FeedEvent.FRESH): FeedHealth.HEALTHY,
+    (FeedHealth.STALE_UNSENT, FeedEvent.DELIVERED): FeedHealth.STALE,
+    (FeedHealth.STALE, FeedEvent.STALE): FeedHealth.STALE,
+    (FeedHealth.STALE, FeedEvent.FRESH): FeedHealth.RECOVERED_UNSENT,
+    (FeedHealth.RECOVERED_UNSENT, FeedEvent.FRESH): FeedHealth.RECOVERED_UNSENT,
+    (FeedHealth.RECOVERED_UNSENT, FeedEvent.STALE): FeedHealth.STALE,
+    (FeedHealth.RECOVERED_UNSENT, FeedEvent.DELIVERED): FeedHealth.HEALTHY,
+}
+
+
+def next_feed_health(state: FeedHealth, event: FeedEvent) -> FeedHealth:
+    try:
+        return FEED_HEALTH_TRANSITIONS[(state, event)]
+    except KeyError:
+        raise ValueError(
+            f"feed health can't go from {state.value} on {event.value}"
+        ) from None
 
 
 # categories whose delay effect is worth measuring against the rollups
@@ -568,7 +608,7 @@ class IrishRailDaemon:
         self._shutdown = asyncio.Event()
 
         self._started_at = time.monotonic()
-        self._stale_feeds: set = set()
+        self._feed_health: Dict[str, FeedHealth] = {}
         self.feed_thresholds = parse_feed_thresholds(
             os.getenv("FEED_STALE_SECONDS", ""), FEED_STALE_SECONDS
         )
@@ -1451,7 +1491,8 @@ class IrishRailDaemon:
 
     async def check_feed_health(self):
         """report feeds that stopped succeeding, and when they recover. only
-        changes are reported, so an outage sends one alert, not one a minute"""
+        changes are reported, so an outage sends one alert, not one a minute.
+        an alert the webhook didn't take is sent again on the next check"""
         ages: Dict[str, Optional[float]] = {}
         async with self.pool.connection() as conn:
             for endpoint in self.feed_thresholds:
@@ -1466,30 +1507,49 @@ class IrishRailDaemon:
         stale = stale_feeds(
             ages, self.feed_thresholds, time.monotonic() - self._started_at
         )
-        went_stale = [
-            f"irish rail feed {endpoint} has had no successful fetch for "
-            f"{int(stale[endpoint] // 60)} min"
-            for endpoint in sorted(stale.keys() - self._stale_feeds)
-        ]
-        recovered = [
-            f"irish rail feed {endpoint} is fetching again"
-            for endpoint in sorted(self._stale_feeds - stale.keys())
-        ]
-        self._stale_feeds = set(stale)
-        for message in went_stale:
-            logger.error(message)
-        for message in recovered:
-            logger.info(message)
-        messages = went_stale + recovered
-        if messages and self.feed_alert_url:
-            try:
-                async with self.session.post(
-                    self.feed_alert_url, data="\n".join(messages).encode()
-                ) as response:
-                    if response.status >= 300:
-                        logger.warning(f"feed alert webhook returned {response.status}")
-            except Exception as e:
-                logger.warning(f"feed alert webhook failed: {e}")
+        unsent: List[tuple[str, str]] = []
+        for endpoint in sorted(self.feed_thresholds):
+            previous = self._feed_health.get(endpoint, FeedHealth.HEALTHY)
+            event = FeedEvent.STALE if endpoint in stale else FeedEvent.FRESH
+            state = next_feed_health(previous, event)
+            self._feed_health[endpoint] = state
+            if state is FeedHealth.STALE_UNSENT:
+                message = (
+                    f"irish rail feed {endpoint} has had no successful fetch for "
+                    f"{int(stale[endpoint] // 60)} min"
+                )
+                if previous is not state:
+                    logger.error(message)
+            elif state is FeedHealth.RECOVERED_UNSENT:
+                message = f"irish rail feed {endpoint} is fetching again"
+                if previous is not state:
+                    logger.info(message)
+            else:
+                continue
+            unsent.append((endpoint, message))
+
+        if unsent and await self._send_feed_alert("\n".join(m for _, m in unsent)):
+            for endpoint, _ in unsent:
+                self._feed_health[endpoint] = next_feed_health(
+                    self._feed_health[endpoint], FeedEvent.DELIVERED
+                )
+
+    async def _send_feed_alert(self, text: str) -> bool:
+        """POST to the alert webhook. without one the log line is the alert"""
+        if not self.feed_alert_url:
+            return True
+        try:
+            async with self.session.post(
+                self.feed_alert_url, data=text.encode()
+            ) as response:
+                if response.status < 300:
+                    return True
+                logger.warning(
+                    f"feed alert webhook returned {response.status}, retrying next check"
+                )
+        except Exception as e:
+            logger.warning(f"feed alert webhook failed: {e}, retrying next check")
+        return False
 
     async def prune_fetch_history(self):
         """drop fetch log rows past the retention window, in batches so no
