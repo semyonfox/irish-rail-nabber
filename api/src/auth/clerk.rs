@@ -3,7 +3,8 @@
 // plan roles independently of Clerk identity
 // ADR-0001
 use std::{
-    sync::OnceLock,
+    collections::HashMap,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -15,7 +16,7 @@ use base64::{
 use jsonwebtoken::{
     decode, decode_header,
     errors::ErrorKind,
-    jwk::{Jwk, JwkSet},
+    jwk::JwkSet,
     Algorithm, DecodingKey, Validation,
 };
 use moka::future::Cache;
@@ -44,8 +45,35 @@ pub struct SessionClaims {
 }
 
 struct CachedJwks {
-    set: JwkSet,
+    keys: HashMap<String, Result<Arc<DecodingKey>, VerificationError>>,
     fetched: Instant,
+}
+
+impl CachedJwks {
+    fn from_set(set: JwkSet) -> Self {
+        let mut keys = HashMap::with_capacity(set.keys.len());
+        for jwk in &set.keys {
+            if let Some(kid) = jwk.common.key_id.as_ref() {
+                let parsed = DecodingKey::from_jwk(jwk)
+                    .map(Arc::new)
+                    .map_err(|error| {
+                        VerificationError::new(
+                            VerificationStage::DecodingKey,
+                            jwt_error_kind(&error),
+                        )
+                    });
+                keys.insert(kid.clone(), parsed);
+            }
+        }
+        Self {
+            keys,
+            fetched: Instant::now(),
+        }
+    }
+
+    fn key(&self, kid: &str) -> Option<Result<Arc<DecodingKey>, VerificationError>> {
+        self.keys.get(kid).cloned()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -231,17 +259,17 @@ async fn fetch_jwks(cfg: &ClerkConfig) -> Result<JwkSet, reqwest::Error> {
         .await
 }
 
-// keys rotate rarely, so cache them and only refetch for an unknown kid,
-// at most once a minute so a forged kid can't hammer clerk
-async fn signing_key(cfg: &ClerkConfig, kid: &str) -> Result<Jwk, VerificationError> {
+// keys rotate rarely, so cache parsed decoding keys and only refetch for an
+// unknown kid, at most once a minute so a forged kid can't hammer clerk
+async fn decoding_key(cfg: &ClerkConfig, kid: &str) -> Result<Arc<DecodingKey>, VerificationError> {
     static JWKS: OnceLock<RwLock<Option<CachedJwks>>> = OnceLock::new();
     let lock = JWKS.get_or_init(|| RwLock::new(None));
 
     {
         let guard = lock.read().await;
         if let Some(cached) = guard.as_ref() {
-            match cached.set.find(kid) {
-                Some(jwk) if cached.fetched.elapsed() < JWKS_TTL => return Ok(jwk.clone()),
+            match cached.key(kid) {
+                Some(key) if cached.fetched.elapsed() < JWKS_TTL => return key,
                 None if cached.fetched.elapsed() < JWKS_MIN_REFRESH => {
                     return Err(VerificationError::new(
                         VerificationStage::Jwks,
@@ -257,33 +285,31 @@ async fn signing_key(cfg: &ClerkConfig, kid: &str) -> Result<Jwk, VerificationEr
     if let Some(cached) = guard.as_ref() {
         if cached.fetched.elapsed() < JWKS_MIN_REFRESH {
             return cached
-                .set
-                .find(kid)
-                .cloned()
-                .ok_or_else(|| VerificationError::new(VerificationStage::Jwks, "key_not_found"));
+                .key(kid)
+                .unwrap_or_else(|| Err(VerificationError::new(VerificationStage::Jwks, "key_not_found")));
         }
     }
     match fetch_jwks(cfg).await {
         Ok(set) => {
-            let jwk = set.find(kid).cloned();
-            *guard = Some(CachedJwks {
-                set,
-                fetched: Instant::now(),
-            });
-            jwk.ok_or_else(|| VerificationError::new(VerificationStage::Jwks, "key_not_found"))
+            let cached = CachedJwks::from_set(set);
+            let key = cached.key(kid);
+            *guard = Some(cached);
+            key.unwrap_or_else(|| {
+                Err(VerificationError::new(
+                    VerificationStage::Jwks,
+                    "key_not_found",
+                ))
+            })
         }
         Err(error) => {
             let failure = VerificationError::new(VerificationStage::Jwks, jwks_error_kind(&error));
-            if let Some(jwk) = guard
-                .as_ref()
-                .and_then(|cached| cached.set.find(kid).cloned())
-            {
+            if let Some(key) = guard.as_ref().and_then(|cached| cached.key(kid)) {
                 tracing::warn!(
                     stage = failure.stage(),
                     kind = failure.kind(),
                     "clerk jwks refresh failed, using cached signing key"
                 );
-                Ok(jwk)
+                key
             } else {
                 Err(failure)
             }
@@ -308,10 +334,7 @@ pub async fn verify_session_token(token: &str) -> Result<SessionClaims, Verifica
         .kid
         .as_deref()
         .ok_or_else(|| VerificationError::new(VerificationStage::Header, "missing_key_id"))?;
-    let jwk = signing_key(cfg, kid).await?;
-    let key = DecodingKey::from_jwk(&jwk).map_err(|error| {
-        VerificationError::new(VerificationStage::DecodingKey, jwt_error_kind(&error))
-    })?;
+    let key = decoding_key(cfg, kid).await?;
 
     let mut validation = Validation::new(Algorithm::RS256);
     validation.set_issuer(&[cfg.issuer.as_str()]);
