@@ -7,8 +7,6 @@ export function nextClockDelay(now: number, intervalMs: number, staleAt: number 
   return intervalMs;
 }
 
-// ticks while the tab is visible. staleAt, when set, wakes the clock at that
-// instant so a feed can flip offline without a one-second interval.
 export function useNow(intervalMs: number, staleAt: number | null) {
   const [now, setNow] = useState(() => Date.now());
 
@@ -16,26 +14,42 @@ export function useNow(intervalMs: number, staleAt: number | null) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
 
-    const arm = () => {
+    const clearTimer = () => {
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      timer = undefined;
+    };
+
+    const schedule = (current: number) => {
+      clearTimer();
       if (stopped || document.visibilityState !== "visible") return;
-      const current = Date.now();
-      setNow(current);
-      timer = setTimeout(arm, nextClockDelay(current, intervalMs, staleAt));
+      timer = setTimeout(
+        () => {
+          timer = undefined;
+          if (stopped || document.visibilityState !== "visible") return;
+          const tick = Date.now();
+          setNow(tick);
+          schedule(tick);
+        },
+        nextClockDelay(current, intervalMs, staleAt),
+      );
     };
 
     const onVisibility = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
+      if (document.visibilityState !== "visible") {
+        clearTimer();
+        return;
       }
-      if (document.visibilityState === "visible") arm();
+      const current = Date.now();
+      setNow(current);
+      schedule(current);
     };
 
-    onVisibility();
+    if (document.visibilityState === "visible") schedule(Date.now());
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       stopped = true;
-      if (timer !== undefined) clearTimeout(timer);
+      clearTimer();
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [intervalMs, staleAt]);

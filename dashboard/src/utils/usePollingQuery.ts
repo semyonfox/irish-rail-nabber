@@ -45,7 +45,7 @@ export function usePollingQuery<
 
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
-    let lastIssuedAt = 0;
+    let lastIssuedAt = Date.now();
     const interval = opts.pollInterval;
 
     const clearTimer = () => {
@@ -72,7 +72,7 @@ export function usePollingQuery<
 
     const schedule = () => {
       clearTimer();
-      if (stopped || document.visibilityState !== "visible") return;
+      if (stopped || document.visibilityState !== "visible" || !navigator.onLine) return;
       const jitter = 0.9 + Math.random() * 0.2;
       timeout = setTimeout(() => {
         timeout = undefined;
@@ -82,7 +82,7 @@ export function usePollingQuery<
     };
 
     const onVisibleOrOnline = () => {
-      if (document.visibilityState !== "visible") {
+      if (document.visibilityState !== "visible" || !navigator.onLine) {
         clearTimer();
         return;
       }
@@ -93,12 +93,14 @@ export function usePollingQuery<
     schedule();
     document.addEventListener("visibilitychange", onVisibleOrOnline);
     window.addEventListener("online", onVisibleOrOnline);
+    window.addEventListener("offline", clearTimer);
 
     return () => {
       stopped = true;
       clearTimer();
       document.removeEventListener("visibilitychange", onVisibleOrOnline);
       window.removeEventListener("online", onVisibleOrOnline);
+      window.removeEventListener("offline", clearTimer);
     };
   }, [opts.pollInterval, opts.pause, reexecute]);
 
