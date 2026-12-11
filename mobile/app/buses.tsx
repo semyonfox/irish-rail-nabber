@@ -1,22 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Linking, View } from "react-native";
 
-import { clock, type BusStop } from "../src/api";
+import { clock, updatedLine, type BusDeparture, type BusStop } from "../src/api";
 import type { MapPoint } from "../src/map-data";
 import { MapPanel } from "../src/map-panel";
 import { useApi } from "../src/session";
 import { usePalette } from "../src/theme";
 import {
   Button,
-  Card,
   Copy,
   Delay,
+  failureTitle,
   Field,
   Figures,
+  frameStyle,
   Notice,
+  PagedList,
   Row,
   Screen,
   Skeleton,
+  uniqueKeys,
   useBack,
   dueText,
   useNow,
@@ -25,6 +28,8 @@ import { useResource } from "../src/use-resource";
 
 const stopName = (stop: BusStop) =>
   stop.stopName || stop.stopCode || stop.stopId;
+const stopKey = (stop: BusStop) => stop.stopId;
+const keyedRowKey = <T,>(row: { key: string; item: T }) => row.key;
 // gtfs can send a realtime time without a delay, so derive it when it's missing
 function busDelay(bus: {
   delaySeconds: number | null;
@@ -117,7 +122,8 @@ function LiveBuses({ onStops }: { onStops: () => void }) {
             : null
         }
         loading={live.kind === "loading"}
-        error={live.error}
+        error={live.error ? updatedLine(live.error, live.updatedAt) : undefined}
+        offline={live.offline}
         empty={
           current
             ? "No bus positions reported."
@@ -137,54 +143,128 @@ function LiveBuses({ onStops }: { onStops: () => void }) {
   );
 }
 
-function StopResults({
-  search,
+const StopRow = memo(function StopRow({
+  stop,
+  first,
+  last,
   onSelect,
 }: {
-  search: string;
+  stop: BusStop;
+  first: boolean;
+  last: boolean;
   onSelect: (stop: BusStop) => void;
 }) {
-  const api = useApi();
-  const load = useCallback(
-    (signal: AbortSignal) => api.busStops(search, signal),
-    [api, search],
-  );
-  const stops = useResource(load, { maxAge: 300_000 });
+  const colours = usePalette();
+  const name = stopName(stop);
+  const handlePress = useCallback(() => onSelect(stop), [onSelect, stop]);
   return (
-    <>
-      {stops.error ? (
-        <Notice title="Stop search unavailable" darken retry={stops.refresh}>
-          {stops.error}
-        </Notice>
-      ) : null}
-      {stops.kind === "loading" ? <Skeleton label="Finding stops" /> : null}
-      {stops.data?.length === 0 ? (
-        <Notice title="No matching stops">
-          Try a different stop name or number.
-        </Notice>
-      ) : null}
-      {stops.data?.length ? (
-        <Card>
-          {stops.data.map((stop, index) => (
-            <Row
-              key={stop.stopId}
-              first={index === 0}
-              onPress={() => onSelect(stop)}
-            >
-              <Copy variant="label" style={{ flex: 1 }}>
-                {stopName(stop)}
-              </Copy>
-              {stop.stopCode ? (
-                <Figures variant="small" tone="secondary">
-                  {stop.stopCode}
-                </Figures>
-              ) : null}
-            </Row>
-          ))}
-        </Card>
-      ) : null}
-    </>
+    <View style={frameStyle(first, last, colours)}>
+      <Row
+        first={first}
+        label={stop.stopCode ? `${name}, stop ${stop.stopCode}` : name}
+        onPress={handlePress}
+      >
+        <Copy variant="label" style={{ flex: 1 }}>
+          {name}
+        </Copy>
+        {stop.stopCode ? (
+          <Figures variant="small" tone="secondary">
+            {stop.stopCode}
+          </Figures>
+        ) : null}
+      </Row>
+    </View>
   );
+});
+
+const DepartureRow = memo(function DepartureRow({
+  bus,
+  now,
+  first,
+  last,
+}: {
+  bus: BusDeparture;
+  now: number;
+  first: boolean;
+  last: boolean;
+}) {
+  const colours = usePalette();
+  const time = clock(bus.expectedTime) ?? clock(bus.scheduledTime);
+  const at = Date.parse(bus.expectedTime ?? bus.scheduledTime ?? "");
+  const due = Number.isFinite(at)
+    ? dueText(Math.round((at - now) / 60_000))
+    : null;
+  const route = routeName(bus.routeShortName, bus.routeId);
+  const cancelled = /cancel|skip|delet/i.test(bus.scheduleRelationship ?? "");
+  const minutes = busDelay(bus);
+  return (
+    <View style={frameStyle(first, last, colours)}>
+      <Row first={first}>
+        <View
+          style={{ width: 80, alignItems: "flex-end" }}
+          accessible
+          accessibilityLabel={[time, due].filter(Boolean).join(", ")}
+        >
+          <Figures>{time ?? "–"}</Figures>
+          {due ? (
+            <Figures variant="small" tone="secondary">
+              {due}
+            </Figures>
+          ) : null}
+        </View>
+        <View style={{ flex: 1, gap: 3 }}>
+          <View
+            style={{
+              alignSelf: "flex-start",
+              backgroundColor: colours.busSoft,
+              borderRadius: 4,
+              paddingHorizontal: 6,
+            }}
+          >
+            <Figures variant="small" tone="busDeep">
+              {route}
+            </Figures>
+          </View>
+          <Copy variant="label">
+            {bus.headsign || bus.routeLongName || "Destination unavailable"}
+          </Copy>
+          {bus.operatorName ? (
+            <Copy variant="small" tone="secondary">
+              {bus.operatorName}
+            </Copy>
+          ) : null}
+        </View>
+        <Delay
+          minutes={minutes}
+          cancelled={cancelled}
+          // ADR-0004
+          scheduled={
+            minutes == null &&
+            bus.scheduledTime != null &&
+            (bus.expectedTime == null || bus.expectedTime === bus.scheduledTime)
+          }
+        />
+      </Row>
+    </View>
+  );
+});
+
+function latestFetch(rows: readonly { fetchedAt: string }[]) {
+  let latest = Number.NEGATIVE_INFINITY;
+  for (const row of rows) {
+    const at = Date.parse(row.fetchedAt);
+    if (at > latest) latest = at;
+  }
+  return Number.isFinite(latest) ? latest : null;
+}
+
+function departureStatus(at: number | null, now: number) {
+  if (at == null) return null;
+  const time = clock(new Date(at).toISOString());
+  if (!time) return null;
+  const age = now - at;
+  const current = age > -60_000 && age < 240_000;
+  return { current, label: `${current ? "Updated" : "Last update"} ${time}` };
 }
 
 function StopSearch({
@@ -201,43 +281,103 @@ function StopSearch({
   useBack(onMap);
   const needle = search.trim();
   const [settled, setSettled] = useState(needle);
+  const api = useApi();
+  const load = useCallback(
+    (signal: AbortSignal): Promise<BusStop[]> => {
+      if (settled.length < 2) {
+        const none: BusStop[] = [];
+        return Promise.resolve(none);
+      }
+      return api.busStops(settled, signal);
+    },
+    [api, settled],
+  );
+  const stops = useResource(load, { maxAge: 300_000 });
+  const showResults = needle.length >= 2 && settled === needle;
+  const rows = useMemo(
+    () => (showResults ? (stops.data ?? []) : []),
+    [showResults, stops.data],
+  );
 
   useEffect(() => {
-    const timer = setTimeout(() => setSettled(needle), 450);
+    const delay = needle.length < 2 ? 0 : 450;
+    const timer = setTimeout(() => setSettled(needle), delay);
     return () => clearTimeout(timer);
   }, [needle]);
 
-  return (
-    <Screen title="Buses">
-      <View style={{ alignItems: "flex-start" }}>
-        <Button label="Back to map" onPress={onMap} />
-      </View>
-      <Field
-        label="Find a stop"
-        placeholder="Stop name or number"
-        value={search}
-        onChangeText={setSearch}
-        // the api rejects searches over 100 characters
-        maxLength={100}
-        returnKeyType="search"
+  const renderStop = useCallback(
+    (stop: BusStop, index: number) => (
+      <StopRow
+        stop={stop}
+        first={index === 0}
+        last={index === rows.length - 1}
+        onSelect={onSelect}
       />
-      {needle.length < 2 ? (
-        <Copy variant="small" tone="secondary">
-          Enter at least two characters.
-        </Copy>
-      ) : settled !== needle ? (
-        <Skeleton label="Finding stops" />
-      ) : (
-        <StopResults search={settled} onSelect={onSelect} />
-      )}
-      <Attribution />
-    </Screen>
+    ),
+    [onSelect, rows.length],
+  );
+
+  return (
+    <PagedList
+      title="Buses"
+      refresh={showResults ? stops.refresh : undefined}
+      refreshing={stops.refreshing}
+      data={rows}
+      keyExtractor={stopKey}
+      footer={<Attribution />}
+      header={
+        <>
+          <View style={{ alignItems: "flex-start" }}>
+            <Button label="Back to map" onPress={onMap} />
+          </View>
+          <Field
+            label="Find a stop"
+            placeholder="Stop name or number"
+            value={search}
+            onChangeText={setSearch}
+            // the api rejects searches over 100 characters
+            maxLength={100}
+            returnKeyType="search"
+          />
+          {needle.length < 2 ? (
+            <Copy variant="small" tone="secondary">
+              Enter at least two characters.
+            </Copy>
+          ) : null}
+          {needle.length >= 2 && !showResults ? (
+            <Skeleton label="Finding stops" />
+          ) : null}
+          {showResults && stops.error ? (
+            <Notice
+              title={failureTitle(
+                stops.offline,
+                rows.length > 0,
+                "Showing the last stops",
+                "Stop search unavailable",
+              )}
+              darken
+              retry={stops.refresh}
+            >
+              {updatedLine(stops.error, stops.updatedAt)}
+            </Notice>
+          ) : null}
+          {showResults && stops.kind === "loading" ? (
+            <Skeleton label="Finding stops" />
+          ) : null}
+          {showResults && stops.data?.length === 0 ? (
+            <Notice title="No matching stops">
+              Try a different stop name or number.
+            </Notice>
+          ) : null}
+        </>
+      }
+      renderItem={renderStop}
+    />
   );
 }
 
 function BusBoard({ stop, onBack }: { stop: BusStop; onBack: () => void }) {
   useBack(onBack);
-  const colours = usePalette();
   const api = useApi();
   const load = useCallback(
     (signal: AbortSignal) => api.busBoard(stop.stopId, signal),
@@ -245,114 +385,91 @@ function BusBoard({ stop, onBack }: { stop: BusStop; onBack: () => void }) {
   );
   const board = useResource(load, { interval: 60_000 });
   const now = useNow();
+  const rows = useMemo(() => board.data ?? [], [board.data]);
+  const keyed = useMemo(
+    () =>
+      uniqueKeys(
+        rows,
+        (bus) =>
+          `${bus.entityId ?? bus.tripId ?? "trip"}:${bus.serviceDate ?? ""}:${bus.scheduledTime ?? bus.expectedTime ?? ""}`,
+      ),
+    [rows],
+  );
+  const status = departureStatus(latestFetch(rows), now);
+  const renderDeparture = useCallback(
+    (row: (typeof keyed)[number], index: number) => (
+      <DepartureRow
+        bus={row.item}
+        now={now}
+        first={index === 0}
+        last={index === keyed.length - 1}
+      />
+    ),
+    [keyed.length, now],
+  );
 
   return (
-    <Screen title="Buses" refresh={board.refresh} refreshing={board.refreshing}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <View style={{ flex: 1 }}>
-          <Copy variant="section" accessibilityRole="header">
-            {stopName(stop)}
-          </Copy>
-          {stop.stopCode ? (
+    <PagedList
+      title="Buses"
+      refresh={board.refresh}
+      refreshing={board.refreshing}
+      data={keyed}
+      extraData={now}
+      keyExtractor={keyedRowKey}
+      footer={<Attribution />}
+      header={
+        <>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <View style={{ flex: 1 }}>
+              <Copy variant="section" accessibilityRole="header">
+                {stopName(stop)}
+              </Copy>
+              {stop.stopCode ? (
+                <Figures variant="small" tone="secondary">
+                  Stop {stop.stopCode}
+                </Figures>
+              ) : null}
+            </View>
+            <Button label="Change stop" onPress={onBack} />
+          </View>
+          <Copy variant="label">Departures</Copy>
+          {status ? (
             <Figures variant="small" tone="secondary">
-              Stop {stop.stopCode}
+              {status.label}
             </Figures>
           ) : null}
-        </View>
-        <Button label="Change stop" onPress={onBack} />
-      </View>
-      <Copy variant="label">Departures</Copy>
-      {board.error ? (
-        <Notice
-          title={
-            board.data ? "Showing the last board" : "Departures unavailable"
-          }
-          darken
-          retry={board.refresh}
-        >
-          {board.error}
-        </Notice>
-      ) : null}
-      {board.kind === "loading" ? (
-        <Skeleton label="Loading departures" />
-      ) : null}
-      {board.data?.length === 0 ? (
-        <Notice title="No departures reported" retry={board.refresh}>
-          Nothing due here soon, or live departures are briefly unavailable. Try
-          again in a moment.
-        </Notice>
-      ) : null}
-      {board.data?.length ? (
-        <Card>
-          {board.data.map((bus, index) => {
-            const time = clock(bus.expectedTime) ?? clock(bus.scheduledTime);
-            const at = Date.parse(bus.expectedTime ?? bus.scheduledTime ?? "");
-            const due = Number.isFinite(at)
-              ? dueText(Math.round((at - now) / 60_000))
-              : null;
-            const route = routeName(bus.routeShortName, bus.routeId);
-            const cancelled = /cancel|skip|delet/i.test(
-              bus.scheduleRelationship ?? "",
-            );
-            return (
-              <Row
-                key={`${bus.entityId ?? bus.tripId}:${bus.serviceDate}:${bus.scheduledTime ?? bus.expectedTime}:${index}`}
-                first={index === 0}
-              >
-                <View
-                  style={{ width: 80, alignItems: "flex-end" }}
-                  accessible
-                  accessibilityLabel={[time, due].filter(Boolean).join(", ")}
-                >
-                  <Figures>{time ?? "–"}</Figures>
-                  {due ? (
-                    <Figures variant="small" tone="secondary">
-                      {due}
-                    </Figures>
-                  ) : null}
-                </View>
-                <View style={{ flex: 1, gap: 3 }}>
-                  <View
-                    style={{
-                      alignSelf: "flex-start",
-                      backgroundColor: colours.busSoft,
-                      borderRadius: 4,
-                      paddingHorizontal: 6,
-                    }}
-                  >
-                    <Figures variant="small" tone="busDeep">
-                      {route}
-                    </Figures>
-                  </View>
-                  <Copy variant="label">
-                    {bus.headsign ||
-                      bus.routeLongName ||
-                      "Destination unavailable"}
-                  </Copy>
-                  {bus.operatorName ? (
-                    <Copy variant="small" tone="secondary">
-                      {bus.operatorName}
-                    </Copy>
-                  ) : null}
-                </View>
-                <Delay
-                  minutes={busDelay(bus)}
-                  cancelled={cancelled}
-                  // ADR-0004
-                  scheduled={
-                    busDelay(bus) == null &&
-                    bus.scheduledTime != null &&
-                    (bus.expectedTime == null ||
-                      bus.expectedTime === bus.scheduledTime)
-                  }
-                />
-              </Row>
-            );
-          })}
-        </Card>
-      ) : null}
-      <Attribution />
-    </Screen>
+          {board.error ? (
+            <Notice
+              title={failureTitle(
+                board.offline,
+                rows.length > 0,
+                "Showing the last board",
+                "Departures unavailable",
+              )}
+              darken
+              retry={board.refresh}
+            >
+              {updatedLine(board.error, board.updatedAt)}
+            </Notice>
+          ) : null}
+          {status && !status.current && !board.error ? (
+            <Notice title="Departures may be out of date" retry={board.refresh}>
+              These times are from the last board Traein received.
+            </Notice>
+          ) : null}
+          {board.kind === "loading" ? (
+            <Skeleton label="Loading departures" />
+          ) : null}
+          {board.data && rows.length === 0 ? (
+            <Notice title="No departures reported" retry={board.refresh}>
+              Nothing due here soon, or live departures are briefly unavailable.
+              Try again in a moment.
+            </Notice>
+          ) : null}
+        </>
+      }
+      renderItem={renderDeparture}
+    />
   );
 }
 
@@ -360,16 +477,19 @@ export default function Buses() {
   const [finding, setFinding] = useState(false);
   const [stop, setStop] = useState<BusStop | null>(null);
   const [search, setSearch] = useState("");
+  const clearStop = useCallback(() => setStop(null), []);
+  const showStops = useCallback(() => setFinding(true), []);
+  const showMap = useCallback(() => setFinding(false), []);
 
-  if (stop) return <BusBoard stop={stop} onBack={() => setStop(null)} />;
+  if (stop) return <BusBoard stop={stop} onBack={clearStop} />;
   if (finding)
     return (
       <StopSearch
         search={search}
         setSearch={setSearch}
         onSelect={setStop}
-        onMap={() => setFinding(false)}
+        onMap={showMap}
       />
     );
-  return <LiveBuses onStops={() => setFinding(true)} />;
+  return <LiveBuses onStops={showStops} />;
 }

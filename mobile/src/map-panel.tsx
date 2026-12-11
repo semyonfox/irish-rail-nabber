@@ -3,7 +3,7 @@ import { useWindowDimensions, View } from "react-native";
 
 import type { MapPoint } from "./map-data";
 import { usePalette } from "./theme";
-import { Button, Card, Copy, Figures, Notice, Skeleton } from "./ui";
+import { Button, Card, Copy, failureTitle, Figures, Notice, Skeleton } from "./ui";
 import VehicleMap from "./vehicle-map";
 
 const noun = (mode: "rail" | "bus", count: number) =>
@@ -21,6 +21,7 @@ export function MapPanel({
   caption,
   loading,
   error,
+  offline = false,
   empty,
   retry,
 }: {
@@ -29,6 +30,7 @@ export function MapPanel({
   caption?: string | null;
   loading: boolean;
   error?: string;
+  offline?: boolean;
   empty: string;
   retry: () => void;
 }) {
@@ -42,11 +44,12 @@ export function MapPanel({
     <View style={{ gap: 10 }}>
       {error ? (
         <Notice
-          title={
-            points.length > 0
-              ? "Showing the last positions"
-              : "Positions unavailable"
-          }
+          title={failureTitle(
+            offline,
+            points.length > 0,
+            "Showing the last positions",
+            "Positions unavailable",
+          )}
           darken
           retry={retry}
         >
