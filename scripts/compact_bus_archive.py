@@ -210,15 +210,23 @@ def prepare(conn: psycopg.Connection, archive: Archive) -> None:
 
 
 def copy_range(
-    conn: psycopg.Connection, archive: Archive, start: datetime, end: datetime | None
+    conn: psycopg.Connection,
+    archive: Archive,
+    start: datetime,
+    end: datetime | None,
+    column_names: list[str] | None = None,
 ) -> int:
     """Copy the kept rows of [start, end) and check both sides hold the same rows.
 
-    Runs inside the caller's transaction. The checksum covers every column, so
-    a lost row, a duplicate or a wrong hash conversion fails the step.
+    Runs inside the caller's transaction. Uses INSERT ... RETURNING so the
+    source query and window deduplication run once per range, then verifies
+    the stored compact rows match the inserted count and whole-row checksum.
     """
 
-    names = [name for name, _ in columns(conn, archive.compact)]
+    names = column_names if column_names is not None else [
+        name for name, _ in columns(conn, archive.compact)
+    ]
+    col_list = sql.SQL(", ").join(map(sql.Identifier, names))
     converted = [
         sql.SQL(HASH_SQL.format("{}") + " AS {}").format(
             sql.Identifier(name), sql.Identifier(name)
@@ -263,36 +271,27 @@ def copy_range(
             sql.SQL(", ").join(converted), sql.Identifier(archive.name), window
         )
 
-    written = conn.execute(
-        sql.SQL("INSERT INTO {} ({}) {}").format(
-            sql.Identifier(archive.compact),
-            sql.SQL(", ").join(map(sql.Identifier, names)),
-            kept,
-        ),
+    expected = conn.execute(
+        sql.SQL(
+            "WITH inserted AS (INSERT INTO {compact} ({cols}) {kept} RETURNING {cols}) "
+            "SELECT count(*), COALESCE(sum(hashtextextended(ROW({cols})::text, 0)), 0) "
+            "FROM inserted"
+        ).format(compact=sql.Identifier(archive.compact), cols=col_list, kept=kept),
         params,
-    ).rowcount
+    ).fetchone()
+    written = expected[0]
 
-    def checksum(rows: sql.Composable) -> tuple[int, int]:
-        return conn.execute(
-            sql.SQL(
-                "SELECT count(*), COALESCE(sum(hashtextextended(ROW({})::text, 0)), 0) "
-                "FROM ({}) copied"
-            ).format(sql.SQL(", ").join(map(sql.Identifier, names)), rows),
-            params,
-        ).fetchone()
-
-    expected = checksum(kept)
-    actual = checksum(
-        sql.SQL("SELECT {} FROM {} WHERE {}").format(
-            sql.SQL(", ").join(map(sql.Identifier, names)),
-            sql.Identifier(archive.compact),
-            window,
-        )
-    )
-    if written != expected[0] or actual != expected:
+    actual = conn.execute(
+        sql.SQL(
+            "SELECT count(*), COALESCE(sum(hashtextextended(ROW({cols})::text, 0)), 0) "
+            "FROM {compact} WHERE {window}"
+        ).format(compact=sql.Identifier(archive.compact), cols=col_list, window=window),
+        params,
+    ).fetchone()
+    if actual != expected:
         raise RuntimeError(
             f"{archive.name} {start}..{end}: copied {written}, "
-            f"source {expected}, compact {actual}"
+            f"inserted {expected}, compact {actual}"
         )
     conn.execute(
         """UPDATE bus_storage_backfill_progress
@@ -323,12 +322,13 @@ def catch_up(conn: psycopg.Connection, archive: Archive, limit_hours: int | None
     boundary = conn.execute(
         "SELECT date_trunc('hour', NOW() - %s::interval)", (SETTLE,)
     ).fetchone()[0]
+    col_names = [name for name, _ in columns(conn, archive.compact)]
     steps = 0
     while copied < boundary and (limit_hours is None or steps < limit_hours):
         end = min(copied + STEP, boundary)
         started = time.monotonic()
         with conn.transaction():
-            written = copy_range(conn, archive, copied, end)
+            written = copy_range(conn, archive, copied, end, col_names)
             conn.execute(
                 """UPDATE bus_storage_backfill_progress
                    SET last_id = extract(epoch FROM %s::timestamptz)::bigint,
