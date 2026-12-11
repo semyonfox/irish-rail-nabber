@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useQuery } from "urql";
 
 import BusAttribution from "../components/BusAttribution";
-import DelayStretchMap from "../components/DelayStretchMap";
+
+const DelayStretchMap = lazy(() => import("../components/DelayStretchMap"));
 import { Empty, Segmented } from "../components/ui";
 import {
   DELAY_STRETCHES,
@@ -510,7 +511,9 @@ function Stretches() {
             <Empty>No stretches match these filters.</Empty>
           ) : (
             <>
-              <DelayStretchMap stretches={stretches} />
+              <Suspense fallback={<Empty>Loading the delay map…</Empty>}>
+                <DelayStretchMap stretches={stretches} />
+              </Suspense>
               <section
                 className="card min-w-0 overflow-hidden"
                 aria-labelledby="insights-stretch-heading"

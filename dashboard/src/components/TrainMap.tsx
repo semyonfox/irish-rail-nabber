@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import { TRAIN_JOURNEY } from "../graphql/queries";
 import { useTheme } from "../theme";
@@ -134,7 +134,19 @@ function formatType(type: string | null) {
   return type || "Rail";
 }
 
-export default function TrainMap({
+function trainMarkerKey(
+  trains: readonly LiveTrain[],
+  selectedTrainCode: string | null | undefined,
+) {
+  let key = selectedTrainCode ?? "";
+  for (const train of trains) {
+    if (train.latitude == null || train.longitude == null) continue;
+    key += `\n${train.trainCode}\t${train.longitude}\t${train.latitude}`;
+  }
+  return key;
+}
+
+function TrainMap({
   trains,
   stations,
   selectedTrainCode,
@@ -151,6 +163,7 @@ export default function TrainMap({
   const onStationClickRef = useRef(onStationClick);
   const onRouteClickRef = useRef(onRouteClick);
   const fittedTrainRef = useRef<string | null>(null);
+  const trainKeyRef = useRef("");
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const [railLines, setRailLines] = useState<RailCoordinate[][]>([]);
@@ -181,6 +194,8 @@ export default function TrainMap({
     onRouteClickRef.current = onRouteClick;
   }, [onRouteClick]);
 
+  // TrainDetail polls this journey. The map stays on the same urql key so the
+  // route line follows that result without a second request.
   const [{ data: journeyData }] = usePollingQuery<TrainJourneyData>({
     query: TRAIN_JOURNEY,
     variables: {
@@ -188,7 +203,6 @@ export default function TrainMap({
       trainDate: selectedTrainDate ?? null,
     },
     pause: !selectedTrainCode,
-    pollInterval: 15000,
   });
 
   const stationsByCode = useMemo(() => {
@@ -570,6 +584,9 @@ export default function TrainMap({
 
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
+    const key = trainMarkerKey(trains, selectedTrainCode);
+    if (key === trainKeyRef.current) return;
+    trainKeyRef.current = key;
 
     const features = trains
       .filter((train) => train.latitude != null && train.longitude != null)
@@ -684,3 +701,5 @@ export default function TrainMap({
     </div>
   );
 }
+
+export default memo(TrainMap);

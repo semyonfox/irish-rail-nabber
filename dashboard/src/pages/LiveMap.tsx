@@ -1,6 +1,6 @@
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import LiveMapShell from "../components/LiveMapShell";
-import { useState } from "react";
-import TrainMap, { type MapRouteSelection, type MapStationSelection } from "../components/TrainMap";
+import type { MapRouteSelection, MapStationSelection, RailStation } from "../components/TrainMap";
 import NetworkStats from "../components/NetworkStats";
 import TrainDetail from "../components/TrainDetail";
 import StationDetail from "../components/StationDetail";
@@ -9,9 +9,10 @@ import { STATIONS } from "../graphql/queries";
 import { busUpdateAge as feedUpdateAge } from "../utils/busRealtime";
 import { useLiveRail } from "../utils/useLiveRail";
 import { usePollingQuery } from "../utils/usePollingQuery";
-import type { RailStation } from "../components/TrainMap";
 import RequestError from "../components/RequestError";
 import { Empty, SearchInput, Segmented } from "../components/ui";
+
+const TrainMap = lazy(() => import("../components/TrainMap"));
 
 interface StationsData {
   stations: RailStation[];
@@ -55,34 +56,45 @@ export default function LiveMap() {
           ? "Latest rail feed"
           : "Rail freshness unavailable";
 
-  const selectTrain = (trainCode: string) => {
-    const trainDate = trains.find((train) => train.trainCode === trainCode)?.trainDate ?? null;
-    setSelectedTrain({ trainCode, trainDate });
-    setSelectedStation(null);
-    setSelectedRoute(null);
-  };
+  const selectTrain = useCallback(
+    (trainCode: string) => {
+      const trainDate = trains.find((train) => train.trainCode === trainCode)?.trainDate ?? null;
+      setSelectedTrain({ trainCode, trainDate });
+      setSelectedStation(null);
+      setSelectedRoute(null);
+    },
+    [trains],
+  );
 
-  const selectStation = (station: MapStationSelection) => {
+  const selectStation = useCallback((station: MapStationSelection) => {
     setSelectedStation(station);
     setSelectedTrain(null);
     setSelectedRoute(null);
-  };
+  }, []);
 
-  const selectRoute = (route: MapRouteSelection) => {
+  const selectRoute = useCallback((route: MapRouteSelection) => {
     setSelectedRoute(route);
     setSelectedTrain(null);
     setSelectedStation(null);
-  };
+  }, []);
 
   const hasSheet = Boolean(selectedTrain || selectedStation || selectedRoute);
   const needle = search.trim().toLowerCase();
-  const filteredTrains = trains.filter((train) =>
-    [train.trainCode, train.direction, train.trainType].some((value) =>
-      value?.toLowerCase().includes(needle),
-    ),
+  const filteredTrains = useMemo(
+    () =>
+      trains.filter((train) =>
+        [train.trainCode, train.direction, train.trainType].some((value) =>
+          value?.toLowerCase().includes(needle),
+        ),
+      ),
+    [needle, trains],
   );
-  const filteredStations = stations.filter((station) =>
-    `${station.stationDesc} ${station.stationCode}`.toLowerCase().includes(needle),
+  const filteredStations = useMemo(
+    () =>
+      stations.filter((station) =>
+        `${station.stationDesc} ${station.stationCode}`.toLowerCase().includes(needle),
+      ),
+    [needle, stations],
   );
 
   return (
@@ -90,16 +102,26 @@ export default function LiveMap() {
       title="Live rail services"
       hasSheet={hasSheet}
       map={
-        <TrainMap
-          trains={trains}
-          stations={stations}
-          selectedTrainCode={selectedTrain?.trainCode}
-          selectedTrainDate={selectedTrain?.trainDate}
-          selectedStationCode={selectedStation?.stationCode}
-          onTrainClick={selectTrain}
-          onStationClick={selectStation}
-          onRouteClick={selectRoute}
-        />
+        <Suspense
+          fallback={
+            <div
+              className="train-map relative h-full w-full"
+              role="status"
+              aria-label="Loading the rail map"
+            />
+          }
+        >
+          <TrainMap
+            trains={trains}
+            stations={stations}
+            selectedTrainCode={selectedTrain?.trainCode}
+            selectedTrainDate={selectedTrain?.trainDate}
+            selectedStationCode={selectedStation?.stationCode}
+            onTrainClick={selectTrain}
+            onStationClick={selectStation}
+            onRouteClick={selectRoute}
+          />
+        </Suspense>
       }
       summary={
         <NetworkStats

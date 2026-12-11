@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import LiveMapShell from "../components/LiveMapShell";
 import LiveNetworkSummary from "../components/LiveNetworkSummary";
 import BusAttribution from "../components/BusAttribution";
-import BusVehicleMap from "../components/BusVehicleMap";
 import RequestError from "../components/RequestError";
 import { Card, DelayPill, Empty, Icon, PageHeader, SearchInput, Segmented } from "../components/ui";
 import {
@@ -17,12 +16,20 @@ import {
   busFeedState,
   busSourceStatus,
   busUpdateAge,
+  sameBusRealtimeStatus,
+  soonestFeedExpiry,
   type BusRealtimeStatus,
 } from "../utils/busRealtime";
 import { busRoutePath } from "../utils/busHistory";
 import type { BusRouteShape } from "../utils/busShapes";
 import { busVehicleKey, busVehicleRoute, type BusVehicle } from "../utils/busVehicles";
+import { useNow } from "../utils/useNow";
 import { usePollingQuery } from "../utils/usePollingQuery";
+
+const BusVehicleMap = lazy(() => import("../components/BusVehicleMap"));
+const NO_VEHICLES: BusVehicle[] = [];
+const NO_SHAPES: BusRouteShape[] = [];
+const NO_ROUTES: BusRouteDelay[] = [];
 
 interface BusStop {
   stopId: string;
@@ -148,12 +155,6 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
     }
   }, [selectedStopId]);
   const [hours, setHours] = useState(24);
-  const [now, setNow] = useState(Date.now);
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, []);
   const [routeSearch, setRouteSearch] = useState("");
   const [vehicleSearch, setVehicleSearch] = useState("");
   const [selectedVehicleKey, setSelectedVehicleKey] = useState<string | null>(null);
@@ -237,57 +238,82 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
     selectedStopId != null && !boardHasCurrentData && !(boardResultIsCurrent && liveError);
   const departures = boardHasCurrentData ? (liveData.busStopBoard ?? []) : [];
   const realtimeStatus = liveData?.busRealtimeStatus ?? null;
-  const sourceStatus = busSourceStatus(
+  const staleAt = useMemo(() => soonestFeedExpiry(realtimeStatus), [realtimeStatus]);
+  // the network table shows an age in seconds. the map only needs the live flag,
+  // which flips when the feed crosses its freshness window.
+  const now = useNow(view === "network" ? 1_000 : 60_000, view === "network" ? null : staleAt);
+  const freshStatus = busSourceStatus(
     realtimeStatus,
     view === "live" ? "vehicles" : "tripUpdates",
     now,
   );
+  const statusRef = useRef(freshStatus);
+  if (!sameBusRealtimeStatus(statusRef.current, freshStatus)) statusRef.current = freshStatus;
+  const sourceStatus = statusRef.current;
   const feedState = busFeedState(sourceStatus, liveFetching && !liveData);
-  const vehicles = liveData?.busVehicles ?? [];
-  const liveRouteShapes = shapesData?.busLiveRouteShapes ?? [];
-  const scheduledRouteShapes = scheduledShapesData?.busScheduledRouteShapes ?? [];
+  const vehicles = liveData?.busVehicles ?? NO_VEHICLES;
+  const liveRouteShapes = shapesData?.busLiveRouteShapes ?? NO_SHAPES;
+  const scheduledRouteShapes = scheduledShapesData?.busScheduledRouteShapes ?? NO_SHAPES;
   const useLiveRouteShapes = feedState.isLive && liveRouteShapes.length > 0;
   const routeShapes = useLiveRouteShapes ? liveRouteShapes : scheduledRouteShapes;
+  const routeCount = useMemo(
+    () => new Set(routeShapes.map((shape) => shape.routeId)).size,
+    [routeShapes],
+  );
   const routes =
     liveResult.operation?.variables?.hours === expectedHours
-      ? (liveData?.busRouteDelays ?? [])
-      : [];
+      ? (liveData?.busRouteDelays ?? NO_ROUTES)
+      : NO_ROUTES;
   const routeNeedle = routeSearch.trim().toLowerCase();
-  const shownRoutes = routes.filter((route) =>
-    `${routeLabel(route.routeShortName, route.routeId)} ${route.routeId} ${route.routeLongName ?? ""} ${route.operatorName ?? ""}`
-      .toLowerCase()
-      .includes(routeNeedle),
+  const shownRoutes = useMemo(
+    () =>
+      routes.filter((route) =>
+        `${routeLabel(route.routeShortName, route.routeId)} ${route.routeId} ${route.routeLongName ?? ""} ${route.operatorName ?? ""}`
+          .toLowerCase()
+          .includes(routeNeedle),
+      ),
+    [routeNeedle, routes],
+  );
+  const liveVehicles = feedState.isLive ? vehicles : NO_VEHICLES;
+  const vehicleNeedle = vehicleSearch.trim().toLowerCase();
+  const matchingVehicles = useMemo(
+    () =>
+      liveVehicles.filter((vehicle) =>
+        [
+          busVehicleRoute(vehicle),
+          vehicle.headsign,
+          vehicle.routeLongName,
+          // the details sheet falls back to the id, so search must too
+          vehicle.vehicleLabel || vehicle.vehicleId,
+        ].some((value) => value?.toLowerCase().includes(vehicleNeedle)),
+      ),
+    [liveVehicles, vehicleNeedle],
   );
 
   if (view === "live") {
-    const liveVehicles = feedState.isLive ? vehicles : [];
-    const needle = vehicleSearch.trim().toLowerCase();
-    const matchingVehicles = liveVehicles.filter((vehicle) =>
-      [
-        busVehicleRoute(vehicle),
-        vehicle.headsign,
-        vehicle.routeLongName,
-        // the details sheet falls back to the id, so search must too
-        vehicle.vehicleLabel || vehicle.vehicleId,
-      ].some((value) => value?.toLowerCase().includes(needle)),
-    );
     return (
       <LiveMapShell
         title="Live bus services"
         map={
-          <BusVehicleMap
-            vehicles={liveVehicles}
-            routeShapes={routeShapes}
-            realtimeStatus={sourceStatus}
-            fetching={liveFetching}
-            shapesFetching={scheduledShapesFetching || liveShapesFetching}
-            shapeMode={useLiveRouteShapes ? "live" : "scheduled"}
-            shapeFocusKey={selectedStopId ?? "network"}
-            selectedKey={selectedVehicleKey}
-            onSelect={setSelectedVehicleKey}
-            bunches={bunches}
-            notices={notices}
-          />
+          <Suspense
+            fallback={
+              <div className="bus-map-frame" role="status" aria-label="Loading the bus map" />
+            }
+          >
+            <BusVehicleMap
+              vehicles={liveVehicles}
+              routeShapes={routeShapes}
+              realtimeStatus={sourceStatus}
+              fetching={liveFetching}
+              shapesFetching={scheduledShapesFetching || liveShapesFetching}
+              shapeMode={useLiveRouteShapes ? "live" : "scheduled"}
+              shapeFocusKey={selectedStopId ?? "network"}
+              selectedKey={selectedVehicleKey}
+              onSelect={setSelectedVehicleKey}
+              bunches={bunches}
+              notices={notices}
+            />
+          </Suspense>
         }
         summary={
           <LiveNetworkSummary
@@ -299,7 +325,7 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
             stats={[
               {
                 label: "Routes",
-                value: new Set(routeShapes.map((shape) => shape.routeId)).size,
+                value: routeCount,
                 title: useLiveRouteShapes
                   ? "Routes with a bus running now"
                   : "Busiest scheduled routes, not the entire network",
@@ -324,7 +350,7 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
                   placeholder="Route, destination or fleet"
                 />
                 {/* only announce counts the rider asked for, not every poll */}
-                <p className="text-xs text-muted" role={needle ? "status" : undefined}>
+                <p className="text-xs text-muted" role={vehicleNeedle ? "status" : undefined}>
                   {matchingVehicles.length > 20
                     ? `Showing 20 of ${matchingVehicles.length} buses. Search to narrow the list.`
                     : `${matchingVehicles.length} ${matchingVehicles.length === 1 ? "bus" : "buses"} found`}
