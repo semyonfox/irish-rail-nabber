@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import csv
 from datetime import datetime, timezone
+import email.utils
 import gzip
 import hashlib
 import io
@@ -19,8 +20,11 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 import re
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 from psycopg import sql
@@ -82,14 +86,46 @@ def metric_definitions() -> dict:
     }
 
 
+def _parse_retry_after(value: str | None) -> float | None:
+    if not value or not value.strip():
+        return None
+    cleaned = value.strip()
+    try:
+        seconds = float(cleaned)
+    except ValueError:
+        try:
+            retry_at = email.utils.parsedate_to_datetime(cleaned)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=timezone.utc)
+        seconds = (retry_at.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds()
+    return min(60.0, max(0.0, seconds)) if math.isfinite(seconds) else None
+
+
 def download_json(url: str, payload: dict | None = None) -> dict:
-    request = urllib.request.Request(
-        url, data=None if payload is None else json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", "X-PowerBI-ResourceKey": PUBLIC_REPORT,
-                 "User-Agent": "traein-public-performance-import/1"},
-    )
-    with urllib.request.urlopen(request, timeout=60) as response:
-        body = response.read(32 * 1024 * 1024 + 1)
+    body_bytes = None if payload is None else json.dumps(payload).encode()
+    headers = {
+        "Content-Type": "application/json",
+        "X-PowerBI-ResourceKey": PUBLIC_REPORT,
+        "User-Agent": "traein-public-performance-import/1",
+    }
+    for attempt in range(1, 5):
+        request = urllib.request.Request(url, data=body_bytes, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                body = response.read(32 * 1024 * 1024 + 1)
+            break
+        except urllib.error.HTTPError as error:
+            if (error.code != 429 and error.code < 500) or attempt == 4:
+                raise
+            retry_after = _parse_retry_after(error.headers.get("Retry-After") if error.headers else None)
+            delay = retry_after if retry_after is not None else random.uniform(0.5, 1.0) * min(30.0, 2 ** (attempt - 1))
+            time.sleep(delay)
+        except urllib.error.URLError:
+            if attempt == 4:
+                raise
+            time.sleep(random.uniform(0.5, 1.0) * min(30.0, 2 ** (attempt - 1)))
     if len(body) > 32 * 1024 * 1024:
         raise ValueError("Public source response exceeds the import size limit")
     result = json.loads(body)
