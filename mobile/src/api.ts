@@ -18,16 +18,11 @@ const train = z.object({
   trainStatus: text,
   direction: text,
   trainType: text,
-  fetchedAt: text,
 });
 
 const station = z.object({
   stationCode: z.string(),
   stationDesc: z.string(),
-  stationType: text,
-  isDart: z.boolean().nullable(),
-  latitude: latitude.nullable(),
-  longitude: longitude.nullable(),
 });
 
 const stationEvent = z.object({
@@ -35,23 +30,18 @@ const stationEvent = z.object({
   origin: text,
   destination: text,
   trainType: text,
-  direction: text,
   status: text,
   scheduledArrival: text,
   scheduledDeparture: text,
   expectedArrival: text,
   expectedDeparture: text,
   lateMinutes: number,
-  dueIn: number,
-  lastLocation: text,
 });
 
 const busStop = z.object({
   stopId: z.string(),
   stopCode: text,
   stopName: text,
-  latitude: latitude.nullable(),
-  longitude: longitude.nullable(),
 });
 
 const busVehicle = z.object({
@@ -63,6 +53,12 @@ const busVehicle = z.object({
   operatorName: text,
   latitude,
   longitude,
+});
+
+const railFeedStatus = z.object({
+  endpoint: z.string(),
+  lastSuccessAt: text,
+  stale: z.boolean(),
 });
 
 const busDeparture = z.object({
@@ -89,14 +85,40 @@ const me = z.object({
 });
 
 export type Station = z.infer<typeof station>;
+export type StationEvent = z.infer<typeof stationEvent>;
 export type BusStop = z.infer<typeof busStop>;
+export type BusDeparture = z.infer<typeof busDeparture>;
+export type RailFeed = z.infer<typeof railFeedStatus>;
 export type TokenGetter = () => Promise<string | null>;
+
+export class OfflineError extends Error {
+  constructor() {
+    super("You appear to be offline. Check your connection and try again.");
+    this.name = "OfflineError";
+  }
+}
+
+export function railFeed(feeds: RailFeed[] | null | undefined, endpoint: string) {
+  return feeds?.find((feed) => feed.endpoint === endpoint) ?? null;
+}
 
 function decode<T>(schema: z.ZodType<T>, value: unknown) {
   const result = schema.safeParse(value);
   if (!result.success)
     throw new Error("Traein returned an unexpected response.");
   return result.data;
+}
+
+function browserOffline() {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+function offlineCause(error: unknown) {
+  if (browserOffline()) return true;
+  if (!(error instanceof Error)) return false;
+  return /network request failed|load failed|internet connection appears to be offline/i.test(
+    error.message,
+  );
 }
 
 type Limits = {
@@ -132,6 +154,7 @@ async function request(
   if (path === "/graphql" && Date.now() < limit.until) {
     throw new Error("The API request limit has been reached. Try again later.");
   }
+  if (browserOffline()) throw new OfflineError();
 
   const controller = new AbortController();
   const cancel = () => controller.abort();
@@ -167,9 +190,12 @@ async function request(
       throw new Error("Traein could not load this data. Try again.");
     return await response.json();
   } catch (error) {
+    if (error instanceof OfflineError) throw error;
     if (controller.signal.aborted && !signal.aborted) {
       throw new Error("Traein took too long to respond. Try again.");
     }
+    if (signal.aborted) throw error;
+    if (offlineCause(error)) throw new OfflineError();
     if (error instanceof TypeError) {
       throw new Error(
         "Could not reach Traein. Check your connection and try again.",
@@ -226,7 +252,13 @@ export function createApi(getToken: TokenGetter) {
   return {
     async trains(signal: AbortSignal) {
       const field = await query(queries.LIVE_TRAINS, {}, signal);
-      return decode(z.array(train), field("liveTrains"));
+      return {
+        trains: decode(z.array(train), field("liveTrains")),
+        feeds: decode(
+          z.array(railFeedStatus).nullable(),
+          field("railFeedStatus") ?? null,
+        ),
+      };
     },
     async stations(signal: AbortSignal) {
       const field = await query(queries.STATIONS, {}, signal);
@@ -238,7 +270,13 @@ export function createApi(getToken: TokenGetter) {
         { stationCode, limit: 60 },
         signal,
       );
-      return decode(z.array(stationEvent), field("stationBoard"));
+      return {
+        events: decode(z.array(stationEvent), field("stationBoard")),
+        feeds: decode(
+          z.array(railFeedStatus).nullable(),
+          field("railFeedStatus") ?? null,
+        ),
+      };
     },
     async busPositions(signal: AbortSignal) {
       // busRealtimeStatus is non-null, so if either field fails the whole
@@ -288,4 +326,17 @@ export function clock(value: string | null) {
   if (!value) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : dublinTime.format(date);
+}
+
+export function feedCaption(feed: RailFeed | null) {
+  if (!feed) return null;
+  const time = clock(feed.lastSuccessAt);
+  if (!time) return feed.stale ? "No successful update" : null;
+  return `${feed.stale ? "Last update" : "Updated"} ${time}`;
+}
+
+export function updatedLine(message: string, at: number | undefined) {
+  if (at == null || !Number.isFinite(at)) return message;
+  const time = dublinTime.format(at);
+  return time ? `${message} Last updated ${time}.` : message;
 }
