@@ -25,12 +25,15 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import email.utils
+import functools
 import hashlib
 import io
 import json
 import logging
 import math
 import os
+import random
 import re
 import signal
 import shutil
@@ -51,9 +54,15 @@ except ModuleNotFoundError:
     aiohttp = None  # type: ignore[assignment]
 
 try:
-    from psycopg_pool import AsyncConnectionPool
+    import psycopg
+except ModuleNotFoundError:
+    psycopg = None  # type: ignore[assignment]
+
+try:
+    from psycopg_pool import AsyncConnectionPool, PoolTimeout
 except ModuleNotFoundError:
     AsyncConnectionPool = None  # type: ignore[assignment,misc]
+    PoolTimeout = None  # type: ignore[assignment,misc]
 
 
 logging.basicConfig(
@@ -91,6 +100,9 @@ INSERT_BATCH_ROWS = 1_000
 EXPIRY_BATCH_TRIPS = 5_000
 EXPIRY_RUN_SECONDS = 120
 STATIC_IMPORT_LOCK = "irish-rail-nabber:nta-static-feed"
+MAX_RETRY_AFTER_SECONDS = 900.0
+MAX_REALTIME_BACKOFF_SECONDS = 600.0
+STATIC_RETRY_MAX_WAIT_SECONDS = 60.0
 
 UTC = timezone.utc
 DatabaseRow = tuple[object, ...]
@@ -246,6 +258,74 @@ class FeedFormatError(ValueError):
     """The downloaded GTFS archive cannot be imported safely."""
 
 
+class RealtimeFetchError(RuntimeError):
+    """HTTP failure while fetching a GTFS-Realtime or static feed."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int | None = None,
+        retry_after: float | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        self.retry_after = retry_after
+
+
+def _parse_retry_after(
+    value: str | None, *, now: datetime | None = None
+) -> float | None:
+    """Parse HTTP Retry-After header (delta-seconds or HTTP-date) in seconds."""
+
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    try:
+        seconds = float(cleaned)
+    except ValueError:
+        try:
+            retry_at = email.utils.parsedate_to_datetime(cleaned)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        reference = now if now is not None else datetime.now(tz=UTC)
+        seconds = (retry_at.astimezone(UTC) - reference).total_seconds()
+    if not math.isfinite(seconds):
+        return None
+    return min(MAX_RETRY_AFTER_SECONDS, max(0.0, seconds))
+
+
+def _backoff_seconds(
+    failures: int,
+    *,
+    base: float,
+    maximum: float,
+    retry_after: float | None = None,
+) -> float:
+    """Compute bounded exponential backoff with jitter, respecting Retry-After."""
+
+    exponential = min(maximum, base * (2 ** max(0, failures - 1)))
+    jittered = random.uniform(exponential * 0.5, exponential)
+    if retry_after is not None:
+        return min(MAX_RETRY_AFTER_SECONDS, max(retry_after, base))
+    return min(maximum, jittered)
+
+
+def _is_transient_db_error(error: BaseException) -> bool:
+    """Return True for dropped connections or transient pool timeouts."""
+
+    transient_types: list[type[BaseException]] = []
+    if psycopg is not None:
+        transient_types.extend((psycopg.OperationalError, psycopg.InterfaceError))
+    if PoolTimeout is not None:
+        transient_types.append(PoolTimeout)
+    return bool(transient_types) and isinstance(error, tuple(transient_types))
+
+
 def parse_gtfs_time(value: str | None) -> int | None:
     """Convert a GTFS ``HH:MM:SS`` value to seconds after service-day start.
 
@@ -253,10 +333,21 @@ def parse_gtfs_time(value: str | None) -> int | None:
     remain ``None`` because arrival or departure can be omitted at some stops.
     """
 
-    if value is None or not value.strip():
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
         return None
 
-    cleaned = value.strip()
+    if len(cleaned) == 8 and cleaned[2] == ":" and cleaned[5] == ":":
+        h_str, m_str, s_str = cleaned[0:2], cleaned[3:5], cleaned[6:8]
+        if h_str.isdigit() and m_str.isdigit() and s_str.isdigit():
+            minutes = int(m_str)
+            seconds = int(s_str)
+            if minutes <= 59 and seconds <= 59:
+                return int(h_str) * 3_600 + minutes * 60 + seconds
+            raise ValueError(f"invalid GTFS time: {value!r}")
+
     parts = cleaned.split(":")
     if len(parts) != 3 or any(not part.isdigit() for part in parts):
         raise ValueError(f"invalid GTFS time: {value!r}")
@@ -268,19 +359,31 @@ def parse_gtfs_time(value: str | None) -> int | None:
     return hours * 3_600 + minutes * 60 + seconds
 
 
-def _canonical_key(value: object) -> str:
-    return "".join(character for character in str(value).lower() if character.isalnum())
+@functools.lru_cache(maxsize=256)
+def _canonical_key(value: str) -> str:
+    return "".join(character for character in value.lower() if character.isalnum())
 
 
 def _get(mapping: Mapping[str, Any] | None, *names: str) -> Any:
     """Read camelCase, PascalCase, or snake_case protobuf JSON fields."""
 
-    if not isinstance(mapping, Mapping):
+    if not isinstance(mapping, dict) and not isinstance(mapping, Mapping):
+        return None
+
+    for name in names:
+        if name in mapping:
+            return mapping[name]
+
+    if len(names) == 1:
+        wanted_key = _canonical_key(names[0])
+        for key, value in mapping.items():
+            if _canonical_key(key if isinstance(key, str) else str(key)) == wanted_key:
+                return value
         return None
 
     wanted = {_canonical_key(name) for name in names}
     for key, value in mapping.items():
-        if _canonical_key(key) in wanted:
+        if _canonical_key(key if isinstance(key, str) else str(key)) in wanted:
             return value
     return None
 
@@ -424,10 +527,14 @@ def _parse_service_date(value: object) -> date | None:
 
 
 def _as_mapping(value: object) -> Mapping[str, Any] | None:
-    return value if isinstance(value, Mapping) else None
+    return value if isinstance(value, dict) or isinstance(value, Mapping) else None
 
 
 def _as_items(value: object) -> Sequence[object]:
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        return [value]
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return value
     if isinstance(value, Mapping):
@@ -443,17 +550,29 @@ def _is_true(value: object) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes"}
 
 
-def _stable_payload_hash(fields: Mapping[str, object]) -> str:
-    canonical = json.dumps(
-        fields,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        default=lambda value: (
-            value.isoformat() if isinstance(value, (date, datetime)) else str(value)
-        ),
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+def _json_default(value: object) -> str:
+    return value.isoformat() if isinstance(value, (date, datetime)) else str(value)
+
+
+_PRE_SORTED_JSON_ENCODER = json.JSONEncoder(
+    sort_keys=False,
+    separators=(",", ":"),
+    ensure_ascii=False,
+    default=_json_default,
+)
+_SORTED_JSON_ENCODER = json.JSONEncoder(
+    sort_keys=True,
+    separators=(",", ":"),
+    ensure_ascii=False,
+    default=_json_default,
+)
+
+
+def _stable_payload_hash(
+    fields: Mapping[str, object], *, pre_sorted: bool = False
+) -> str:
+    encoder = _PRE_SORTED_JSON_ENCODER if pre_sorted else _SORTED_JSON_ENCODER
+    return hashlib.sha256(encoder.encode(fields).encode("utf-8")).hexdigest()
 
 
 # keep the archive hash conversion in sync with scripts/compact_bus_archive.py
@@ -648,48 +767,124 @@ class ActiveBusIds:
 
 # NTA renumbers entity ids each poll. Exclude them so unchanged rows keep the same hash
 # ADR-0004
-def _stop_update_state_hash(update: ParsedStopUpdate) -> str:
+def _stop_update_state_hash_fields(
+    trip_id: str | None,
+    route_id: str | None,
+    service_date: date | None,
+    vehicle_id: str | None,
+    trip_instance_key: str,
+    stop_id: str | None,
+    stop_sequence: int | None,
+    schedule_relationship: str | None,
+    arrival_time: datetime | None,
+    departure_time: datetime | None,
+    arrival_delay_seconds: int | None,
+    departure_delay_seconds: int | None,
+) -> str:
     return _stable_payload_hash(
         {
-            "trip_id": update.trip_id,
-            "route_id": update.route_id,
-            "service_date": update.service_date,
-            "vehicle_id": update.vehicle_id,
-            "trip_instance_key": update.trip_instance_key,
-            "stop_id": update.stop_id,
-            "stop_sequence": update.stop_sequence,
-            "schedule_relationship": update.schedule_relationship,
-            "arrival_time": update.arrival_time,
-            "departure_time": update.departure_time,
-            "arrival_delay_seconds": update.arrival_delay_seconds,
-            "departure_delay_seconds": update.departure_delay_seconds,
-        }
+            "arrival_delay_seconds": arrival_delay_seconds,
+            "arrival_time": arrival_time.isoformat() if arrival_time is not None else None,
+            "departure_delay_seconds": departure_delay_seconds,
+            "departure_time": departure_time.isoformat() if departure_time is not None else None,
+            "route_id": route_id,
+            "schedule_relationship": schedule_relationship,
+            "service_date": service_date.isoformat() if service_date is not None else None,
+            "stop_id": stop_id,
+            "stop_sequence": stop_sequence,
+            "trip_id": trip_id,
+            "trip_instance_key": trip_instance_key,
+            "vehicle_id": vehicle_id,
+        },
+        pre_sorted=True,
+    )
+
+
+def _stop_update_state_hash(update: ParsedStopUpdate) -> str:
+    return _stop_update_state_hash_fields(
+        update.trip_id,
+        update.route_id,
+        update.service_date,
+        update.vehicle_id,
+        update.trip_instance_key,
+        update.stop_id,
+        update.stop_sequence,
+        update.schedule_relationship,
+        update.arrival_time,
+        update.departure_time,
+        update.arrival_delay_seconds,
+        update.departure_delay_seconds,
+    )
+
+
+def _vehicle_position_state_hash_fields(
+    vehicle_instance_key: str,
+    vehicle_id: str | None,
+    vehicle_label: str | None,
+    license_plate: str | None,
+    trip_instance_key: str,
+    trip_id: str | None,
+    route_id: str | None,
+    service_date: date | None,
+    schedule_relationship: str,
+    latitude: float | None,
+    longitude: float | None,
+    bearing: float | None,
+    speed: float | None,
+    current_stop_sequence: int | None,
+    stop_id: str | None,
+    current_status: str | None,
+    congestion_level: str | None,
+    occupancy_status: str | None,
+    occupancy_percentage: int | None,
+) -> str:
+    return _stable_payload_hash(
+        {
+            "bearing": bearing,
+            "congestion_level": congestion_level,
+            "current_status": current_status,
+            "current_stop_sequence": current_stop_sequence,
+            "latitude": latitude,
+            "license_plate": license_plate,
+            "longitude": longitude,
+            "occupancy_percentage": occupancy_percentage,
+            "occupancy_status": occupancy_status,
+            "route_id": route_id,
+            "schedule_relationship": schedule_relationship,
+            "service_date": service_date.isoformat() if service_date is not None else None,
+            "speed": speed,
+            "stop_id": stop_id,
+            "trip_id": trip_id,
+            "trip_instance_key": trip_instance_key,
+            "vehicle_id": vehicle_id,
+            "vehicle_instance_key": vehicle_instance_key,
+            "vehicle_label": vehicle_label,
+        },
+        pre_sorted=True,
     )
 
 
 def _vehicle_position_state_hash(position: ParsedVehiclePosition) -> str:
-    return _stable_payload_hash(
-        {
-            "vehicle_instance_key": position.vehicle_instance_key,
-            "vehicle_id": position.vehicle_id,
-            "vehicle_label": position.vehicle_label,
-            "license_plate": position.license_plate,
-            "trip_instance_key": position.trip_instance_key,
-            "trip_id": position.trip_id,
-            "route_id": position.route_id,
-            "service_date": position.service_date,
-            "schedule_relationship": position.schedule_relationship,
-            "latitude": position.latitude,
-            "longitude": position.longitude,
-            "bearing": position.bearing,
-            "speed": position.speed,
-            "current_stop_sequence": position.current_stop_sequence,
-            "stop_id": position.stop_id,
-            "current_status": position.current_status,
-            "congestion_level": position.congestion_level,
-            "occupancy_status": position.occupancy_status,
-            "occupancy_percentage": position.occupancy_percentage,
-        }
+    return _vehicle_position_state_hash_fields(
+        position.vehicle_instance_key,
+        position.vehicle_id,
+        position.vehicle_label,
+        position.license_plate,
+        position.trip_instance_key,
+        position.trip_id,
+        position.route_id,
+        position.service_date,
+        position.schedule_relationship,
+        position.latitude,
+        position.longitude,
+        position.bearing,
+        position.speed,
+        position.current_stop_sequence,
+        position.stop_id,
+        position.current_status,
+        position.congestion_level,
+        position.occupancy_status,
+        position.occupancy_percentage,
     )
 
 
@@ -704,28 +899,29 @@ def _trip_instance_key(
     # NTA entity ids are poll positions and can split one trip into several keys.
     # Prefer the dated or timed descriptor and fall back for added trips without one
     # ADR-0004
+    iso_date = service_date.isoformat() if service_date is not None else None
     if trip_id is not None and (service_date is not None or start_time is not None):
         fields: dict[str, object] = {
-            "trip_id": trip_id,
-            "service_date": service_date,
+            "service_date": iso_date,
             "start_time": start_time,
+            "trip_id": trip_id,
         }
     elif entity_id is not None:
         fields = {
             "entity_id": entity_id,
-            "service_date": service_date,
+            "service_date": iso_date,
             "start_time": start_time,
         }
     elif any((trip_id, route_id, service_date, start_time)):
         fields = {
-            "trip_id": trip_id,
             "route_id": route_id,
-            "service_date": service_date,
+            "service_date": iso_date,
             "start_time": start_time,
+            "trip_id": trip_id,
         }
     else:
         fields = {"vehicle_id": vehicle_id}
-    return _stable_payload_hash(fields)
+    return _stable_payload_hash(fields, pre_sorted=True)
 
 
 def _vehicle_instance_key(
@@ -742,7 +938,7 @@ def _vehicle_instance_key(
         fields = {"entity_id": entity_id}
     else:
         fields = {"trip_instance_key": trip_instance_key}
-    return _stable_payload_hash(fields)
+    return _stable_payload_hash(fields, pre_sorted=True)
 
 
 def _parse_trip_update_entity(
@@ -796,27 +992,37 @@ def _parse_trip_update_entity(
         departure_time = _parse_timestamp(_get(departure, "time"))
         arrival_delay = _optional_int(_get(arrival, "delay"))
         departure_delay = _optional_int(_get(departure, "delay"))
-        parsed_update = ParsedStopUpdate(
-            entity_id=entity_id,
-            trip_id=trip_id,
-            route_id=route_id,
-            service_date=service_date,
-            vehicle_id=vehicle_id,
-            trip_instance_key=instance_key,
-            stop_id=stop_id,
-            stop_sequence=stop_sequence,
-            schedule_relationship=relationship,
-            arrival_time=arrival_time,
-            departure_time=departure_time,
-            arrival_delay_seconds=arrival_delay,
-            departure_delay_seconds=departure_delay,
-            update_hash="",
-            source_timestamp=source_timestamp,
+        update_hash = _stop_update_state_hash_fields(
+            trip_id,
+            route_id,
+            service_date,
+            vehicle_id,
+            instance_key,
+            stop_id,
+            stop_sequence,
+            relationship,
+            arrival_time,
+            departure_time,
+            arrival_delay,
+            departure_delay,
         )
         updates.append(
-            replace(
-                parsed_update,
-                update_hash=_stop_update_state_hash(parsed_update),
+            ParsedStopUpdate(
+                entity_id=entity_id,
+                trip_id=trip_id,
+                route_id=route_id,
+                service_date=service_date,
+                vehicle_id=vehicle_id,
+                trip_instance_key=instance_key,
+                stop_id=stop_id,
+                stop_sequence=stop_sequence,
+                schedule_relationship=relationship,
+                arrival_time=arrival_time,
+                departure_time=departure_time,
+                arrival_delay_seconds=arrival_delay,
+                departure_delay_seconds=departure_delay,
+                update_hash=update_hash,
+                source_timestamp=source_timestamp,
             )
         )
 
@@ -868,7 +1074,28 @@ def _parse_vehicle_position_entity(
     congestion_level = _congestion_level(_get(vehicle_position, "congestionLevel"))
     occupancy_status = _occupancy_status(_get(vehicle_position, "occupancyStatus"))
     occupancy_percentage = _optional_int(_get(vehicle_position, "occupancyPercentage"))
-    parsed_position = ParsedVehiclePosition(
+    update_hash = _vehicle_position_state_hash_fields(
+        vehicle_key,
+        vehicle_id,
+        vehicle_label,
+        license_plate,
+        trip_key,
+        trip_id,
+        route_id,
+        service_date,
+        schedule_relationship,
+        latitude,
+        longitude,
+        bearing,
+        speed,
+        current_stop_sequence,
+        stop_id,
+        current_status,
+        congestion_level,
+        occupancy_status,
+        occupancy_percentage,
+    )
+    return ParsedVehiclePosition(
         entity_id=entity_id,
         vehicle_instance_key=vehicle_key,
         vehicle_id=vehicle_id,
@@ -889,12 +1116,8 @@ def _parse_vehicle_position_entity(
         congestion_level=congestion_level,
         occupancy_status=occupancy_status,
         occupancy_percentage=occupancy_percentage,
-        update_hash="",
+        update_hash=update_hash,
         source_timestamp=source_timestamp,
-    )
-    return replace(
-        parsed_position,
-        update_hash=_vehicle_position_state_hash(parsed_position),
     )
 
 
@@ -1192,17 +1415,20 @@ def filter_bus_realtime_feed(
         if route_id is None:
             continue
         accepted_trip_keys[trip.trip_instance_key] = route_id
-        freshness.append(replace(trip, route_id=route_id))
+        freshness.append(trip if trip.route_id == route_id else replace(trip, route_id=route_id))
 
     stop_updates: list[ParsedStopUpdate] = []
     for update in feed.stop_updates:
         route_id = accepted_trip_keys.get(update.trip_instance_key)
         if route_id is None:
             continue
-        normalized = replace(update, route_id=route_id)
-        stop_updates.append(
-            replace(normalized, update_hash=_stop_update_state_hash(normalized))
-        )
+        if update.route_id == route_id:
+            stop_updates.append(update)
+        else:
+            normalized = replace(update, route_id=route_id)
+            stop_updates.append(
+                replace(normalized, update_hash=_stop_update_state_hash(normalized))
+            )
     vehicle_positions: list[ParsedVehiclePosition] = []
     for position in feed.vehicle_positions:
         route_id = _resolve_bus_route(
@@ -1212,13 +1438,16 @@ def filter_bus_realtime_feed(
             bus_ids,
         )
         if route_id is not None:
-            normalized_position = replace(position, route_id=route_id)
-            vehicle_positions.append(
-                replace(
-                    normalized_position,
-                    update_hash=_vehicle_position_state_hash(normalized_position),
+            if position.route_id == route_id:
+                vehicle_positions.append(position)
+            else:
+                normalized_position = replace(position, route_id=route_id)
+                vehicle_positions.append(
+                    replace(
+                        normalized_position,
+                        update_hash=_vehicle_position_state_hash(normalized_position),
+                    )
                 )
-            )
 
     return ParsedRealtimeFeed(
         incrementality=feed.incrementality,
@@ -1229,7 +1458,7 @@ def filter_bus_realtime_feed(
 
 
 def bus_poll_delay_histogram(
-    updates: Sequence[ParsedStopUpdate],
+    updates: Iterable[ParsedStopUpdate],
     trip_freshness: Sequence[ParsedTripFreshness],
 ) -> list[tuple[str, str, int, int]]:
     """Count each reported prediction once per poll without archiving repeats."""
@@ -1284,11 +1513,34 @@ def _gtfs_rows(
     member = _find_zip_member(archive, filename)
     with archive.open(member) as raw_file:
         with io.TextIOWrapper(raw_file, encoding="utf-8-sig", newline="") as text_file:
-            reader = csv.DictReader(text_file)
-            if reader.fieldnames is None:
+            reader = csv.reader(text_file)
+            header = next(reader, None)
+            if header is None:
                 raise FeedFormatError(f"{filename} has no header")
-            for line_number, row in enumerate(reader, start=2):
-                yield line_number, _clean_csv_row(row)
+            names = [name.strip().lower() for name in header]
+            name_count = len(names)
+            for line_number, raw_row in enumerate(reader, start=2):
+                row_len = len(raw_row)
+                yield line_number, {
+                    names[i]: raw_row[i].strip() if i < row_len else ""
+                    for i in range(name_count)
+                }
+
+
+def _gtfs_columns(
+    archive: zipfile.ZipFile, filename: str, fields: tuple[str, ...]
+) -> Iterator[tuple[int, list[str], tuple[int | None, ...]]]:
+    member = _find_zip_member(archive, filename)
+    with archive.open(member) as raw_file:
+        with io.TextIOWrapper(raw_file, encoding="utf-8-sig", newline="") as text_file:
+            reader = csv.reader(text_file)
+            header = next(reader, None)
+            if header is None:
+                raise FeedFormatError(f"{filename} has no header")
+            index_by_name = {name.strip().lower(): idx for idx, name in enumerate(header)}
+            indices = tuple(index_by_name.get(field) for field in fields)
+            for line_number, raw_row in enumerate(reader, start=2):
+                yield line_number, raw_row, indices
 
 
 def _required_field(
@@ -1450,20 +1702,31 @@ def _select_static_feed(archive: zipfile.ZipFile) -> StaticFeedSelection:
 
     used_stop_ids: set[str] = set()
     stop_time_count = 0
-    for line_number, row in _gtfs_rows(archive, "stop_times.txt"):
-        if row.get("trip_id") not in trip_ids:
+    for line_number, raw_row, (i_trip, i_stop, i_seq, i_arr, i_dep) in _gtfs_columns(
+        archive,
+        "stop_times.txt",
+        ("trip_id", "stop_id", "stop_sequence", "arrival_time", "departure_time"),
+    ):
+        row_len = len(raw_row)
+        trip_id = raw_row[i_trip].strip() if i_trip is not None and i_trip < row_len else ""
+        if trip_id not in trip_ids:
             continue
-        stop_id = _required_field(row, "stop_id", "stop_times.txt", line_number)
+        stop_id = raw_row[i_stop].strip() if i_stop is not None and i_stop < row_len else ""
+        if not stop_id:
+            raise FeedFormatError(f"stop_times.txt:{line_number} has no stop_id")
+        seq_str = raw_row[i_seq].strip() if i_seq is not None and i_seq < row_len else ""
         _csv_int(
-            row.get("stop_sequence", ""),
+            seq_str,
             "stop_sequence",
             "stop_times.txt",
             line_number,
             required=True,
         )
+        arr_str = raw_row[i_arr] if i_arr is not None and i_arr < row_len else None
+        dep_str = raw_row[i_dep] if i_dep is not None and i_dep < row_len else None
         try:
-            parse_gtfs_time(row.get("arrival_time"))
-            parse_gtfs_time(row.get("departure_time"))
+            parse_gtfs_time(arr_str)
+            parse_gtfs_time(dep_str)
         except ValueError as error:
             raise FeedFormatError(f"stop_times.txt:{line_number}: {error}") from error
         used_stop_ids.add(stop_id)
@@ -1549,21 +1812,31 @@ def _select_static_feed(archive: zipfile.ZipFile) -> StaticFeedSelection:
 def _iter_bus_stop_times(
     archive: zipfile.ZipFile, trip_ids: frozenset[str]
 ) -> Iterator[DatabaseRow]:
-    for line_number, row in _gtfs_rows(archive, "stop_times.txt"):
-        trip_id = row.get("trip_id", "")
+    for line_number, raw_row, (i_trip, i_stop, i_seq, i_arr, i_dep) in _gtfs_columns(
+        archive,
+        "stop_times.txt",
+        ("trip_id", "stop_id", "stop_sequence", "arrival_time", "departure_time"),
+    ):
+        row_len = len(raw_row)
+        trip_id = raw_row[i_trip].strip() if i_trip is not None and i_trip < row_len else ""
         if trip_id not in trip_ids:
             continue
-        stop_id = _required_field(row, "stop_id", "stop_times.txt", line_number)
+        stop_id = raw_row[i_stop].strip() if i_stop is not None and i_stop < row_len else ""
+        if not stop_id:
+            raise FeedFormatError(f"stop_times.txt:{line_number} has no stop_id")
+        seq_str = raw_row[i_seq].strip() if i_seq is not None and i_seq < row_len else ""
         stop_sequence = _csv_int(
-            row.get("stop_sequence", ""),
+            seq_str,
             "stop_sequence",
             "stop_times.txt",
             line_number,
             required=True,
         )
+        arr_str = raw_row[i_arr] if i_arr is not None and i_arr < row_len else None
+        dep_str = raw_row[i_dep] if i_dep is not None and i_dep < row_len else None
         try:
-            arrival_seconds = parse_gtfs_time(row.get("arrival_time"))
-            departure_seconds = parse_gtfs_time(row.get("departure_time"))
+            arrival_seconds = parse_gtfs_time(arr_str)
+            departure_seconds = parse_gtfs_time(dep_str)
         except ValueError as error:
             raise FeedFormatError(f"stop_times.txt:{line_number}: {error}") from error
         yield (
@@ -1581,34 +1854,45 @@ def _iter_bus_shape_points(
     if not shape_ids:
         return
 
-    for line_number, row in _gtfs_rows(archive, "shapes.txt"):
-        shape_id = row.get("shape_id", "")
+    for line_number, raw_row, (i_shape, i_seq, i_lat, i_lon, i_dist) in _gtfs_columns(
+        archive,
+        "shapes.txt",
+        (
+            "shape_id",
+            "shape_pt_sequence",
+            "shape_pt_lat",
+            "shape_pt_lon",
+            "shape_dist_traveled",
+        ),
+    ):
+        row_len = len(raw_row)
+        shape_id = raw_row[i_shape].strip() if i_shape is not None and i_shape < row_len else ""
         if shape_id not in shape_ids:
             continue
 
         sequence = _csv_int(
-            row.get("shape_pt_sequence", ""),
+            raw_row[i_seq] if i_seq is not None and i_seq < row_len else "",
             "shape_pt_sequence",
             "shapes.txt",
             line_number,
             required=True,
         )
         latitude = _csv_float(
-            row.get("shape_pt_lat", ""),
+            raw_row[i_lat] if i_lat is not None and i_lat < row_len else "",
             "shape_pt_lat",
             "shapes.txt",
             line_number,
             required=True,
         )
         longitude = _csv_float(
-            row.get("shape_pt_lon", ""),
+            raw_row[i_lon] if i_lon is not None and i_lon < row_len else "",
             "shape_pt_lon",
             "shapes.txt",
             line_number,
             required=True,
         )
         distance = _csv_float(
-            row.get("shape_dist_traveled", ""),
+            raw_row[i_dist] if i_dist is not None and i_dist < row_len else "",
             "shape_dist_traveled",
             "shapes.txt",
             line_number,
@@ -1743,6 +2027,9 @@ class NtaBusDaemon:
         self._previous_update_feed: int | None = None
         self._previous_vehicle_hashes: dict[tuple[int, str], str] = {}
         self._active_bus_ids_cache: ActiveBusIds | None = None
+        self._archive_hash_placeholders: dict[str, str] = {}
+        self._consecutive_realtime_failures = 0
+        self._realtime_backoff_until = 0.0
 
         if realtime_interval_seconds < MIN_REALTIME_INTERVAL_SECONDS:
             logger.warning(
@@ -1759,12 +2046,29 @@ class NtaBusDaemon:
             min_size=1,
             max_size=4,
             timeout=30,
+            max_lifetime=3600,
+            max_idle=600,
+            reconnect_timeout=300,
+            check=AsyncConnectionPool.check_connection,
+            kwargs={
+                "connect_timeout": 10,
+                "keepalives": 1,
+                "keepalives_idle": 30,
+                "keepalives_interval": 10,
+                "keepalives_count": 3,
+            },
             open=False,
         )
         self.pool = pool
         try:
             await pool.open()
+            connector = aiohttp.TCPConnector(
+                limit=10,
+                ttl_dns_cache=300,
+                enable_cleanup_closed=True,
+            )
             self.session = aiohttp.ClientSession(
+                connector=connector,
                 timeout=aiohttp.ClientTimeout(total=300, connect=20, sock_read=90),
                 headers={"User-Agent": "irish-rail-nabber-bus/1.0"},
             )
@@ -1865,15 +2169,28 @@ class NtaBusDaemon:
             raise RuntimeError("daemon has not been initialized")
 
         last_error: Exception | None = None
+        request_kwargs: dict[str, Any] = {}
+        if aiohttp is not None:
+            request_kwargs["timeout"] = aiohttp.ClientTimeout(
+                total=300, connect=20, sock_read=90
+            )
         for attempt in range(1, 4):
             spool = tempfile.SpooledTemporaryFile(max_size=16 * 1024 * 1024, mode="w+b")
             digest = hashlib.sha256()
             byte_count = 0
             try:
-                async with self.session.get(self.gtfs_url) as response:
+                async with self.session.get(self.gtfs_url, **request_kwargs) as response:
                     if response.status != 200:
-                        raise RuntimeError(
-                            f"static GTFS returned HTTP {response.status}"
+                        headers = getattr(response, "headers", None)
+                        retry_after = (
+                            _parse_retry_after(headers.get("Retry-After"))
+                            if headers is not None
+                            else None
+                        )
+                        raise RealtimeFetchError(
+                            f"static GTFS returned HTTP {response.status}",
+                            status=response.status,
+                            retry_after=retry_after,
                         )
                     if (
                         response.content_length is not None
@@ -1907,8 +2224,29 @@ class NtaBusDaemon:
                 logger.warning(
                     "static GTFS download failed on attempt %s/3: %s", attempt, error
                 )
+                if (
+                    isinstance(error, RealtimeFetchError)
+                    and error.status is not None
+                    and 400 <= error.status < 500
+                    and error.status != 429
+                ):
+                    raise
                 if attempt < 3:
-                    await asyncio.sleep(2 ** (attempt - 1))
+                    retry_after = (
+                        error.retry_after
+                        if isinstance(error, RealtimeFetchError)
+                        else None
+                    )
+                    wait_seconds = min(
+                        STATIC_RETRY_MAX_WAIT_SECONDS,
+                        _backoff_seconds(
+                            attempt,
+                            base=1.0,
+                            maximum=STATIC_RETRY_MAX_WAIT_SECONDS,
+                            retry_after=retry_after,
+                        ),
+                    )
+                    await asyncio.sleep(wait_seconds)
 
         raise RuntimeError(
             "static GTFS download failed after three attempts"
@@ -2364,6 +2702,7 @@ class NtaBusDaemon:
                 (feed_version_id, sorted(BUS_ROUTE_TYPES)),
             )
             route_ids = frozenset(str(row[0]) for row in await route_cursor.fetchall())
+            route_intern = {route_id: route_id for route_id in route_ids}
             trip_cursor = await connection.execute(
                 """SELECT trip.trip_id, trip.route_id
                    FROM bus_trips AS trip
@@ -2373,9 +2712,22 @@ class NtaBusDaemon:
                    WHERE trip.feed_version_id = %s AND route.route_type = ANY(%s)""",
                 (feed_version_id, sorted(BUS_ROUTE_TYPES)),
             )
-            trip_routes = {
-                str(row[0]): str(row[1]) for row in await trip_cursor.fetchall()
-            }
+            trip_routes: dict[str, str] = {}
+            fetchmany = getattr(trip_cursor, "fetchmany", None)
+            if callable(fetchmany):
+                while True:
+                    batch = await fetchmany(10_000)
+                    if not batch:
+                        break
+                    for trip_id, route_id in batch:
+                        route_key = str(route_id)
+                        trip_routes[str(trip_id)] = route_intern.get(
+                            route_key, route_key
+                        )
+            else:
+                for trip_id, route_id in await trip_cursor.fetchall():
+                    route_key = str(route_id)
+                    trip_routes[str(trip_id)] = route_intern.get(route_key, route_key)
 
         loaded = ActiveBusIds(feed_version_id, route_ids, trip_routes)
         self._active_bus_ids_cache = loaded
@@ -2478,6 +2830,42 @@ class NtaBusDaemon:
                     return "vehicles"
                 return "trip_updates"
 
+    async def _extend_realtime_backoff(self, delay_seconds: float) -> None:
+        """Push back the shared fetch schedule so replicas respect upstream backoff."""
+
+        if self.pool is None or delay_seconds <= 0:
+            return
+        try:
+            async with self.pool.connection() as connection:
+                await connection.execute(
+                    """UPDATE fetch_schedules
+                       SET next_fetch = GREATEST(
+                               COALESCE(next_fetch, clock_timestamp()),
+                               clock_timestamp() + (%s * INTERVAL '1 second')
+                           ),
+                           updated_at = clock_timestamp()
+                       WHERE endpoint = %s""",
+                    (delay_seconds, "nta_realtime"),
+                )
+                await connection.commit()
+        except Exception as backoff_error:
+            logger.warning(
+                "could not extend shared realtime backoff: %s", backoff_error
+            )
+
+    async def _cached_archive_hash_placeholder(
+        self, connection: Any, table: str
+    ) -> str:
+        """Cache bigint archive hash placeholders once compaction has swapped."""
+
+        cached = self._archive_hash_placeholders.get(table)
+        if cached is not None:
+            return cached
+        placeholder = await _archive_hash_placeholder(connection, table)
+        if placeholder == ARCHIVE_HASH_SQL:
+            self._archive_hash_placeholders[table] = placeholder
+        return placeholder
+
     async def _fetch_realtime_payload(self, url: str) -> bytes:
         if self.session is None:
             raise RuntimeError("daemon has not been initialized")
@@ -2486,10 +2874,27 @@ class NtaBusDaemon:
             "x-api-key": self.api_key,
             "Accept": "application/json",
         }
-        timeout = aiohttp.ClientTimeout(total=30, connect=10, sock_read=20)
-        async with self.session.get(url, headers=headers, timeout=timeout) as response:
+        timeout = (
+            aiohttp.ClientTimeout(total=30, connect=10, sock_read=20)
+            if aiohttp is not None
+            else None
+        )
+        request_kwargs: dict[str, Any] = {"headers": headers}
+        if timeout is not None:
+            request_kwargs["timeout"] = timeout
+        async with self.session.get(url, **request_kwargs) as response:
             if response.status != 200:
-                raise RuntimeError(f"GTFS-Realtime returned HTTP {response.status}")
+                resp_headers = getattr(response, "headers", None)
+                retry_after = (
+                    _parse_retry_after(resp_headers.get("Retry-After"))
+                    if resp_headers is not None
+                    else None
+                )
+                raise RealtimeFetchError(
+                    f"GTFS-Realtime returned HTTP {response.status}",
+                    status=response.status,
+                    retry_after=retry_after,
+                )
             return await self._read_limited_response(response, MAX_REALTIME_DOWNLOAD_BYTES)
 
     async def _insert_trip_updates(
@@ -2544,7 +2949,42 @@ class NtaBusDaemon:
                     EXCLUDED.source_timestamp, bus_stop_updates.source_timestamp
                 )"""
 
-        live_statement = """WITH timetable_stop AS (
+        live_direct_statement = """INSERT INTO bus_stop_live
+            (feed_version_id, entity_id, trip_id, route_id, service_date,
+             vehicle_id, trip_instance_key, stop_id, stop_sequence,
+             schedule_relationship, arrival_time, departure_time,
+             arrival_delay_seconds, departure_delay_seconds, update_hash,
+             source_timestamp, fetched_at, last_seen_at, stop_key)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (feed_version_id, trip_instance_key, stop_key)
+            DO UPDATE SET
+                entity_id = EXCLUDED.entity_id,
+                trip_id = EXCLUDED.trip_id,
+                route_id = EXCLUDED.route_id,
+                service_date = EXCLUDED.service_date,
+                vehicle_id = EXCLUDED.vehicle_id,
+                stop_id = EXCLUDED.stop_id,
+                stop_sequence = EXCLUDED.stop_sequence,
+                schedule_relationship = EXCLUDED.schedule_relationship,
+                arrival_time = EXCLUDED.arrival_time,
+                departure_time = EXCLUDED.departure_time,
+                arrival_delay_seconds = EXCLUDED.arrival_delay_seconds,
+                departure_delay_seconds = EXCLUDED.departure_delay_seconds,
+                source_timestamp = CASE
+                    WHEN bus_stop_live.update_hash = EXCLUDED.update_hash
+                    THEN COALESCE(EXCLUDED.source_timestamp,
+                                  bus_stop_live.source_timestamp)
+                    ELSE EXCLUDED.source_timestamp
+                END,
+                fetched_at = CASE
+                    WHEN bus_stop_live.update_hash = EXCLUDED.update_hash
+                    THEN bus_stop_live.fetched_at
+                    ELSE EXCLUDED.fetched_at
+                END,
+                update_hash = EXCLUDED.update_hash,
+                last_seen_at = EXCLUDED.last_seen_at"""
+        live_lookup_statement = """WITH timetable_stop AS (
             SELECT stop_id FROM bus_stop_times
             WHERE feed_version_id = %s AND trip_id = %s AND stop_sequence = %s
         )
@@ -2650,59 +3090,67 @@ class NtaBusDaemon:
             async with self.pool.connection() as connection:
                 async with connection.transaction():
                     async with connection.cursor() as cursor:
-                        rows = [
-                            update.database_row(feed_version_id, fetched_at)
-                            for update in changed
-                        ]
-                        if self.write_legacy_stop_updates:
-                            for batch in _chunks(rows, INSERT_BATCH_ROWS):
-                                await cursor.executemany(update_statement, batch)
+                        if changed:
+                            rows = [
+                                update.database_row(feed_version_id, fetched_at)
+                                for update in changed
+                            ]
+                            if self.write_legacy_stop_updates:
+                                for batch in _chunks(rows, INSERT_BATCH_ROWS):
+                                    await cursor.executemany(update_statement, batch)
 
-                        live_rows = [
-                            (
-                                feed_version_id,
-                                update.trip_id,
-                                update.stop_sequence,
-                                *row,
-                                update.stop_key,
-                            )
-                            for update, row in zip(changed, rows)
-                        ]
-                        for batch in _chunks(live_rows, INSERT_BATCH_ROWS):
-                            await cursor.executemany(live_statement, batch)
-
-                        delay_rows = []
-                        delay_lookups = []
-                        for update in changed:
-                            if update.delay_seconds is None:
-                                continue
-                            if update.route_id is None:
-                                delay_lookups.append(
-                                    (
-                                        feed_version_id,
-                                        update.trip_instance_key,
-                                        update.stop_key,
-                                        update.trip_id,
-                                        update.route_id,
-                                        update.delay_seconds,
-                                        fetched_at,
+                            live_direct_rows: list[DatabaseRow] = []
+                            live_lookup_rows: list[DatabaseRow] = []
+                            delay_rows: list[DatabaseRow] = []
+                            delay_lookups: list[DatabaseRow] = []
+                            for update, row in zip(changed, rows):
+                                stop_key = update.stop_key
+                                if update.stop_id is not None:
+                                    live_direct_rows.append((*row, stop_key))
+                                else:
+                                    live_lookup_rows.append(
+                                        (
+                                            feed_version_id,
+                                            update.trip_id,
+                                            update.stop_sequence,
+                                            *row,
+                                            stop_key,
+                                        )
                                     )
-                                )
-                            else:
-                                delay_rows.append(
-                                    (
-                                        feed_version_id,
-                                        update.trip_instance_key,
-                                        update.stop_key,
-                                        update.route_id,
-                                        update.delay_seconds,
-                                        fetched_at,
+                                delay = update.delay_seconds
+                                if delay is None:
+                                    continue
+                                if update.route_id is None:
+                                    delay_lookups.append(
+                                        (
+                                            feed_version_id,
+                                            update.trip_instance_key,
+                                            stop_key,
+                                            update.trip_id,
+                                            update.route_id,
+                                            delay,
+                                            fetched_at,
+                                        )
                                     )
-                                )
-                        for batch in _chunks(delay_rows, INSERT_BATCH_ROWS):
-                            await cursor.executemany(delay_statement, batch)
-                        for batch in _chunks(delay_lookups, INSERT_BATCH_ROWS):
-                            await cursor.executemany(delay_lookup_statement, batch)
+                                else:
+                                    delay_rows.append(
+                                        (
+                                            feed_version_id,
+                                            update.trip_instance_key,
+                                            stop_key,
+                                            update.route_id,
+                                            delay,
+                                            fetched_at,
+                                        )
+                                    )
+                            for batch in _chunks(live_direct_rows, INSERT_BATCH_ROWS):
+                                await cursor.executemany(live_direct_statement, batch)
+                            for batch in _chunks(live_lookup_rows, INSERT_BATCH_ROWS):
+                                await cursor.executemany(live_lookup_statement, batch)
+                            for batch in _chunks(delay_rows, INSERT_BATCH_ROWS):
+                                await cursor.executemany(delay_statement, batch)
+                            for batch in _chunks(delay_lookups, INSERT_BATCH_ROWS):
+                                await cursor.executemany(delay_lookup_statement, batch)
 
                         freshness_rows = [
                             trip.database_row(feed_version_id, fetched_at)
@@ -2711,26 +3159,27 @@ class NtaBusDaemon:
                         for batch in _chunks(freshness_rows, INSERT_BATCH_ROWS):
                             await cursor.executemany(freshness_statement, batch)
 
-                        trip_relationships = {
-                            trip.trip_instance_key: trip.schedule_relationship
-                            for trip in trip_freshness
-                        }
-                        observation_rows = [
-                            (*row, trip_relationships.get(update.trip_instance_key, "SCHEDULED"))
-                            for update, row in zip(changed, rows)
-                        ]
-                        observation_statement = observation_template.format(
-                            update_hash=await _archive_hash_placeholder(
-                                connection, "bus_stop_observations"
+                        if changed:
+                            trip_relationships = {
+                                trip.trip_instance_key: trip.schedule_relationship
+                                for trip in trip_freshness
+                            }
+                            observation_rows = [
+                                (*row, trip_relationships.get(update.trip_instance_key, "SCHEDULED"))
+                                for update, row in zip(changed, rows)
+                            ]
+                            observation_statement = observation_template.format(
+                                update_hash=await self._cached_archive_hash_placeholder(
+                                    connection, "bus_stop_observations"
+                                )
                             )
-                        )
-                        for batch in _chunks(observation_rows, INSERT_BATCH_ROWS):
-                            await cursor.executemany(observation_statement, batch)
+                            for batch in _chunks(observation_rows, INSERT_BATCH_ROWS):
+                                await cursor.executemany(observation_statement, batch)
                         for batch in _chunks(freshness_rows, INSERT_BATCH_ROWS):
                             await cursor.executemany(trip_observation_statement, batch)
 
                     histogram = bus_poll_delay_histogram(
-                        tuple(current.values()), trip_freshness
+                        current.values(), trip_freshness
                     )
                     if histogram:
                         marker = await connection.execute(
@@ -2846,7 +3295,7 @@ class NtaBusDaemon:
         async with self.pool.connection() as connection:
             async with connection.transaction():
                 observation_statement = observation_template.format(
-                    update_hash=await _archive_hash_placeholder(
+                    update_hash=await self._cached_archive_hash_placeholder(
                         connection, "bus_vehicle_observations"
                     )
                 )
@@ -2954,13 +3403,34 @@ class NtaBusDaemon:
                 )
                 return cursor.rowcount
 
+    async def _run_db_write(self, operation: Any, *args: Any) -> Any:
+        """Retry one transient DB connection failure without losing fetched data."""
+
+        try:
+            return await operation(*args)
+        except Exception as error:
+            if not _is_transient_db_error(error):
+                raise
+            logger.warning("transient DB error during bus write, retrying once: %s", error)
+            await asyncio.sleep(0.5)
+            return await operation(*args)
+
     async def poll_realtime(self) -> None:
         """Poll exactly one NTA realtime feed after the shared reservation."""
 
         if self.api_key is None:
             return
 
-        started = time.monotonic()
+        now_monotonic = time.monotonic()
+        if now_monotonic < self._realtime_backoff_until:
+            remaining = self._realtime_backoff_until - now_monotonic
+            logger.info(
+                "GTFS-Realtime poll backing off for %.1fs after upstream failure",
+                remaining,
+            )
+            return
+
+        started = now_monotonic
         endpoint = "nta_realtime"
         async with self._realtime_lock:
             try:
@@ -2979,7 +3449,12 @@ class NtaBusDaemon:
                 if feed_name == "alerts" and self.alerts_url:
                     payload = await self._fetch_realtime_payload(self.alerts_url)
                     alerts = parse_service_alerts(payload)
-                    stored = await self._upsert_service_alerts(feed_version_id, alerts)
+                    del payload
+                    stored = await self._run_db_write(
+                        self._upsert_service_alerts, feed_version_id, alerts
+                    )
+                    self._consecutive_realtime_failures = 0
+                    self._realtime_backoff_until = 0.0
                     await self.record_fetch(
                         endpoint,
                         stored,
@@ -2996,31 +3471,40 @@ class NtaBusDaemon:
                 payload = await self._fetch_realtime_payload(url)
                 fetched_at = datetime.now(tz=UTC)
                 parsed_feed = parse_realtime_feed(payload)
+                del payload
                 if parsed_feed.incrementality != "FULL_DATASET":
                     raise FeedFormatError(
                         "NTA GTFS-Realtime must be a FULL_DATASET feed; "
                         f"received {parsed_feed.incrementality!r}"
+                    )
+                source_count = (
+                    len(parsed_feed.stop_updates)
+                    if feed_name == "trip_updates"
+                    else len(parsed_feed.vehicle_positions)
                 )
                 bus_feed = filter_bus_realtime_feed(parsed_feed, bus_ids)
+                del parsed_feed
                 if feed_name == "trip_updates":
-                    changed = await self._insert_trip_updates(
+                    changed = await self._run_db_write(
+                        self._insert_trip_updates,
                         feed_version_id,
                         bus_feed.stop_updates,
                         bus_feed.trip_freshness,
                         fetched_at,
                     )
                     accepted_count = len(bus_feed.stop_updates)
-                    source_count = len(parsed_feed.stop_updates)
                     kind = "bus stop updates"
                 else:
-                    changed = await self._upsert_vehicle_positions(
+                    changed = await self._run_db_write(
+                        self._upsert_vehicle_positions,
                         feed_version_id,
                         bus_feed.vehicle_positions,
                         fetched_at,
                     )
                     accepted_count = len(bus_feed.vehicle_positions)
-                    source_count = len(parsed_feed.vehicle_positions)
                     kind = "bus vehicles"
+                self._consecutive_realtime_failures = 0
+                self._realtime_backoff_until = 0.0
                 duration_ms = int((time.monotonic() - started) * 1_000)
                 await self.record_fetch(
                     endpoint,
@@ -3038,6 +3522,36 @@ class NtaBusDaemon:
                 )
             except Exception as error:
                 duration_ms = int((time.monotonic() - started) * 1_000)
+                should_backoff = False
+                retry_after: float | None = None
+                if isinstance(error, RealtimeFetchError):
+                    if error.status == 429 or (
+                        error.status is not None and error.status >= 500
+                    ):
+                        should_backoff = True
+                        retry_after = error.retry_after
+                elif isinstance(error, asyncio.TimeoutError) or (
+                    aiohttp is not None and isinstance(error, aiohttp.ClientError)
+                ):
+                    should_backoff = True
+                if should_backoff:
+                    self._consecutive_realtime_failures += 1
+                    base = float(
+                        self.realtime_interval_seconds + RATE_LIMIT_SAFETY_SECONDS
+                    )
+                    delay = _backoff_seconds(
+                        self._consecutive_realtime_failures,
+                        base=base,
+                        maximum=MAX_REALTIME_BACKOFF_SECONDS,
+                        retry_after=retry_after,
+                    )
+                    self._realtime_backoff_until = time.monotonic() + delay
+                    await self._extend_realtime_backoff(delay)
+                    logger.warning(
+                        "GTFS-Realtime backoff set to %.1fs after failure #%s",
+                        delay,
+                        self._consecutive_realtime_failures,
+                    )
                 logger.error("GTFS-Realtime poll failed: %s", error)
                 await self.record_fetch(
                     endpoint,
