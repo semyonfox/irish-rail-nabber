@@ -91,18 +91,23 @@ export default function LiveMap() {
   const needle = search.trim().toLowerCase();
   const filteredTrains = useMemo(
     () =>
-      trains.filter((train) =>
-        [train.trainCode, train.direction, train.trainType].some((value) =>
-          value?.toLowerCase().includes(needle),
-        ),
-      ),
+      needle
+        ? trains.filter(
+            (train) =>
+              train.trainCode.toLowerCase().includes(needle) ||
+              (train.direction?.toLowerCase().includes(needle) ?? false) ||
+              (train.trainType?.toLowerCase().includes(needle) ?? false),
+          )
+        : trains,
     [needle, trains],
   );
   const filteredStations = useMemo(
     () =>
-      stations.filter((station) =>
-        `${station.stationDesc} ${station.stationCode}`.toLowerCase().includes(needle),
-      ),
+      needle
+        ? stations.filter((station) =>
+            `${station.stationDesc} ${station.stationCode}`.toLowerCase().includes(needle),
+          )
+        : stations,
     [needle, stations],
   );
 

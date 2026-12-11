@@ -666,8 +666,8 @@ function TrainMap({
       selectedRouteCoordinates[0],
       selectedRouteCoordinates[0],
     );
-    for (const coordinate of selectedRouteCoordinates.slice(1)) {
-      bounds.extend(coordinate);
+    for (let index = 1; index < selectedRouteCoordinates.length; index++) {
+      bounds.extend(selectedRouteCoordinates[index]);
     }
 
     // keep the route clear of the stats card (left) and detail sheet (right)

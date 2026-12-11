@@ -49,7 +49,9 @@ async function writeSnapshot(scope: string, points: StoredDelayPoint[]) {
 function mergePoints(current: StoredDelayPoint[], incoming: StoredDelayPoint[]) {
   const byBucket = new Map(current.map((point) => [point.bucket, point]));
   for (const point of incoming) byBucket.set(point.bucket, point);
-  return [...byBucket.values()].sort((a, b) => a.bucket.localeCompare(b.bucket));
+  return [...byBucket.values()].sort((a, b) =>
+    a.bucket < b.bucket ? -1 : a.bucket > b.bucket ? 1 : 0,
+  );
 }
 
 export function useHistorySync(stationCode?: string) {
