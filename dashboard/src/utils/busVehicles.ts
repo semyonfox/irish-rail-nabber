@@ -30,8 +30,6 @@ export function busVehicleKey(vehicle: BusVehicle) {
   );
 }
 
-// positions and selection only. a poll that repeats the same fleet must not
-// rebuild the map just because fetchedAt moved.
 export function busFleetDrawKey(
   vehicles: readonly BusVehicle[],
   selectedKey: string | null,

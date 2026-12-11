@@ -202,7 +202,7 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
       hours: expectedHours,
       routeLimit: 100,
     },
-    pollInterval: view === "network" ? 60_000 : 15_000,
+    pollInterval: view === "network" || (view === "stops" && !selectedStopId) ? 60_000 : 15_000,
   });
   const { data: liveData, fetching: liveFetching, error: liveError } = liveResult;
 
@@ -239,8 +239,6 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
   const departures = boardHasCurrentData ? (liveData.busStopBoard ?? []) : [];
   const realtimeStatus = liveData?.busRealtimeStatus ?? null;
   const staleAt = useMemo(() => soonestFeedExpiry(realtimeStatus), [realtimeStatus]);
-  // the network table shows an age in seconds. the map only needs the live flag,
-  // which flips when the feed crosses its freshness window.
   const now = useNow(view === "network" ? 1_000 : 60_000, view === "network" ? null : staleAt);
   const freshStatus = busSourceStatus(
     realtimeStatus,
@@ -275,6 +273,15 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
     [routeNeedle, routes],
   );
   const liveVehicles = feedState.isLive ? vehicles : NO_VEHICLES;
+  const tripVehicleKeyByTripId = useMemo(() => {
+    const index = new Map<string, string>();
+    for (const vehicle of liveVehicles) {
+      if (vehicle.tripId && !index.has(vehicle.tripId)) {
+        index.set(vehicle.tripId, busVehicleKey(vehicle));
+      }
+    }
+    return index;
+  }, [liveVehicles]);
   const vehicleNeedle = vehicleSearch.trim().toLowerCase();
   const matchingVehicles = useMemo(
     () =>
@@ -392,10 +399,14 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
                 </p>
                 <div className="map-selector-list">
                   {bunches.map((bunch) => {
-                    const lead = liveVehicles.find(
-                      (vehicle) => vehicle.tripId != null && bunch.tripIds.includes(vehicle.tripId),
-                    );
-                    const key = lead ? busVehicleKey(lead) : null;
+                    let key: string | null = null;
+                    for (const tripId of bunch.tripIds) {
+                      const found = tripVehicleKeyByTripId.get(tripId);
+                      if (found) {
+                        key = found;
+                        break;
+                      }
+                    }
                     return (
                       <button
                         key={bunch.tripIds.join(",")}

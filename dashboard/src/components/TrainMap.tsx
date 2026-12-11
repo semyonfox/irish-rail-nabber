@@ -141,7 +141,7 @@ function trainMarkerKey(
   let key = selectedTrainCode ?? "";
   for (const train of trains) {
     if (train.latitude == null || train.longitude == null) continue;
-    key += `\n${train.trainCode}\t${train.longitude}\t${train.latitude}`;
+    key += `\n${train.trainCode}\t${train.longitude}\t${train.latitude}\t${train.trainStatus ?? ""}\t${train.direction ?? ""}\t${train.trainType ?? ""}`;
   }
   return key;
 }
@@ -194,8 +194,6 @@ function TrainMap({
     onRouteClickRef.current = onRouteClick;
   }, [onRouteClick]);
 
-  // TrainDetail polls this journey. The map stays on the same urql key so the
-  // route line follows that result without a second request.
   const [{ data: journeyData }] = usePollingQuery<TrainJourneyData>({
     query: TRAIN_JOURNEY,
     variables: {
@@ -404,6 +402,7 @@ function TrainMap({
 
   useEffect(() => {
     return () => {
+      trainKeyRef.current = "";
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;

@@ -2,7 +2,6 @@ import { defineConfig } from "vite-plus";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-// pnpm nests copies under .pnpm, so the last node_modules segment is the package
 function packageName(id: string): string | null {
   const parts = id.split("node_modules/");
   const last = parts[parts.length - 1];
@@ -40,8 +39,6 @@ export default defineConfig({
         manualChunks(id: string) {
           const name = packageName(id);
           if (name !== "maplibre-gl") return;
-          // Only MapLibre. Giving recharts or react-table their own chunk makes
-          // Rolldown put React in that chunk, and the entry then preloads it.
           return "vendor-map";
         },
       },

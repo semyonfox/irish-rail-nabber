@@ -1,10 +1,12 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import LiveMapShell from "../components/LiveMapShell";
-import type { MapRouteSelection, MapStationSelection, RailStation } from "../components/TrainMap";
+import type {
+  LiveTrain,
+  MapRouteSelection,
+  MapStationSelection,
+  RailStation,
+} from "../components/TrainMap";
 import NetworkStats from "../components/NetworkStats";
-import TrainDetail from "../components/TrainDetail";
-import StationDetail from "../components/StationDetail";
-import RouteDetail from "../components/RouteDetail";
 import { STATIONS } from "../graphql/queries";
 import { busUpdateAge as feedUpdateAge } from "../utils/busRealtime";
 import { useLiveRail } from "../utils/useLiveRail";
@@ -13,6 +15,13 @@ import RequestError from "../components/RequestError";
 import { Empty, SearchInput, Segmented } from "../components/ui";
 
 const TrainMap = lazy(() => import("../components/TrainMap"));
+const TrainDetail = lazy(() => import("../components/TrainDetail"));
+const StationDetail = lazy(() => import("../components/StationDetail"));
+const RouteDetail = lazy(() => import("../components/RouteDetail"));
+
+const NO_TRAINS: LiveTrain[] = [];
+const NO_STATIONS: RailStation[] = [];
+const NO_BOARD: { lateMinutes: number | null }[] = [];
 
 interface StationsData {
   stations: RailStation[];
@@ -40,9 +49,9 @@ export default function LiveMap() {
   const [{ data: stationsData, fetching: stationsFetching, error: stationsError }, retryStations] =
     usePollingQuery<StationsData>({ query: STATIONS });
 
-  const trains = liveData?.liveTrains ?? [];
-  const stations = stationsData?.stations ?? [];
-  const board = liveData?.countryBoard ?? [];
+  const trains = liveData?.liveTrains ?? NO_TRAINS;
+  const stations = stationsData?.stations ?? NO_STATIONS;
+  const board = liveData?.countryBoard ?? NO_BOARD;
   const feedStatus = liveData?.railFeedStatus;
   const staleFeeds = feedStatus?.filter((feed) => feed.stale) ?? [];
   const hasStaleFeed = staleFeeds.length > 0;
@@ -249,24 +258,28 @@ export default function LiveMap() {
         </NetworkStats>
       }
     >
-      {selectedTrain && (
-        <TrainDetail
-          key={`${selectedTrain.trainCode}-${selectedTrain.trainDate}`}
-          trainCode={selectedTrain.trainCode}
-          trainDate={selectedTrain.trainDate}
-          onClose={() => setSelectedTrain(null)}
-        />
-      )}
-      {selectedStation && (
-        <StationDetail
-          key={selectedStation.stationCode}
-          station={selectedStation}
-          onClose={() => setSelectedStation(null)}
-        />
-      )}
-      {selectedRoute && (
-        <RouteDetail route={selectedRoute} onClose={() => setSelectedRoute(null)} />
-      )}
+      {hasSheet ? (
+        <Suspense fallback={null}>
+          {selectedTrain && (
+            <TrainDetail
+              key={`${selectedTrain.trainCode}-${selectedTrain.trainDate}`}
+              trainCode={selectedTrain.trainCode}
+              trainDate={selectedTrain.trainDate}
+              onClose={() => setSelectedTrain(null)}
+            />
+          )}
+          {selectedStation && (
+            <StationDetail
+              key={selectedStation.stationCode}
+              station={selectedStation}
+              onClose={() => setSelectedStation(null)}
+            />
+          )}
+          {selectedRoute && (
+            <RouteDetail route={selectedRoute} onClose={() => setSelectedRoute(null)} />
+          )}
+        </Suspense>
+      ) : null}
     </LiveMapShell>
   );
 }

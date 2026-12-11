@@ -311,6 +311,8 @@ function BusVehicleMap({
 
   useEffect(() => {
     return () => {
+      cancelAnimationFrame(frameRef.current);
+      fleetKeyRef.current = "";
       mapRef.current?.remove();
       mapRef.current = null;
       setMapReady(false);
@@ -402,8 +404,6 @@ function BusVehicleMap({
     };
   }, [mapReady, onSelect]);
 
-  useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
-
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
     const fleetKey = busFleetDrawKey(
@@ -416,33 +416,23 @@ function BusVehicleMap({
     fleetKeyRef.current = fleetKey;
     cancelAnimationFrame(frameRef.current);
 
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const paths = vehicles.map((vehicle) =>
-      reducedMotion.matches
-        ? null
-        : busMotionPath(
-            previousVehiclesRef.current.get(busVehicleKey(vehicle)),
-            vehicle,
-            vehicle.shapeId ? shapeCoordinates.get(vehicle.shapeId) : undefined,
-          ),
-    );
-    previousVehiclesRef.current = new Map(
-      vehicles.map((vehicle) => [busVehicleKey(vehicle), vehicle]),
-    );
-    const started = performance.now();
-    const animated = paths.some((path) => path != null);
-    const draw = (time: number) => {
-      if (!mapRef.current) return;
-      const fraction = reducedMotion.matches ? 1 : Math.min(1, (time - started) / 1_200);
-      const features = vehicles.map((vehicle, index) => {
-        const path = paths[index];
-        const coordinate: [number, number] = path
-          ? busMotionPosition(path, fraction)
-          : [vehicle.longitude, vehicle.latitude];
-        return pointFeature(coordinate, {
-          vehicleKey: busVehicleKey(vehicle),
+    const skipMotion =
+      document.hidden || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const entries = vehicles.map((vehicle) => {
+      const vehicleKey = busVehicleKey(vehicle);
+      return {
+        vehicle,
+        path: skipMotion
+          ? null
+          : busMotionPath(
+              previousVehiclesRef.current.get(vehicleKey),
+              vehicle,
+              vehicle.shapeId ? shapeCoordinates.get(vehicle.shapeId) : undefined,
+            ),
+        properties: {
+          vehicleKey,
           routeLabel: busVehicleRoute(vehicle),
-          selected: busVehicleKey(vehicle) === selectedKey,
+          selected: vehicleKey === selectedKey,
           dimmed: selectedRouteId != null && vehicle.routeId !== selectedRouteId,
           // only on the selected route, or every busy corridor glows
           bunched:
@@ -450,7 +440,22 @@ function BusVehicleMap({
             vehicle.routeId === selectedRouteId &&
             vehicle.tripId != null &&
             bunchedTripIds.has(vehicle.tripId),
-        });
+        },
+      };
+    });
+    previousVehiclesRef.current = new Map(
+      entries.map(({ vehicle, properties }) => [properties.vehicleKey, vehicle]),
+    );
+    const started = performance.now();
+    const animated = entries.some((entry) => entry.path != null);
+    const draw = (time: number) => {
+      if (!mapRef.current) return;
+      const fraction = skipMotion || document.hidden ? 1 : Math.min(1, (time - started) / 1_200);
+      const features = entries.map(({ vehicle, path, properties }) => {
+        const coordinate: [number, number] = path
+          ? busMotionPosition(path, fraction)
+          : [vehicle.longitude, vehicle.latitude];
+        return pointFeature(coordinate, properties);
       });
       setSourceData(mapRef.current, VEHICLE_SOURCE_ID, featureCollection(features));
       if (animated && fraction < 1) frameRef.current = requestAnimationFrame(draw);
