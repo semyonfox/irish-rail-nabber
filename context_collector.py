@@ -60,6 +60,10 @@ TII_COOLDOWN_SECONDS = 1800
 RETRY_AFTER_FAILURE = timedelta(hours=6)
 # TII reports speeds in millimetres per second
 MM_PER_S_TO_KMH = 0.0036
+LIVE_TIMEOUT = aiohttp.ClientTimeout(total=30, connect=10, sock_read=20)
+ARCHIVE_TIMEOUT = aiohttp.ClientTimeout(total=600, connect=20, sock_read=120)
+WEATHER_FETCH_CONCURRENCY = 6
+MAX_WEATHER_CACHE_SIZE = 5_000
 
 
 @dataclass(frozen=True)
@@ -366,10 +370,18 @@ class ContextCollector:
         self._tii_last_call = 0.0
         # set by a refusal, honoured by every task until it passes
         self._tii_blocked_until = 0.0
+        self._prev_live_weather: dict[tuple[int, datetime], tuple] = {}
 
     async def open(self) -> None:
+        connector = aiohttp.TCPConnector(
+            limit=16,
+            limit_per_host=8,
+            ttl_dns_cache=300,
+            enable_cleanup_closed=True,
+        )
         self.session = aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=600, connect=20, sock_read=120),
+            connector=connector,
+            timeout=LIVE_TIMEOUT,
             headers={"User-Agent": USER_AGENT},
         )
 
@@ -378,7 +390,7 @@ class ContextCollector:
             await self.session.close()
 
     async def _get_json(self, url: str) -> object:
-        async with self.session.get(url) as resp:
+        async with self.session.get(url, timeout=LIVE_TIMEOUT) as resp:
             resp.raise_for_status()
             return await resp.json(content_type=None)
 
@@ -396,9 +408,11 @@ class ContextCollector:
                 await asyncio.sleep(wait)
             try:
                 if method == "GET":
-                    request = self.session.get(url, headers=headers)
+                    request = self.session.get(url, headers=headers, timeout=LIVE_TIMEOUT)
                 else:
-                    request = self.session.post(url, headers=headers, json=body or {})
+                    request = self.session.post(
+                        url, headers=headers, json=body or {}, timeout=LIVE_TIMEOUT
+                    )
                 async with request as resp:
                     if resp.status in (403, 429) or resp.status >= 500:
                         retry_after = resp.headers.get("Retry-After", "")
@@ -437,21 +451,58 @@ class ContextCollector:
     async def fetch_live_weather(self) -> None:
         """today and yesterday for every station, so a missed hour heals itself"""
         await self.ensure_weather_stations()
-        rows: list[tuple] = []
-        failed = 0
-        for station in WEATHER_STATIONS:
-            for day in ("today", "yesterday"):
+        semaphore = asyncio.Semaphore(WEATHER_FETCH_CONCURRENCY)
+
+        async def fetch_one(station: WeatherStation, day: str) -> Optional[list[tuple]]:
+            async with semaphore:
                 try:
-                    payload = await self._get_json(MET_LIVE_URL.format(slug=station.slug, day=day))
+                    payload = await self._get_json(
+                        MET_LIVE_URL.format(slug=station.slug, day=day)
+                    )
                 except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-                    failed += 1
+                    return None
+                return parse_live_observations(station.station_id, payload)
+
+        results = await asyncio.gather(
+            *(
+                fetch_one(station, day)
+                for station in WEATHER_STATIONS
+                for day in ("today", "yesterday")
+            )
+        )
+        rows: list[tuple] = []
+        pending_cache: dict[tuple[int, datetime], tuple] = {}
+        failed = 0
+        for station_rows in results:
+            if station_rows is None:
+                failed += 1
+                continue
+            for row in station_rows:
+                key = (row[0], row[1])
+                previous = pending_cache.get(key, self._prev_live_weather.get(key))
+                if previous == row:
                     continue
-                rows.extend(parse_live_observations(station.station_id, payload))
+                rows.append(row)
+                pending_cache[key] = row
+
         if rows:
             async with self.pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.executemany(WEATHER_UPSERT, rows)
                 await conn.commit()
+
+        self._prev_live_weather.update(pending_cache)
+        if self._prev_live_weather:
+            newest_obs = max(key[1] for key in self._prev_live_weather)
+            cutoff = newest_obs - timedelta(hours=72)
+            stale_keys = [key for key in self._prev_live_weather if key[1] < cutoff]
+            for key in stale_keys:
+                del self._prev_live_weather[key]
+        overflow = len(self._prev_live_weather) - MAX_WEATHER_CACHE_SIZE
+        if overflow > 0:
+            for key in list(self._prev_live_weather.keys())[:overflow]:
+                del self._prev_live_weather[key]
+
         await self.record_fetch(
             "met/observations", len(rows), "success" if not failed else "partial",
             f"{failed} station-days failed" if failed else None,
@@ -488,7 +539,9 @@ class ContextCollector:
         try:
             headers = {"If-Modified-Since": last_modified} if last_modified else {}
             async with self.session.get(
-                MET_ARCHIVE_URL.format(station=station_id), headers=headers
+                MET_ARCHIVE_URL.format(station=station_id),
+                headers=headers,
+                timeout=ARCHIVE_TIMEOUT,
             ) as resp:
                 if resp.status != 304:
                     resp.raise_for_status()
@@ -543,7 +596,11 @@ class ContextCollector:
         return len(rows)
 
     async def fetch_weather_warnings(self) -> None:
-        payload = await self._get_json(MET_WARNINGS_URL)
+        try:
+            payload = await self._get_json(MET_WARNINGS_URL)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as failure:
+            await self.record_fetch("met/warnings", 0, "failed", str(failure)[:200])
+            return
         rows = warning_rows(payload)
         if rows:
             async with self.pool.connection() as conn:
@@ -579,17 +636,21 @@ class ContextCollector:
             await conn.commit()
         if fresh and fresh[0]:
             return
-        payload = await self._tii(
-            "POST",
-            "sites",
-            {
-                "array": 0,
-                "hasLocation": 1,
-                "isPed": 0,
-                "fields": ["id", "location", "name", "description", "cosit",
-                           "bearing", "parameters", "speedLimit"],
-            },
-        )
+        try:
+            payload = await self._tii(
+                "POST",
+                "sites",
+                {
+                    "array": 0,
+                    "hasLocation": 1,
+                    "isPed": 0,
+                    "fields": ["id", "location", "name", "description", "cosit",
+                               "bearing", "parameters", "speedLimit"],
+                },
+            )
+        except (TiiUnavailable, aiohttp.ClientError, asyncio.TimeoutError, ValueError) as failure:
+            await self.record_fetch("tii/sites", 0, "failed", str(failure)[:200])
+            return
         rows = parse_tii_sites(payload)
         async with self.pool.connection() as conn:
             async with conn.cursor() as cur:
@@ -726,7 +787,9 @@ class ContextCollector:
     async def _fetch_tii_day(self, day: date) -> Optional[list[tuple]]:
         """rows for one bulk day, None when the bucket answers 403 or 404.
         anything else raises, so the day is retried"""
-        async with self.session.get(TII_DAILY_CLASS_URL.format(d=day)) as resp:
+        async with self.session.get(
+            TII_DAILY_CLASS_URL.format(d=day), timeout=LIVE_TIMEOUT
+        ) as resp:
             if resp.status in (403, 404):
                 return None
             if resp.status != 200:
