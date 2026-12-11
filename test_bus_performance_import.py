@@ -1,5 +1,6 @@
 import copy
 import gzip
+import io
 import json
 import os
 from pathlib import Path
@@ -7,8 +8,10 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
+import urllib.error
 
-from import_bus_performance import decode_rows, normalize, write_sql
+from import_bus_performance import decode_rows, download_json, normalize, write_sql
 
 
 def payload(rows, dictionary=None):
@@ -78,6 +81,40 @@ class PublishedImportTests(unittest.TestCase):
             self.assertIn("ON CONFLICT DO NOTHING", text)
             self.assertIn("SET is_active = false WHERE is_active", text)
             self.assertIn("COPY bus_published_stage", text)
+
+    def test_download_json_retries_429_and_fails_fast_on_404(self):
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return None
+
+            def read(self, _n=-1):
+                return b'{"ok": true}'
+
+        attempts = 0
+
+        def fake_urlopen(_req, timeout=60):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise urllib.error.HTTPError(
+                    "https://example.test", 429, "Too Many Requests", {"Retry-After": "1"}, io.BytesIO(b"")
+                )
+            return _Resp()
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen), patch("time.sleep") as mock_sleep:
+            self.assertEqual(download_json("https://example.test"), {"ok": True})
+        self.assertEqual(attempts, 2)
+        mock_sleep.assert_called_once_with(1.0)
+
+        with patch(
+            "urllib.request.urlopen",
+            side_effect=urllib.error.HTTPError("https://example.test", 404, "Not Found", {}, io.BytesIO(b"")),
+        ):
+            with self.assertRaises(urllib.error.HTTPError):
+                download_json("https://example.test")
 
 
 # Runs only against a disposable Postgres container named explicitly by the caller.
