@@ -331,8 +331,9 @@ impl BusLiveQuery {
                 let geometry = shape_geometry(&pool, &cache, &keys).await?;
                 let shapes = active
                     .into_iter()
-                    .filter_map(|row| {
-                        let points = geometry.get(&(row.feed_version_id, row.shape_id.clone()))?;
+                    .zip(keys)
+                    .filter_map(|(row, key)| {
+                        let points = geometry.get(&key)?;
                         (points.len() >= 2).then(|| to_shape(row, points))
                     })
                     .collect();
