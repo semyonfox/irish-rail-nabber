@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 
 import { busMotionPath, busMotionPosition } from "../utils/busMotion";
@@ -6,6 +6,7 @@ import { useTheme } from "../theme";
 import { busFeedState, type BusRealtimeStatus } from "../utils/busRealtime";
 import { busShapeCoordinates, busShapeRouteLabel, type BusRouteShape } from "../utils/busShapes";
 import {
+  busFleetDrawKey,
   busVehicleKey,
   busVehicleRoute,
   humanizeGtfsValue,
@@ -137,7 +138,7 @@ function vehiclePaint(palette: TransitMapPalette): maplibregl.CircleLayerSpecifi
   };
 }
 
-export default function BusVehicleMap({
+function BusVehicleMap({
   vehicles,
   routeShapes,
   realtimeStatus,
@@ -168,6 +169,8 @@ export default function BusVehicleMap({
   const previousVehiclesRef = useRef(new Map<string, BusVehicle>());
   const lastFitKeyRef = useRef<string | null>(null);
   const followedKeyRef = useRef<string | null>(null);
+  const fleetKeyRef = useRef("");
+  const frameRef = useRef(0);
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
 
@@ -399,8 +402,19 @@ export default function BusVehicleMap({
     };
   }, [mapReady, onSelect]);
 
+  useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
+
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
+    const fleetKey = busFleetDrawKey(
+      vehicles,
+      selectedKey,
+      selectedRouteId,
+      [...bunchedTripIds].sort(),
+    );
+    if (fleetKey === fleetKeyRef.current) return;
+    fleetKeyRef.current = fleetKey;
+    cancelAnimationFrame(frameRef.current);
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const paths = vehicles.map((vehicle) =>
@@ -415,7 +429,6 @@ export default function BusVehicleMap({
     previousVehiclesRef.current = new Map(
       vehicles.map((vehicle) => [busVehicleKey(vehicle), vehicle]),
     );
-    let frame = 0;
     const started = performance.now();
     const animated = paths.some((path) => path != null);
     const draw = (time: number) => {
@@ -440,10 +453,9 @@ export default function BusVehicleMap({
         });
       });
       setSourceData(mapRef.current, VEHICLE_SOURCE_ID, featureCollection(features));
-      if (animated && fraction < 1) frame = requestAnimationFrame(draw);
+      if (animated && fraction < 1) frameRef.current = requestAnimationFrame(draw);
     };
     draw(started);
-    return () => cancelAnimationFrame(frame);
   }, [bunchedTripIds, mapReady, selectedKey, selectedRouteId, shapeCoordinates, vehicles]);
 
   useEffect(() => {
@@ -638,3 +650,5 @@ export default function BusVehicleMap({
     </div>
   );
 }
+
+export default memo(BusVehicleMap);
