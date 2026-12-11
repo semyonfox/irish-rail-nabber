@@ -29,10 +29,21 @@ export default function NetworkStats({
   stationsKnown = true,
   children,
 }: Props) {
-  const mapped = trains.filter((train) => train.latitude != null && train.longitude != null);
-  const unavailable = trains.filter((train) => train.latitude == null || train.longitude == null);
-  const delayed = board.filter((row) => (row.lateMinutes ?? 0) >= 5).length;
-  const severe = board.filter((row) => (row.lateMinutes ?? 0) >= 15).length;
+  let mappedCount = 0;
+  const unavailable: LiveTrain[] = [];
+  for (const train of trains) {
+    if (train.latitude != null && train.longitude != null) mappedCount += 1;
+    else unavailable.push(train);
+  }
+  let delayed = 0;
+  let severe = 0;
+  for (const row of board) {
+    const late = row.lateMinutes ?? 0;
+    if (late >= 5) {
+      delayed += 1;
+      if (late >= 15) severe += 1;
+    }
+  }
 
   return (
     <LiveNetworkSummary
@@ -41,9 +52,7 @@ export default function NetworkStats({
       live={live}
       count={known ? trains.length : "--"}
       caption={trains.length === 1 ? "train running" : "trains running"}
-      detail={
-        known ? `${mapped.length} of ${trains.length} on the map` : "Map positions unavailable"
-      }
+      detail={known ? `${mappedCount} of ${trains.length} on the map` : "Map positions unavailable"}
       stats={[
         {
           label: "Late",

@@ -189,6 +189,7 @@ function BusVehicleMap({
     () => new Set(bunches.flatMap((bunch) => bunch.tripIds)),
     [bunches],
   );
+  const sortedBunchedTripIds = useMemo(() => [...bunchedTripIds].sort(), [bunchedTripIds]);
   const selectedTripId = selectedVehicle?.tripId ?? null;
   const selectedBunch = useMemo(
     () =>
@@ -362,11 +363,15 @@ function BusVehicleMap({
     const fitKey = `${shapeMode}:${shapeFocusKey}:${shapeSignature}`;
     if (lastFitKeyRef.current === fitKey) return;
 
-    const coordinates = [...shapeCoordinates.values()].flat();
-    if (coordinates.length === 0) return;
+    let bounds: maplibregl.LngLatBounds | null = null;
+    for (const line of shapeCoordinates.values()) {
+      for (const coordinate of line) {
+        if (!bounds) bounds = new maplibregl.LngLatBounds(coordinate, coordinate);
+        else bounds.extend(coordinate);
+      }
+    }
+    if (!bounds) return;
     lastFitKeyRef.current = fitKey;
-    const bounds = new maplibregl.LngLatBounds(coordinates[0], coordinates[0]);
-    for (const coordinate of coordinates.slice(1)) bounds.extend(coordinate);
     mapRef.current.fitBounds(bounds, { padding: 48, maxZoom: 11, duration: motionMs() });
   }, [
     mapReady,
@@ -406,12 +411,7 @@ function BusVehicleMap({
 
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
-    const fleetKey = busFleetDrawKey(
-      vehicles,
-      selectedKey,
-      selectedRouteId,
-      [...bunchedTripIds].sort(),
-    );
+    const fleetKey = busFleetDrawKey(vehicles, selectedKey, selectedRouteId, sortedBunchedTripIds);
     if (fleetKey === fleetKeyRef.current) return;
     fleetKeyRef.current = fleetKey;
     cancelAnimationFrame(frameRef.current);
@@ -443,9 +443,11 @@ function BusVehicleMap({
         },
       };
     });
-    previousVehiclesRef.current = new Map(
-      entries.map(({ vehicle, properties }) => [properties.vehicleKey, vehicle]),
-    );
+    const nextPrevious = new Map<string, BusVehicle>();
+    for (const { vehicle, properties } of entries) {
+      nextPrevious.set(properties.vehicleKey, vehicle);
+    }
+    previousVehiclesRef.current = nextPrevious;
     const started = performance.now();
     const animated = entries.some((entry) => entry.path != null);
     const draw = (time: number) => {
@@ -461,7 +463,15 @@ function BusVehicleMap({
       if (animated && fraction < 1) frameRef.current = requestAnimationFrame(draw);
     };
     draw(started);
-  }, [bunchedTripIds, mapReady, selectedKey, selectedRouteId, shapeCoordinates, vehicles]);
+  }, [
+    bunchedTripIds,
+    mapReady,
+    selectedKey,
+    selectedRouteId,
+    shapeCoordinates,
+    sortedBunchedTripIds,
+    vehicles,
+  ]);
 
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
@@ -481,7 +491,8 @@ function BusVehicleMap({
       [vehicles[0].longitude, vehicles[0].latitude],
       [vehicles[0].longitude, vehicles[0].latitude],
     );
-    for (const vehicle of vehicles.slice(1)) {
+    for (let index = 1; index < vehicles.length; index++) {
+      const vehicle = vehicles[index];
       bounds.extend([vehicle.longitude, vehicle.latitude]);
     }
     mapRef.current.fitBounds(bounds, { padding: 48, maxZoom: 10, duration: motionMs() });
@@ -514,7 +525,10 @@ function BusVehicleMap({
         [group[0].longitude, group[0].latitude],
         [group[0].longitude, group[0].latitude],
       );
-      for (const vehicle of group.slice(1)) bounds.extend([vehicle.longitude, vehicle.latitude]);
+      for (let index = 1; index < group.length; index++) {
+        const vehicle = group[index];
+        bounds.extend([vehicle.longitude, vehicle.latitude]);
+      }
       map.fitBounds(bounds, {
         padding: { top: 80, bottom: 80, left: left + 60, right: right + 60 },
         maxZoom: 16,

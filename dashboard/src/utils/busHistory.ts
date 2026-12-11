@@ -90,18 +90,25 @@ export function busHistoryResolution(hours: number) {
 
 // weights each bucket by its observations so quiet hours don't skew the totals
 export function summarizeBusHistory(points: BusHistoryPoint[]) {
-  const sampleCount = points.reduce((sum, point) => sum + point.sampleCount, 0);
+  let sampleCount = 0;
+  let weightedDelay = 0;
+  let weightedOnTime = 0;
+  let maxDelaySeconds = -Infinity;
+  for (const point of points) {
+    const samples = point.sampleCount;
+    sampleCount += samples;
+    weightedDelay += point.avgDelaySeconds * samples;
+    weightedOnTime += point.onTimePct * samples;
+    if (point.maxDelaySeconds > maxDelaySeconds) maxDelaySeconds = point.maxDelaySeconds;
+  }
   if (sampleCount === 0) {
     return { sampleCount, avgDelaySeconds: null, onTimePct: null, maxDelaySeconds: null };
   }
   return {
     sampleCount,
-    avgDelaySeconds:
-      points.reduce((sum, point) => sum + point.avgDelaySeconds * point.sampleCount, 0) /
-      sampleCount,
-    onTimePct:
-      points.reduce((sum, point) => sum + point.onTimePct * point.sampleCount, 0) / sampleCount,
-    maxDelaySeconds: Math.max(...points.map((point) => point.maxDelaySeconds)),
+    avgDelaySeconds: weightedDelay / sampleCount,
+    onTimePct: weightedOnTime / sampleCount,
+    maxDelaySeconds,
   };
 }
 

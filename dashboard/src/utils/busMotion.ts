@@ -2,36 +2,58 @@ import type { BusVehicle } from "./busVehicles";
 
 type Coordinate = [number, number];
 
+const DEG_TO_RAD = Math.PI / 180;
+const METERS_PER_DEGREE = 111_195;
+
 function distance(a: Coordinate, b: Coordinate) {
   const scale = Math.cos(((a[1] + b[1]) * Math.PI) / 360);
-  return Math.hypot((b[0] - a[0]) * scale, b[1] - a[1]) * 111_195;
+  const dx = (b[0] - a[0]) * scale;
+  const dy = b[1] - a[1];
+  return Math.sqrt(dx * dx + dy * dy) * METERS_PER_DEGREE;
 }
 
 function project(point: Coordinate, line: Coordinate[]) {
-  let closest = { distance: Infinity, progress: 0, index: 0, coordinate: point };
+  const px = point[0];
+  const py = point[1];
+  const scale = Math.cos(py * DEG_TO_RAD);
+  let bestDistSq = Infinity;
+  let bestProgress = 0;
+  let bestIndex = 0;
+  let bestX = px;
+  let bestY = py;
   let progress = 0;
+
   for (let index = 0; index < line.length - 1; index++) {
     const a = line[index];
     const b = line[index + 1];
-    const scale = Math.cos((point[1] * Math.PI) / 180);
-    const dx = (b[0] - a[0]) * scale;
+    const dLon = b[0] - a[0];
     const dy = b[1] - a[1];
-    const length = distance(a, b);
-    const fraction = Math.max(
-      0,
-      Math.min(
-        1,
-        ((point[0] - a[0]) * scale * dx + (point[1] - a[1]) * dy) / (dx * dx + dy * dy) || 0,
-      ),
-    );
-    const coordinate: Coordinate = [a[0] + (b[0] - a[0]) * fraction, a[1] + dy * fraction];
-    const offset = distance(point, coordinate);
-    if (offset < closest.distance) {
-      closest = { distance: offset, progress: progress + length * fraction, index, coordinate };
+    const dx = dLon * scale;
+    const lenSq = dx * dx + dy * dy;
+    const segLen = Math.sqrt(lenSq) * METERS_PER_DEGREE;
+    const rawFraction = lenSq > 0 ? ((px - a[0]) * scale * dx + (py - a[1]) * dy) / lenSq : 0;
+    const fraction = rawFraction <= 0 ? 0 : rawFraction >= 1 ? 1 : rawFraction;
+    const cx = a[0] + dLon * fraction;
+    const cy = a[1] + dy * fraction;
+    const ox = (px - cx) * scale;
+    const oy = py - cy;
+    const distSq = ox * ox + oy * oy;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestProgress = progress + segLen * fraction;
+      bestIndex = index;
+      bestX = cx;
+      bestY = cy;
     }
-    progress += length;
+    progress += segLen;
   }
-  return closest;
+
+  return {
+    distance: Math.sqrt(bestDistSq) * METERS_PER_DEGREE,
+    progress: bestProgress,
+    index: bestIndex,
+    coordinate: [bestX, bestY] as Coordinate,
+  };
 }
 
 // Animate only between two reports on the same trip's exact shape. Never predict
@@ -84,20 +106,34 @@ export function busMotionPath(
 
 export function busMotionPosition(path: Coordinate[], fraction: number): Coordinate {
   if (fraction <= 0) return path[0];
-  if (fraction >= 1) return path[path.length - 1];
-  const lengths = path.slice(1).map((point, index) => distance(path[index], point));
-  let remaining = lengths.reduce((sum, length) => sum + length, 0) * fraction;
-  for (let index = 0; index < lengths.length; index++) {
-    const length = lengths[index];
+  const lastIndex = path.length - 1;
+  if (fraction >= 1) return path[lastIndex];
+  if (lastIndex === 1) {
+    const a = path[0];
+    const b = path[1];
+    return [a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction];
+  }
+  const scale = Math.cos(path[0][1] * DEG_TO_RAD);
+  let total = 0;
+  for (let index = 0; index < lastIndex; index++) {
+    const a = path[index];
+    const b = path[index + 1];
+    const dx = (b[0] - a[0]) * scale;
+    const dy = b[1] - a[1];
+    total += Math.sqrt(dx * dx + dy * dy);
+  }
+  let remaining = total * fraction;
+  for (let index = 0; index < lastIndex; index++) {
+    const a = path[index];
+    const b = path[index + 1];
+    const dx = (b[0] - a[0]) * scale;
+    const dy = b[1] - a[1];
+    const length = Math.sqrt(dx * dx + dy * dy);
     if (length > 0 && remaining <= length) {
-      const a = path[index];
-      const b = path[index + 1];
-      return [
-        a[0] + ((b[0] - a[0]) * remaining) / length,
-        a[1] + ((b[1] - a[1]) * remaining) / length,
-      ];
+      const ratio = remaining / length;
+      return [a[0] + (b[0] - a[0]) * ratio, a[1] + (b[1] - a[1]) * ratio];
     }
     remaining -= length;
   }
-  return path[path.length - 1];
+  return path[lastIndex];
 }

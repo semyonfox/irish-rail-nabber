@@ -4,11 +4,11 @@ import RequestError from "../components/RequestError";
 import { Card, Empty, Kpi, PageHeader, Segmented } from "../components/ui";
 import { STATIONS } from "../graphql/queries";
 import { delayTone, formatPct } from "../utils/format";
-import { type StoredDelayPoint, useHistorySync } from "../utils/useHistorySync";
+import { aggregateHistory, type HistoryBucket as Bucket } from "../utils/railHistory";
+import { useHistorySync } from "../utils/useHistorySync";
 import { usePollingQuery } from "../utils/usePollingQuery";
 
 type RangeId = "day" | "week" | "month" | "all";
-type Bucket = "hour" | "day" | "week";
 
 interface StationData {
   stations: { stationCode: string; stationDesc: string }[];
@@ -26,55 +26,6 @@ const buckets: { value: Bucket; label: string }[] = [
   { value: "day", label: "Daily" },
   { value: "week", label: "Weekly" },
 ];
-
-function bucketLabel(value: string, bucket: Bucket) {
-  const date = new Date(value);
-  if (bucket === "hour") {
-    return new Intl.DateTimeFormat("en-IE", {
-      weekday: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(date);
-  }
-  if (bucket === "week") {
-    return `Week of ${new Intl.DateTimeFormat("en-IE", { day: "numeric", month: "short" }).format(date)}`;
-  }
-  return new Intl.DateTimeFormat("en-IE", { day: "numeric", month: "short" }).format(date);
-}
-
-function aggregateHistory(points: StoredDelayPoint[], hours: number, bucket: Bucket) {
-  const cutoff = hours === 0 ? 0 : Date.now() - hours * 60 * 60 * 1000;
-  const groups = new Map<string, StoredDelayPoint[]>();
-
-  for (const point of points) {
-    const date = new Date(point.bucket);
-    if (date.getTime() < cutoff) continue;
-    if (bucket === "day") date.setUTCHours(0, 0, 0, 0);
-    if (bucket === "week") {
-      date.setUTCHours(0, 0, 0, 0);
-      date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
-    }
-    const key = bucket === "hour" ? point.bucket : date.toISOString().slice(0, 19);
-    groups.set(key, [...(groups.get(key) ?? []), point]);
-  }
-
-  return [...groups.entries()].map(([groupBucket, values]) => {
-    const events = values.reduce((sum, value) => sum + value.eventCount, 0);
-    const weighted = (field: "avgLateMinutes" | "p95LateMinutes" | "onTimePct") =>
-      events === 0
-        ? 0
-        : values.reduce((sum, value) => sum + value[field] * value.eventCount, 0) / events;
-    return {
-      bucket: groupBucket,
-      label: bucketLabel(groupBucket, bucket),
-      avgLateMinutes: weighted("avgLateMinutes"),
-      p95LateMinutes: weighted("p95LateMinutes"),
-      maxLateMinutes: Math.max(...values.map((value) => value.maxLateMinutes)),
-      onTimePct: weighted("onTimePct"),
-      eventCount: events,
-    };
-  });
-}
 
 function kpiTone(minutes: number) {
   const tone = delayTone(minutes);

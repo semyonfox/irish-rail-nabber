@@ -265,11 +265,13 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
   const routeNeedle = routeSearch.trim().toLowerCase();
   const shownRoutes = useMemo(
     () =>
-      routes.filter((route) =>
-        `${routeLabel(route.routeShortName, route.routeId)} ${route.routeId} ${route.routeLongName ?? ""} ${route.operatorName ?? ""}`
-          .toLowerCase()
-          .includes(routeNeedle),
-      ),
+      routeNeedle
+        ? routes.filter((route) =>
+            `${routeLabel(route.routeShortName, route.routeId)} ${route.routeId} ${route.routeLongName ?? ""} ${route.operatorName ?? ""}`
+              .toLowerCase()
+              .includes(routeNeedle),
+          )
+        : routes,
     [routeNeedle, routes],
   );
   const liveVehicles = feedState.isLive ? vehicles : NO_VEHICLES;
@@ -285,15 +287,18 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
   const vehicleNeedle = vehicleSearch.trim().toLowerCase();
   const matchingVehicles = useMemo(
     () =>
-      liveVehicles.filter((vehicle) =>
-        [
-          busVehicleRoute(vehicle),
-          vehicle.headsign,
-          vehicle.routeLongName,
-          // the details sheet falls back to the id, so search must too
-          vehicle.vehicleLabel || vehicle.vehicleId,
-        ].some((value) => value?.toLowerCase().includes(vehicleNeedle)),
-      ),
+      vehicleNeedle
+        ? liveVehicles.filter((vehicle) => {
+            // the details sheet falls back to the id, so search must too
+            const label = vehicle.vehicleLabel || vehicle.vehicleId;
+            return (
+              busVehicleRoute(vehicle).toLowerCase().includes(vehicleNeedle) ||
+              (vehicle.headsign?.toLowerCase().includes(vehicleNeedle) ?? false) ||
+              (vehicle.routeLongName?.toLowerCase().includes(vehicleNeedle) ?? false) ||
+              (label?.toLowerCase().includes(vehicleNeedle) ?? false)
+            );
+          })
+        : liveVehicles,
     [liveVehicles, vehicleNeedle],
   );
 
