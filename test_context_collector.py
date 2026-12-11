@@ -1,8 +1,15 @@
+import asyncio
 import json
 import unittest
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 
+import aiohttp
+
 from context_collector import (
+    LIVE_TIMEOUT,
+    ContextCollector,
+    TiiUnavailable,
     parse_archive_header,
     parse_archive_row,
     parse_live_observations,
@@ -82,6 +89,156 @@ class TrafficParsingTests(unittest.TestCase):
         # a damaged row must fail the whole file, not quietly shrink the day
         with self.assertRaises(ValueError):
             parse_tii_daily_class(header + '"000000001012","x","2019","6","2","236"\n')
+
+
+class MemoryPool:
+    def __init__(self):
+        self.written = []
+
+    @asynccontextmanager
+    async def connection(self):
+        yield self
+
+    @asynccontextmanager
+    async def cursor(self):
+        yield self
+
+    async def executemany(self, _statement, rows):
+        self.written.extend(rows)
+
+    async def commit(self):
+        return None
+
+
+class Query:
+    def __init__(self, row):
+        self._row = row
+
+    async def fetchone(self):
+        return self._row
+
+
+class SitesPool:
+    def __init__(self, fresh):
+        self.fresh = fresh
+
+    @asynccontextmanager
+    async def connection(self):
+        yield self
+
+    async def execute(self, _statement, values=None):
+        return Query((self.fresh,))
+
+    async def commit(self):
+        return None
+
+
+class ContextRecoveryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_live_calls_use_a_short_timeout(self):
+        collector = ContextCollector(None, None)
+
+        class Session:
+            def __init__(self):
+                self.timeouts = []
+
+            def get(self, _url, timeout=None):
+                self.timeouts.append(timeout)
+                raise asyncio.TimeoutError()
+
+        collector.session = Session()
+        with self.assertRaises(asyncio.TimeoutError):
+            await collector._get_json("https://example.test/observations")
+        self.assertEqual(collector.session.timeouts[0].total, LIVE_TIMEOUT.total)
+        self.assertEqual(LIVE_TIMEOUT.total, 30)
+
+    async def test_one_station_timeout_does_not_drop_the_others(self):
+        pool = MemoryPool()
+        recorded = []
+
+        async def record(*args, **_kwargs):
+            recorded.append(args)
+
+        collector = ContextCollector(pool, record)
+
+        async def ready():
+            return None
+
+        collector.ensure_weather_stations = ready
+
+        async def get_json(url):
+            if "dublinairport" in url and url.endswith("/today"):
+                raise asyncio.TimeoutError()
+            return [{"date": "24-07-2026", "reportTime": "12:00", "temperature": "10"}]
+
+        collector._get_json = get_json
+        await collector.fetch_live_weather()
+        self.assertGreater(len(pool.written), 0)
+        self.assertEqual(recorded[-1][2], "partial")
+
+    async def test_warnings_outage_is_a_failed_fetch_and_does_not_raise(self):
+        recorded = []
+
+        async def record(*args, **_kwargs):
+            recorded.append(args)
+
+        collector = ContextCollector(None, record)
+
+        async def get_json(_url):
+            raise aiohttp.ClientError("met.ie refused")
+
+        collector._get_json = get_json
+        await collector.fetch_weather_warnings()
+        self.assertEqual(recorded[-1][:3], ("met/warnings", 0, "failed"))
+
+    async def test_tii_refusal_is_a_failed_fetch_and_does_not_raise(self):
+        recorded = []
+
+        async def record(*args, **_kwargs):
+            recorded.append(args)
+
+        collector = ContextCollector(SitesPool(False), record)
+
+        async def refused(*_args, **_kwargs):
+            raise TiiUnavailable("sites: HTTP 503")
+
+        collector._tii = refused
+        await collector.refresh_tii_sites()
+        self.assertEqual(recorded[-1][:3], ("tii/sites", 0, "failed"))
+
+    async def test_live_weather_skips_unchanged_observations_and_prunes_old_cache(self):
+        pool = MemoryPool()
+        recorded = []
+
+        async def record(*args, **_kwargs):
+            recorded.append(args)
+
+        collector = ContextCollector(pool, record)
+        collector._stations_ready = True
+        hour = "12:00"
+
+        async def get_json(url):
+            if url.endswith("/today"):
+                return [{"date": "24-07-2026", "reportTime": hour, "temperature": "10"}]
+            return [{"date": "23-07-2026", "reportTime": "12:00", "temperature": "9"}]
+
+        collector._get_json = get_json
+        await collector.fetch_live_weather()
+        first_written = len(pool.written)
+        self.assertEqual(first_written, 50)
+
+        await collector.fetch_live_weather()
+        self.assertEqual(len(pool.written), first_written)
+        self.assertEqual(recorded[-1][:3], ("met/observations", 0, "success"))
+
+        hour = "13:00"
+        await collector.fetch_live_weather()
+        self.assertEqual(len(pool.written), first_written + 25)
+        self.assertEqual(recorded[-1][:3], ("met/observations", 25, "success"))
+
+        old_key = (532, datetime(2026, 7, 1, 0, tzinfo=timezone.utc))
+        collector._prev_live_weather[old_key] = ()
+        await collector.fetch_live_weather()
+        self.assertNotIn(old_key, collector._prev_live_weather)
 
 
 if __name__ == "__main__":
