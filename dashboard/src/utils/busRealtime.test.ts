@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import { busFeedState, busSourceStatus, busUpdateAge } from "./busRealtime";
+import {
+  BUS_FEED_STALE_MS,
+  busFeedState,
+  busSourceStatus,
+  busUpdateAge,
+  sameBusRealtimeStatus,
+  soonestFeedExpiry,
+} from "./busRealtime";
 
 describe("bus realtime presentation", () => {
   test("distinguishes loading, live, static-only and stale feeds", () => {
@@ -60,5 +67,16 @@ describe("independent bus feed freshness", () => {
     expect(busUpdateAge("2026-09-12T11:00:00Z", now)).toBe("2d 1h ago");
     expect(busUpdateAge(null, now)).toBe("No successful update");
     expect(busUpdateAge("bad", now)).toBe("Time unavailable");
+  });
+
+  test("keeps an equivalent status object stable and names when the feed goes stale", () => {
+    const live = busSourceStatus(status, "tripUpdates", now);
+    const stillLive = busSourceStatus(status, "tripUpdates", now + 1_000);
+    const stale = busSourceStatus(status, "tripUpdates", now + BUS_FEED_STALE_MS);
+    expect(sameBusRealtimeStatus(live, stillLive)).toBe(true);
+    expect(sameBusRealtimeStatus(live, stale)).toBe(false);
+    expect(soonestFeedExpiry(status)).toBe(
+      Date.parse(status.vehiclesLastSuccessAt) + BUS_FEED_STALE_MS,
+    );
   });
 });

@@ -35,7 +35,7 @@
   "dashboard/nginx.conf": 2,
   "dashboard/scripts/build-rail-network.mjs": 1,
   "dashboard/src/App.tsx": 1,
-  "dashboard/src/auth/AuthProvider.tsx": 5,
+  "dashboard/src/auth/AuthProvider.tsx": 1,
   "dashboard/src/auth/AuthShell.tsx": 1,
   "dashboard/src/auth/clerkAppearance.ts": 2,
   "dashboard/src/auth/token.ts": 2,

@@ -1,17 +1,27 @@
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import LiveMapShell from "../components/LiveMapShell";
-import { useState } from "react";
-import TrainMap, { type MapRouteSelection, type MapStationSelection } from "../components/TrainMap";
+import type {
+  LiveTrain,
+  MapRouteSelection,
+  MapStationSelection,
+  RailStation,
+} from "../components/TrainMap";
 import NetworkStats from "../components/NetworkStats";
-import TrainDetail from "../components/TrainDetail";
-import StationDetail from "../components/StationDetail";
-import RouteDetail from "../components/RouteDetail";
 import { STATIONS } from "../graphql/queries";
 import { busUpdateAge as feedUpdateAge } from "../utils/busRealtime";
 import { useLiveRail } from "../utils/useLiveRail";
 import { usePollingQuery } from "../utils/usePollingQuery";
-import type { RailStation } from "../components/TrainMap";
 import RequestError from "../components/RequestError";
 import { Empty, SearchInput, Segmented } from "../components/ui";
+
+const TrainMap = lazy(() => import("../components/TrainMap"));
+const TrainDetail = lazy(() => import("../components/TrainDetail"));
+const StationDetail = lazy(() => import("../components/StationDetail"));
+const RouteDetail = lazy(() => import("../components/RouteDetail"));
+
+const NO_TRAINS: LiveTrain[] = [];
+const NO_STATIONS: RailStation[] = [];
+const NO_BOARD: { lateMinutes: number | null }[] = [];
 
 interface StationsData {
   stations: RailStation[];
@@ -39,9 +49,9 @@ export default function LiveMap() {
   const [{ data: stationsData, fetching: stationsFetching, error: stationsError }, retryStations] =
     usePollingQuery<StationsData>({ query: STATIONS });
 
-  const trains = liveData?.liveTrains ?? [];
-  const stations = stationsData?.stations ?? [];
-  const board = liveData?.countryBoard ?? [];
+  const trains = liveData?.liveTrains ?? NO_TRAINS;
+  const stations = stationsData?.stations ?? NO_STATIONS;
+  const board = liveData?.countryBoard ?? NO_BOARD;
   const feedStatus = liveData?.railFeedStatus;
   const staleFeeds = feedStatus?.filter((feed) => feed.stale) ?? [];
   const hasStaleFeed = staleFeeds.length > 0;
@@ -55,34 +65,50 @@ export default function LiveMap() {
           ? "Latest rail feed"
           : "Rail freshness unavailable";
 
-  const selectTrain = (trainCode: string) => {
-    const trainDate = trains.find((train) => train.trainCode === trainCode)?.trainDate ?? null;
-    setSelectedTrain({ trainCode, trainDate });
-    setSelectedStation(null);
-    setSelectedRoute(null);
-  };
+  const selectTrain = useCallback(
+    (trainCode: string) => {
+      const trainDate = trains.find((train) => train.trainCode === trainCode)?.trainDate ?? null;
+      setSelectedTrain({ trainCode, trainDate });
+      setSelectedStation(null);
+      setSelectedRoute(null);
+    },
+    [trains],
+  );
 
-  const selectStation = (station: MapStationSelection) => {
+  const selectStation = useCallback((station: MapStationSelection) => {
     setSelectedStation(station);
     setSelectedTrain(null);
     setSelectedRoute(null);
-  };
+  }, []);
 
-  const selectRoute = (route: MapRouteSelection) => {
+  const selectRoute = useCallback((route: MapRouteSelection) => {
     setSelectedRoute(route);
     setSelectedTrain(null);
     setSelectedStation(null);
-  };
+  }, []);
 
   const hasSheet = Boolean(selectedTrain || selectedStation || selectedRoute);
   const needle = search.trim().toLowerCase();
-  const filteredTrains = trains.filter((train) =>
-    [train.trainCode, train.direction, train.trainType].some((value) =>
-      value?.toLowerCase().includes(needle),
-    ),
+  const filteredTrains = useMemo(
+    () =>
+      needle
+        ? trains.filter(
+            (train) =>
+              train.trainCode.toLowerCase().includes(needle) ||
+              (train.direction?.toLowerCase().includes(needle) ?? false) ||
+              (train.trainType?.toLowerCase().includes(needle) ?? false),
+          )
+        : trains,
+    [needle, trains],
   );
-  const filteredStations = stations.filter((station) =>
-    `${station.stationDesc} ${station.stationCode}`.toLowerCase().includes(needle),
+  const filteredStations = useMemo(
+    () =>
+      needle
+        ? stations.filter((station) =>
+            `${station.stationDesc} ${station.stationCode}`.toLowerCase().includes(needle),
+          )
+        : stations,
+    [needle, stations],
   );
 
   return (
@@ -90,16 +116,26 @@ export default function LiveMap() {
       title="Live rail services"
       hasSheet={hasSheet}
       map={
-        <TrainMap
-          trains={trains}
-          stations={stations}
-          selectedTrainCode={selectedTrain?.trainCode}
-          selectedTrainDate={selectedTrain?.trainDate}
-          selectedStationCode={selectedStation?.stationCode}
-          onTrainClick={selectTrain}
-          onStationClick={selectStation}
-          onRouteClick={selectRoute}
-        />
+        <Suspense
+          fallback={
+            <div
+              className="train-map relative h-full w-full"
+              role="status"
+              aria-label="Loading the rail map"
+            />
+          }
+        >
+          <TrainMap
+            trains={trains}
+            stations={stations}
+            selectedTrainCode={selectedTrain?.trainCode}
+            selectedTrainDate={selectedTrain?.trainDate}
+            selectedStationCode={selectedStation?.stationCode}
+            onTrainClick={selectTrain}
+            onStationClick={selectStation}
+            onRouteClick={selectRoute}
+          />
+        </Suspense>
       }
       summary={
         <NetworkStats
@@ -227,24 +263,28 @@ export default function LiveMap() {
         </NetworkStats>
       }
     >
-      {selectedTrain && (
-        <TrainDetail
-          key={`${selectedTrain.trainCode}-${selectedTrain.trainDate}`}
-          trainCode={selectedTrain.trainCode}
-          trainDate={selectedTrain.trainDate}
-          onClose={() => setSelectedTrain(null)}
-        />
-      )}
-      {selectedStation && (
-        <StationDetail
-          key={selectedStation.stationCode}
-          station={selectedStation}
-          onClose={() => setSelectedStation(null)}
-        />
-      )}
-      {selectedRoute && (
-        <RouteDetail route={selectedRoute} onClose={() => setSelectedRoute(null)} />
-      )}
+      {hasSheet ? (
+        <Suspense fallback={null}>
+          {selectedTrain && (
+            <TrainDetail
+              key={`${selectedTrain.trainCode}-${selectedTrain.trainDate}`}
+              trainCode={selectedTrain.trainCode}
+              trainDate={selectedTrain.trainDate}
+              onClose={() => setSelectedTrain(null)}
+            />
+          )}
+          {selectedStation && (
+            <StationDetail
+              key={selectedStation.stationCode}
+              station={selectedStation}
+              onClose={() => setSelectedStation(null)}
+            />
+          )}
+          {selectedRoute && (
+            <RouteDetail route={selectedRoute} onClose={() => setSelectedRoute(null)} />
+          )}
+        </Suspense>
+      ) : null}
     </LiveMapShell>
   );
 }

@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   Bar,
   BarChart,
@@ -16,7 +17,6 @@ import { ChartLegend, Empty } from "./ui";
 
 interface HourlyDelay {
   hour: string;
-  stationCode: string | null;
   avgLateMinutes: number | null;
   maxLateMinutes: number | null;
   eventCount: number | null;
@@ -47,37 +47,39 @@ export default function DelayChart({ stationCode, hours = 24 }: Props) {
     pollInterval: 60000,
   });
 
+  const chartData = useMemo(() => {
+    const byHour = new Map<
+      string,
+      { weightedDelay: number; events: number; maxDelay: number | null }
+    >();
+    for (const d of data?.hourlyDelays ?? []) {
+      if (d.avgLateMinutes == null) continue;
+      const key = d.hour.slice(0, 13);
+      const eventCount = Math.max(d.eventCount ?? 1, 1);
+      const existing = byHour.get(key) || { weightedDelay: 0, events: 0, maxDelay: null };
+      existing.weightedDelay += d.avgLateMinutes * eventCount;
+      existing.events += eventCount;
+      if (d.maxLateMinutes != null) {
+        existing.maxDelay = Math.max(existing.maxDelay ?? d.maxLateMinutes, d.maxLateMinutes);
+      }
+      byHour.set(key, existing);
+    }
+
+    return Array.from(byHour.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([hour, { weightedDelay, events, maxDelay }]) => ({
+        hour,
+        label: hour.slice(11, 13) + ":00",
+        avgDelay: +(weightedDelay / events).toFixed(2),
+        maxDelay,
+        events,
+      }))
+      .slice(-hours);
+  }, [data?.hourlyDelays, hours]);
+
   if (fetching && !data) {
     return <Empty className="!min-h-64">Loading delay data…</Empty>;
   }
-
-  const byHour = new Map<
-    string,
-    { weightedDelay: number; events: number; maxDelay: number | null }
-  >();
-  for (const d of data?.hourlyDelays ?? []) {
-    if (d.avgLateMinutes == null) continue;
-    const key = d.hour.slice(0, 13);
-    const eventCount = Math.max(d.eventCount ?? 1, 1);
-    const existing = byHour.get(key) || { weightedDelay: 0, events: 0, maxDelay: null };
-    existing.weightedDelay += d.avgLateMinutes * eventCount;
-    existing.events += eventCount;
-    if (d.maxLateMinutes != null) {
-      existing.maxDelay = Math.max(existing.maxDelay ?? d.maxLateMinutes, d.maxLateMinutes);
-    }
-    byHour.set(key, existing);
-  }
-
-  const chartData = Array.from(byHour.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([hour, { weightedDelay, events, maxDelay }]) => ({
-      hour,
-      label: hour.slice(11, 13) + ":00",
-      avgDelay: +(weightedDelay / events).toFixed(2),
-      maxDelay,
-      events,
-    }))
-    .slice(-hours);
 
   if (chartData.length === 0) {
     return <Empty className="!min-h-64">No delay data available</Empty>;

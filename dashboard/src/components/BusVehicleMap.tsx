@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 
 import { busMotionPath, busMotionPosition } from "../utils/busMotion";
@@ -6,6 +6,7 @@ import { useTheme } from "../theme";
 import { busFeedState, type BusRealtimeStatus } from "../utils/busRealtime";
 import { busShapeCoordinates, busShapeRouteLabel, type BusRouteShape } from "../utils/busShapes";
 import {
+  busFleetDrawKey,
   busVehicleKey,
   busVehicleRoute,
   humanizeGtfsValue,
@@ -137,7 +138,7 @@ function vehiclePaint(palette: TransitMapPalette): maplibregl.CircleLayerSpecifi
   };
 }
 
-export default function BusVehicleMap({
+function BusVehicleMap({
   vehicles,
   routeShapes,
   realtimeStatus,
@@ -168,6 +169,8 @@ export default function BusVehicleMap({
   const previousVehiclesRef = useRef(new Map<string, BusVehicle>());
   const lastFitKeyRef = useRef<string | null>(null);
   const followedKeyRef = useRef<string | null>(null);
+  const fleetKeyRef = useRef("");
+  const frameRef = useRef(0);
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
 
@@ -186,6 +189,7 @@ export default function BusVehicleMap({
     () => new Set(bunches.flatMap((bunch) => bunch.tripIds)),
     [bunches],
   );
+  const sortedBunchedTripIds = useMemo(() => [...bunchedTripIds].sort(), [bunchedTripIds]);
   const selectedTripId = selectedVehicle?.tripId ?? null;
   const selectedBunch = useMemo(
     () =>
@@ -308,6 +312,8 @@ export default function BusVehicleMap({
 
   useEffect(() => {
     return () => {
+      cancelAnimationFrame(frameRef.current);
+      fleetKeyRef.current = "";
       mapRef.current?.remove();
       mapRef.current = null;
       setMapReady(false);
@@ -357,11 +363,15 @@ export default function BusVehicleMap({
     const fitKey = `${shapeMode}:${shapeFocusKey}:${shapeSignature}`;
     if (lastFitKeyRef.current === fitKey) return;
 
-    const coordinates = [...shapeCoordinates.values()].flat();
-    if (coordinates.length === 0) return;
+    let bounds: maplibregl.LngLatBounds | null = null;
+    for (const line of shapeCoordinates.values()) {
+      for (const coordinate of line) {
+        if (!bounds) bounds = new maplibregl.LngLatBounds(coordinate, coordinate);
+        else bounds.extend(coordinate);
+      }
+    }
+    if (!bounds) return;
     lastFitKeyRef.current = fitKey;
-    const bounds = new maplibregl.LngLatBounds(coordinates[0], coordinates[0]);
-    for (const coordinate of coordinates.slice(1)) bounds.extend(coordinate);
     mapRef.current.fitBounds(bounds, { padding: 48, maxZoom: 11, duration: motionMs() });
   }, [
     mapReady,
@@ -401,35 +411,28 @@ export default function BusVehicleMap({
 
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
+    const fleetKey = busFleetDrawKey(vehicles, selectedKey, selectedRouteId, sortedBunchedTripIds);
+    if (fleetKey === fleetKeyRef.current) return;
+    fleetKeyRef.current = fleetKey;
+    cancelAnimationFrame(frameRef.current);
 
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const paths = vehicles.map((vehicle) =>
-      reducedMotion.matches
-        ? null
-        : busMotionPath(
-            previousVehiclesRef.current.get(busVehicleKey(vehicle)),
-            vehicle,
-            vehicle.shapeId ? shapeCoordinates.get(vehicle.shapeId) : undefined,
-          ),
-    );
-    previousVehiclesRef.current = new Map(
-      vehicles.map((vehicle) => [busVehicleKey(vehicle), vehicle]),
-    );
-    let frame = 0;
-    const started = performance.now();
-    const animated = paths.some((path) => path != null);
-    const draw = (time: number) => {
-      if (!mapRef.current) return;
-      const fraction = reducedMotion.matches ? 1 : Math.min(1, (time - started) / 1_200);
-      const features = vehicles.map((vehicle, index) => {
-        const path = paths[index];
-        const coordinate: [number, number] = path
-          ? busMotionPosition(path, fraction)
-          : [vehicle.longitude, vehicle.latitude];
-        return pointFeature(coordinate, {
-          vehicleKey: busVehicleKey(vehicle),
+    const skipMotion =
+      document.hidden || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const entries = vehicles.map((vehicle) => {
+      const vehicleKey = busVehicleKey(vehicle);
+      return {
+        vehicle,
+        path: skipMotion
+          ? null
+          : busMotionPath(
+              previousVehiclesRef.current.get(vehicleKey),
+              vehicle,
+              vehicle.shapeId ? shapeCoordinates.get(vehicle.shapeId) : undefined,
+            ),
+        properties: {
+          vehicleKey,
           routeLabel: busVehicleRoute(vehicle),
-          selected: busVehicleKey(vehicle) === selectedKey,
+          selected: vehicleKey === selectedKey,
           dimmed: selectedRouteId != null && vehicle.routeId !== selectedRouteId,
           // only on the selected route, or every busy corridor glows
           bunched:
@@ -437,14 +440,38 @@ export default function BusVehicleMap({
             vehicle.routeId === selectedRouteId &&
             vehicle.tripId != null &&
             bunchedTripIds.has(vehicle.tripId),
-        });
+        },
+      };
+    });
+    const nextPrevious = new Map<string, BusVehicle>();
+    for (const { vehicle, properties } of entries) {
+      nextPrevious.set(properties.vehicleKey, vehicle);
+    }
+    previousVehiclesRef.current = nextPrevious;
+    const started = performance.now();
+    const animated = entries.some((entry) => entry.path != null);
+    const draw = (time: number) => {
+      if (!mapRef.current) return;
+      const fraction = skipMotion || document.hidden ? 1 : Math.min(1, (time - started) / 1_200);
+      const features = entries.map(({ vehicle, path, properties }) => {
+        const coordinate: [number, number] = path
+          ? busMotionPosition(path, fraction)
+          : [vehicle.longitude, vehicle.latitude];
+        return pointFeature(coordinate, properties);
       });
       setSourceData(mapRef.current, VEHICLE_SOURCE_ID, featureCollection(features));
-      if (animated && fraction < 1) frame = requestAnimationFrame(draw);
+      if (animated && fraction < 1) frameRef.current = requestAnimationFrame(draw);
     };
     draw(started);
-    return () => cancelAnimationFrame(frame);
-  }, [bunchedTripIds, mapReady, selectedKey, selectedRouteId, shapeCoordinates, vehicles]);
+  }, [
+    bunchedTripIds,
+    mapReady,
+    selectedKey,
+    selectedRouteId,
+    shapeCoordinates,
+    sortedBunchedTripIds,
+    vehicles,
+  ]);
 
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
@@ -464,7 +491,8 @@ export default function BusVehicleMap({
       [vehicles[0].longitude, vehicles[0].latitude],
       [vehicles[0].longitude, vehicles[0].latitude],
     );
-    for (const vehicle of vehicles.slice(1)) {
+    for (let index = 1; index < vehicles.length; index++) {
+      const vehicle = vehicles[index];
       bounds.extend([vehicle.longitude, vehicle.latitude]);
     }
     mapRef.current.fitBounds(bounds, { padding: 48, maxZoom: 10, duration: motionMs() });
@@ -497,7 +525,10 @@ export default function BusVehicleMap({
         [group[0].longitude, group[0].latitude],
         [group[0].longitude, group[0].latitude],
       );
-      for (const vehicle of group.slice(1)) bounds.extend([vehicle.longitude, vehicle.latitude]);
+      for (let index = 1; index < group.length; index++) {
+        const vehicle = group[index];
+        bounds.extend([vehicle.longitude, vehicle.latitude]);
+      }
       map.fitBounds(bounds, {
         padding: { top: 80, bottom: 80, left: left + 60, right: right + 60 },
         maxZoom: 16,
@@ -638,3 +669,5 @@ export default function BusVehicleMap({
     </div>
   );
 }
+
+export default memo(BusVehicleMap);
