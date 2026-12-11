@@ -415,6 +415,15 @@ _TIMESTAMP_RE = re.compile(
 
 
 
+def _parse_xml_root(xml_str: str) -> Tuple[ET.Element, str]:
+    """parse XML without copying the string and return (root, namespace_prefix)"""
+    root = ET.fromstring(xml_str)
+    tag = root.tag
+    if tag and tag[0] == "{":
+        return root, tag[: tag.index("}") + 1]
+    return root, ""
+
+
 def parse_xml(xml_str: str) -> ET.Element:
     """strip namespaces and parse XML"""
     xml_content = xml_str.replace("xmlns=", "xmlnamespace=")
@@ -506,6 +515,8 @@ def normalize_late_minutes(
         return None
     if abs(late) > 720:
         return None
+    if late >= -60:
+        return late
 
     scheduled = (
         _time_to_minutes(scheduled_arrival if scheduled_arrival != "00:00" else None)
@@ -515,7 +526,7 @@ def normalize_late_minutes(
     )
     expected = _time_to_minutes(expected_arrival) or _time_to_minutes(expected_departure)
 
-    if late < -60 and scheduled is not None and expected is not None and expected < scheduled:
+    if scheduled is not None and expected is not None and expected < scheduled:
         return None
 
     return late
@@ -535,11 +546,30 @@ def parse_hacon_datetime(val: str) -> Optional[datetime]:
     from "store exactly what the API sends" because the sentinel is unambiguous,
     unlike the 00:00 sentinel in other endpoints which collides with real
     midnight services.)"""
-    if not val or not val.strip():
+    if not val:
         return None
     val = val.strip()
-    if val.startswith("01/01/1900"):
+    if not val or val.startswith("01/01/1900"):
         return None
+    if (
+        len(val) == 19
+        and val[2] == "/"
+        and val[5] == "/"
+        and val[10] == " "
+        and val[13] == ":"
+        and val[16] == ":"
+    ):
+        try:
+            return datetime(
+                int(val[6:10]),
+                int(val[3:5]),
+                int(val[0:2]),
+                int(val[11:13]),
+                int(val[14:16]),
+                int(val[17:19]),
+            )
+        except ValueError:
+            return None
     try:
         return datetime.strptime(val, "%d/%m/%Y %H:%M:%S")
     except ValueError:
@@ -664,9 +694,10 @@ class IrishRailDaemon:
 
         self.prev_trains_hash: Optional[str] = None
         self.prev_train_hashes: Dict[str, Tuple[str, float]] = {}
-        self.prev_boards_hashes: Dict[str, str] = {}
-        self.prev_movement_hashes: Dict[tuple[str, str, str, int], str] = {}
-        self.prev_train_at_station_hashes: Dict[str, str] = {}
+        self.prev_boards_hashes: Dict[str, int] = {}
+        self.prev_movement_hashes: Dict[tuple[str, str, str, int], int] = {}
+        self.prev_movement_xml_hashes: Dict[tuple[str, str], int] = {}
+        self.prev_train_at_station_hashes: Dict[str, int] = {}
 
         self.prev_hacon_hash: Optional[str] = None
         self.prev_hacon_train_hashes: Dict[str, str] = {}
@@ -923,15 +954,19 @@ class IrishRailDaemon:
             return set()
 
         try:
-            root = parse_xml(xml)
+            root, ns = _parse_xml_root(xml)
+            code_tag = f"{ns}TrainCode"
+            codes = set()
             try:
-                return {
-                    extract_text(t, "TrainCode")
-                    for t in root
-                    if extract_text(t, "TrainCode")
-                }
+                for t in root:
+                    child = t.find(code_tag)
+                    if child is not None and child.text:
+                        code = child.text.strip()
+                        if code:
+                            codes.add(code)
             finally:
                 root.clear()
+            return codes
         except Exception as e:
             logger.debug(f"error fetching {train_type} trains: {e}")
             return set()
@@ -949,19 +984,28 @@ class IrishRailDaemon:
             return
 
         try:
-            root = parse_xml(xml)
+            root, ns = _parse_xml_root(xml)
+            t_code = f"{ns}StationCode"
+            t_lat = f"{ns}StationLatitude"
+            t_lon = f"{ns}StationLongitude"
+            t_id = f"{ns}StationId"
+            t_desc = f"{ns}StationDesc"
+            t_alias = f"{ns}StationAlias"
             station_rows = []
             try:
                 for station in root:
                     try:
-                        code = extract_text(station, "StationCode")
+                        fields = {
+                            c.tag: c.text.strip() for c in station if c.text is not None
+                        }
+                        code = fields.get(t_code)
                         if not code:
                             continue
-                        code = code.strip().upper()
+                        code = code.upper()
 
                         lat, lon = to_irish_coordinate_pair(
-                            extract_text(station, "StationLatitude", "0"),
-                            extract_text(station, "StationLongitude", "0"),
+                            fields.get(t_lat) or "0",
+                            fields.get(t_lon) or "0",
                         )
                         if lat is None or lon is None:
                             fallback = self.canonical_station_coords.get(code)
@@ -971,9 +1015,9 @@ class IrishRailDaemon:
                         station_rows.append(
                             (
                                 code,
-                                extract_text(station, "StationId"),
-                                extract_text(station, "StationDesc"),
-                                extract_text(station, "StationAlias"),
+                                fields.get(t_id, ""),
+                                fields.get(t_desc, ""),
+                                fields.get(t_alias, ""),
                                 lat,
                                 lon,
                             )
@@ -1061,15 +1105,19 @@ class IrishRailDaemon:
             return set()
 
         try:
-            root = parse_xml(xml)
+            root, ns = _parse_xml_root(xml)
+            code_tag = f"{ns}StationCode"
+            codes = set()
             try:
-                return {
-                    extract_text(s, "StationCode")
-                    for s in root
-                    if extract_text(s, "StationCode")
-                }
+                for s in root:
+                    child = s.find(code_tag)
+                    if child is not None and child.text:
+                        code = child.text.strip()
+                        if code:
+                            codes.add(code)
             finally:
                 root.clear()
+            return codes
         except Exception as e:
             logger.debug(f"error fetching {station_type} stations: {e}")
             return set()
@@ -1086,56 +1134,78 @@ class IrishRailDaemon:
             return
 
         try:
-            root = parse_xml(xml)
-            trains_data = []
-            raw_trains = []
+            content_hash = hash(xml)
+            root, ns = _parse_xml_root(xml)
+            if len(root):
+                await self._refresh_type_map()
+
+            t_code = f"{ns}TrainCode"
+            t_status = f"{ns}TrainStatus"
+            t_lat = f"{ns}TrainLatitude"
+            t_lon = f"{ns}TrainLongitude"
+            t_date = f"{ns}TrainDate"
+            t_dir = f"{ns}Direction"
+            t_msg = f"{ns}PublicMessage"
+            now_mono = time.monotonic()
+            rows_to_insert = []
+            pending_hashes: Dict[str, Tuple[int, float]] = {}
+            type_map = self._type_map
+            prev_hashes = self.prev_train_hashes
             try:
                 for train in root:
                     try:
-                        code = extract_text(train, "TrainCode")
+                        fields = {
+                            c.tag: c.text.strip() for c in train if c.text is not None
+                        }
+                        code = fields.get(t_code)
                         if not code:
                             continue
-                        lat_str = extract_text(train, "TrainLatitude", "0")
-                        lon_str = extract_text(train, "TrainLongitude", "0")
-                        trains_data.append(f"{code}:{lat_str}:{lon_str}")
-                        lat, lon = to_irish_coordinate_pair(lat_str, lon_str)
-                        raw_trains.append(
+                        status = fields.get(t_status, "")
+                        lat_str = fields.get(t_lat) or "0"
+                        lon_str = fields.get(t_lon) or "0"
+                        train_date = fields.get(t_date, "")
+                        direction = fields.get(t_dir, "")
+                        public_msg = fields.get(t_msg, "")
+                        train_type = type_map.get(code)
+                        fp = hash(
                             (
                                 code,
-                                extract_text(train, "TrainStatus"),
-                                lat,
-                                lon,
-                                extract_text(train, "TrainDate"),
-                                extract_text(train, "Direction"),
-                                extract_text(train, "PublicMessage"),
+                                status,
+                                lat_str,
+                                lon_str,
+                                train_date,
+                                direction,
+                                public_msg,
+                                train_type,
                             )
                         )
+                        previous = pending_hashes.get(code, prev_hashes.get(code))
+                        if (
+                            previous is not None
+                            and previous[0] == fp
+                            and (now_mono - previous[1])
+                            < TRAIN_SNAPSHOT_HEARTBEAT_SECONDS
+                        ):
+                            continue
+                        lat, lon = to_irish_coordinate_pair(lat_str, lon_str)
+                        rows_to_insert.append(
+                            (
+                                code,
+                                status,
+                                lat,
+                                lon,
+                                train_date,
+                                direction,
+                                public_msg,
+                                train_type,
+                            )
+                        )
+                        pending_hashes[code] = (fp, now_mono)
                     except Exception as e:
                         logger.debug(f"train parse error: {e}")
             finally:
                 root.clear()
             del root, xml
-
-            content_hash = stable_hash(*sorted(trains_data))
-            if raw_trains:
-                await self._refresh_type_map()
-
-            now_mono = time.monotonic()
-            rows_to_insert = []
-            pending_hashes: Dict[str, Tuple[str, float]] = {}
-            for item in raw_trains:
-                code = item[0]
-                values = (*item, self._type_map.get(code))
-                fp = stable_hash(*values)
-                previous = pending_hashes.get(code, self.prev_train_hashes.get(code))
-                if (
-                    previous is not None
-                    and previous[0] == fp
-                    and (now_mono - previous[1]) < TRAIN_SNAPSHOT_HEARTBEAT_SECONDS
-                ):
-                    continue
-                rows_to_insert.append(values)
-                pending_hashes[code] = (fp, now_mono)
 
             if rows_to_insert:
                 async with self.pool.connection() as conn:
@@ -1188,7 +1258,7 @@ class IrishRailDaemon:
 
         try:
             # whole-response dedup (cheap escape hatch — most polls hit this)
-            content_hash = stable_hash(xml)
+            content_hash = hash(xml)
             if content_hash == self.prev_hacon_hash:
                 duration = int((datetime.now() - start).total_seconds() * 1000)
                 await self.record_fetch(
@@ -1196,59 +1266,87 @@ class IrishRailDaemon:
                 )
                 return
 
-            root = parse_xml(xml)
+            root, ns = _parse_xml_root(xml)
+            t_code = f"{ns}TrainCode"
+            t_status = f"{ns}TrainStatus"
+            t_lat = f"{ns}TrainLatitude"
+            t_lon = f"{ns}TrainLongitude"
+            t_last_loc = f"{ns}LastLocation"
+            t_last_type = f"{ns}LastLocationType"
+            t_next_loc = f"{ns}NextLocation"
+            t_diff = f"{ns}Difference"
+            t_date = f"{ns}TrainDate"
+            t_dir = f"{ns}Direction"
+            t_origin = f"{ns}TrainOrigin"
+            t_dest = f"{ns}TrainDestination"
+            t_orig_time = f"{ns}TrainOriginTime"
+            t_dest_time = f"{ns}TrainDestinationTime"
+            t_sched_dep = f"{ns}ScheduledDeparture"
+            t_sched_arr = f"{ns}ScheduledArrival"
             rows_to_insert = []
-            pending_hashes: Dict[str, str] = {}
+            pending_hashes: Dict[str, int] = {}
+            prev_hashes = self.prev_hacon_train_hashes
             unchanged = 0
             try:
                 for train in root:
-                    code = extract_text(train, "TrainCode").strip()
+                    fields = {
+                        c.tag: c.text.strip() for c in train if c.text is not None
+                    }
+                    code = fields.get(t_code)
                     if not code:
                         continue
 
                     try:
-                        lat, lon = to_irish_coordinate_pair(
-                            extract_text(train, "TrainLatitude", "0"),
-                            extract_text(train, "TrainLongitude", "0"),
-                        )
+                        status = fields.get(t_status) or None
+                        lat_str = fields.get(t_lat) or None
+                        lon_str = fields.get(t_lon) or None
+                        last_loc = fields.get(t_last_loc) or None
+                        last_type = fields.get(t_last_type) or None
+                        next_loc = fields.get(t_next_loc) or None
+                        diff_str = fields.get(t_diff) or None
 
                         # per-train fingerprint over fields that actually move.
                         # status/direction barely change; lat/lon/lastloc/nextloc/
                         # lasttype/diff are the moveable ones.
-                        fp = stable_hash(
-                            extract_text(train, "TrainStatus"),
-                            extract_text(train, "TrainLatitude"),
-                            extract_text(train, "TrainLongitude"),
-                            extract_text(train, "LastLocation"),
-                            extract_text(train, "LastLocationType"),
-                            extract_text(train, "NextLocation"),
-                            extract_text(train, "Difference"),
+                        fp = hash(
+                            (
+                                status,
+                                lat_str,
+                                lon_str,
+                                last_loc,
+                                last_type,
+                                next_loc,
+                                diff_str,
+                            )
                         )
 
-                        previous = pending_hashes.get(
-                            code, self.prev_hacon_train_hashes.get(code)
-                        )
+                        previous = pending_hashes.get(code, prev_hashes.get(code))
                         if previous == fp:
                             unchanged += 1
                             continue
 
+                        lat, lon = to_irish_coordinate_pair(
+                            lat_str or "0",
+                            lon_str or "0",
+                        )
+
                         values = (
                             code,
-                            extract_text(train, "TrainStatus") or None,
+                            status,
                             lat,
                             lon,
-                            extract_text(train, "TrainDate") or None,
-                            extract_text(train, "Direction") or None,
-                            extract_text(train, "LastLocationType") or None,
-                            extract_text(train, "LastLocation") or None,
-                            extract_text(train, "NextLocation") or None,
-                            to_int_or_none(extract_text(train, "Difference")),
-                            extract_text(train, "TrainOrigin") or None,
-                            extract_text(train, "TrainDestination") or None,
-                            parse_hacon_datetime(extract_text(train, "TrainOriginTime")),
-                            parse_hacon_datetime(extract_text(train, "TrainDestinationTime")),
-                            parse_hacon_datetime(extract_text(train, "ScheduledDeparture")),
-                            parse_hacon_datetime(extract_text(train, "ScheduledArrival")),
+                            fields.get(t_date) or None,
+                            fields.get(t_dir) or None,
+                            last_type,
+                            last_loc,
+                            next_loc,
+                            to_int_or_none(diff_str) if diff_str else None,
+                            fields.get(t_origin) or None,
+                            fields.get(t_dest) or None,
+                            parse_hacon_datetime(fields.get(t_orig_time, "")),
+                            parse_hacon_datetime(fields.get(t_dest_time, "")),
+                            parse_hacon_datetime(fields.get(t_sched_dep, "")),
+                            parse_hacon_datetime(fields.get(t_sched_arr, "")),
                         )
                     except Exception as e:
                         logger.debug(f"hacon parse error for {code}: {e}")
@@ -1325,7 +1423,7 @@ class IrishRailDaemon:
         had_success = False
         total_records = 0
         write_error = None
-        parsed_batches: List[Tuple[str, str, List[tuple], Dict[str, str]]] = []
+        parsed_batches: List[Tuple[str, int, List[tuple], Dict[str, int]]] = []
 
         for idx, result in enumerate(board_results):
             board_results[idx] = None
@@ -1337,7 +1435,7 @@ class IrishRailDaemon:
             if not xml:
                 continue
 
-            content_hash = stable_hash(_TIMESTAMP_RE.sub("", xml))
+            content_hash = hash(_TIMESTAMP_RE.sub("", xml))
             if self.prev_boards_hashes.get(station_code) == content_hash:
                 had_success = True
                 continue
@@ -1360,18 +1458,7 @@ class IrishRailDaemon:
                 (station_code, content_hash, rows_to_insert, pending_hashes)
             )
 
-        if parsed_batches:
-            async with self.pool.connection() as conn:
-                for (
-                    station_code,
-                    content_hash,
-                    rows_to_insert,
-                    pending_hashes,
-                ) in parsed_batches:
-                    try:
-                        await _execute_batch(
-                            conn,
-                            """INSERT INTO station_events
+        station_insert_sql = """INSERT INTO station_events
                                (train_code, station_code, train_date,
                                 origin, destination, train_type, direction,
                                 status, scheduled_arrival, scheduled_departure,
@@ -1380,25 +1467,66 @@ class IrishRailDaemon:
                                 location_type, origin_time, destination_time,
                                 query_time, fetched_at)
                                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                                       %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())""",
-                            rows_to_insert,
-                        )
-                        await conn.commit()
-                    except Exception as e:
-                        logger.warning(f"board insert failed for {station_code}: {e}")
-                        write_error = write_error or f"{station_code}: {e}"
-                        if hasattr(conn, "rollback"):
-                            try:
-                                await conn.rollback()
-                            except Exception:
-                                pass
-                        continue
+                                       %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())"""
 
-                    self.prev_train_at_station_hashes.update(pending_hashes)
-                    self.prev_boards_hashes[station_code] = content_hash
-                    had_success = True
-                    changed_count += 1
-                    total_records += len(rows_to_insert)
+        if parsed_batches:
+            all_rows = [
+                row
+                for _, _, rows_to_insert, _ in parsed_batches
+                for row in rows_to_insert
+            ]
+            async with self.pool.connection() as conn:
+                combined_ok = False
+                try:
+                    await _execute_batch(conn, station_insert_sql, all_rows)
+                    await conn.commit()
+                    combined_ok = True
+                except Exception:
+                    if hasattr(conn, "rollback"):
+                        try:
+                            await conn.rollback()
+                        except Exception:
+                            pass
+
+                if combined_ok:
+                    for (
+                        station_code,
+                        content_hash,
+                        rows_to_insert,
+                        pending_hashes,
+                    ) in parsed_batches:
+                        self.prev_train_at_station_hashes.update(pending_hashes)
+                        self.prev_boards_hashes[station_code] = content_hash
+                        had_success = True
+                        changed_count += 1
+                        total_records += len(rows_to_insert)
+                else:
+                    for (
+                        station_code,
+                        content_hash,
+                        rows_to_insert,
+                        pending_hashes,
+                    ) in parsed_batches:
+                        try:
+                            await _execute_batch(
+                                conn, station_insert_sql, rows_to_insert
+                            )
+                            await conn.commit()
+                        except Exception as e:
+                            logger.warning(f"board insert failed for {station_code}: {e}")
+                            write_error = write_error or f"{station_code}: {e}"
+                            if hasattr(conn, "rollback"):
+                                try:
+                                    await conn.rollback()
+                                except Exception:
+                                    pass
+                            continue
+
+                        self.prev_train_at_station_hashes.update(pending_hashes)
+                        self.prev_boards_hashes[station_code] = content_hash
+                        had_success = True
+                        changed_count += 1
+                        total_records += len(rows_to_insert)
 
             _trim_cache(self.prev_train_at_station_hashes, MAX_HASH_CACHE_SIZE)
 
@@ -1426,78 +1554,94 @@ class IrishRailDaemon:
 
     def _parse_station_events(
         self, station_code: str, xml: str
-    ) -> Tuple[List[tuple], Dict[str, str]]:
+    ) -> Tuple[List[tuple], Dict[str, int]]:
         """parse station board XML into deduplicated row tuples and pending hashes"""
         if not xml:
             return [], {}
 
-        root = parse_xml(xml)
-        pending_hashes: Dict[str, str] = {}
+        root, ns = _parse_xml_root(xml)
+        t_code = f"{ns}Traincode"
+        t_date = f"{ns}Traindate"
+        t_sch_arr = f"{ns}Scharrival"
+        t_sch_dep = f"{ns}Schdepart"
+        t_exp_arr = f"{ns}Exparrival"
+        t_exp_dep = f"{ns}Expdepart"
+        t_late = f"{ns}Late"
+        t_status = f"{ns}Status"
+        t_last_loc = f"{ns}Lastlocation"
+        t_origin = f"{ns}Origin"
+        t_dest = f"{ns}Destination"
+        t_type = f"{ns}Traintype"
+        t_dir = f"{ns}Direction"
+        t_due = f"{ns}Duein"
+        t_loc_type = f"{ns}Locationtype"
+        t_orig_time = f"{ns}Origintime"
+        t_dest_time = f"{ns}Destinationtime"
+        t_query_time = f"{ns}Querytime"
+        pending_hashes: Dict[str, int] = {}
         rows_to_insert: List[tuple] = []
+        prev_hashes = self.prev_train_at_station_hashes
         try:
             for board in root:
                 try:
-                    train_code = extract_text(board, "Traincode")
+                    fields = {
+                        c.tag: c.text.strip() for c in board if c.text is not None
+                    }
+                    train_code = fields.get(t_code)
                     if not train_code:
                         continue
 
-                    train_code = train_code.strip()
-                    train_date = extract_text(board, "Traindate")
-                    query_time = extract_text(board, "Querytime")
-                    scheduled_arrival = to_time_or_none(
-                        extract_text(board, "Scharrival")
-                    )
-                    scheduled_departure = to_time_or_none(
-                        extract_text(board, "Schdepart")
-                    )
-                    expected_arrival = to_time_or_none(
-                        extract_text(board, "Exparrival")
-                    )
-                    expected_departure = to_time_or_none(
-                        extract_text(board, "Expdepart")
-                    )
+                    train_date = fields.get(t_date, "")
+                    scheduled_arrival = fields.get(t_sch_arr) or None
+                    scheduled_departure = fields.get(t_sch_dep) or None
+                    expected_arrival = fields.get(t_exp_arr) or None
+                    expected_departure = fields.get(t_exp_dep) or None
+                    late_str = fields.get(t_late)
                     late_minutes = normalize_late_minutes(
-                        to_int_or_none(extract_text(board, "Late")),
+                        to_int_or_none(late_str) if late_str else None,
                         scheduled_arrival,
                         scheduled_departure,
                         expected_arrival,
                         expected_departure,
                     )
+                    status = fields.get(t_status, "")
+                    last_location = fields.get(t_last_loc, "")
 
-                    fingerprint = stable_hash(
-                        extract_text(board, "Status"),
-                        late_minutes,
-                        extract_text(board, "Lastlocation"),
-                        expected_arrival,
-                        expected_departure,
+                    fingerprint = hash(
+                        (
+                            status,
+                            late_minutes,
+                            last_location,
+                            expected_arrival,
+                            expected_departure,
+                        )
                     )
                     cache_key = f"{train_code}:{station_code}:{train_date}"
-                    previous = pending_hashes.get(
-                        cache_key, self.prev_train_at_station_hashes.get(cache_key)
-                    )
+                    previous = pending_hashes.get(cache_key, prev_hashes.get(cache_key))
                     if previous == fingerprint:
                         continue
 
+                    due_str = fields.get(t_due)
                     values = (
                         train_code,
                         station_code,
                         train_date or None,
-                        extract_text(board, "Origin"),
-                        extract_text(board, "Destination"),
-                        extract_text(board, "Traintype"),
-                        extract_text(board, "Direction"),
-                        extract_text(board, "Status"),
+                        fields.get(t_origin, ""),
+                        fields.get(t_dest, ""),
+                        fields.get(t_type, ""),
+                        fields.get(t_dir, ""),
+                        status,
                         scheduled_arrival,
                         scheduled_departure,
                         expected_arrival,
                         expected_departure,
                         late_minutes,
-                        extract_text(board, "Lastlocation"),
-                        to_int_or_none(extract_text(board, "Duein")),
-                        extract_text(board, "Locationtype") or None,
-                        to_time_or_none(extract_text(board, "Origintime")),
-                        to_time_or_none(extract_text(board, "Destinationtime")),
-                        to_time_or_none(query_time),
+                        last_location,
+                        to_int_or_none(due_str) if due_str else None,
+                        fields.get(t_loc_type) or None,
+                        fields.get(t_orig_time) or None,
+                        fields.get(t_dest_time) or None,
+                        fields.get(t_query_time) or None,
                     )
                 except Exception as e:
                     logger.debug(f"board parse error for {station_code}: {e}")
@@ -1551,31 +1695,63 @@ class IrishRailDaemon:
             return
 
         try:
-            root = parse_xml(xml)
+            root, ns = _parse_xml_root(xml)
+            code_tag = f"{ns}TrainCode"
+            date_tag = f"{ns}TrainDate"
             train_targets: List[Tuple[str, str]] = []
             try:
                 for train in root:
-                    code = extract_text(train, "TrainCode")
-                    date = extract_text(train, "TrainDate")
-                    if code and date:
-                        train_targets.append((code, date))
+                    code_el = train.find(code_tag)
+                    date_el = train.find(date_tag)
+                    if (
+                        code_el is not None
+                        and code_el.text
+                        and date_el is not None
+                        and date_el.text
+                    ):
+                        code = code_el.text.strip()
+                        date = date_el.text.strip()
+                        if code and date:
+                            train_targets.append((code, date))
             finally:
                 root.clear()
             del root, xml
 
             semaphore = asyncio.Semaphore(MOVEMENT_FETCH_CONCURRENCY)
 
-            async def fetch_one(code: str, date: str) -> int:
+            async def fetch_one(
+                code: str, date: str
+            ) -> Optional[
+                Tuple[
+                    str,
+                    str,
+                    int,
+                    List[tuple],
+                    Dict[tuple[str, str, str, int], int],
+                ]
+            ]:
                 if self._shutdown.is_set() or self.upstream_paused(
                     "getTrainMovementsXML"
                 ):
-                    return 0
+                    return None
                 async with semaphore:
                     if self._shutdown.is_set() or self.upstream_paused(
                         "getTrainMovementsXML"
                     ):
-                        return 0
-                    return await self._fetch_train_movements(code, date)
+                        return None
+                    movement_xml = await self.fetch_api(
+                        "getTrainMovementsXML",
+                        {"TrainId": code, "TrainDate": date},
+                    )
+                    if not movement_xml:
+                        return None
+                    xml_hash = hash(movement_xml)
+                    if self.prev_movement_xml_hashes.get((code, date)) == xml_hash:
+                        return code, date, xml_hash, [], {}
+                    rows, pending = self._parse_train_movements(
+                        code, date, movement_xml
+                    )
+                    return code, date, xml_hash, rows, pending
 
             results = await asyncio.gather(
                 *(fetch_one(code, date) for code, date in train_targets),
@@ -1583,13 +1759,98 @@ class IrishRailDaemon:
             )
             total = 0
             skipped = 0
-            for result in results:
+            parsed_batches: List[
+                Tuple[
+                    str,
+                    str,
+                    int,
+                    List[tuple],
+                    Dict[tuple[str, str, str, int], int],
+                ]
+            ] = []
+            for idx, result in enumerate(results):
+                results[idx] = None
                 if isinstance(result, Exception):
                     logger.debug(f"movement fetch error: {result}")
-                elif result == -1:
+                elif result is None:
+                    continue
+                elif not result[3]:
+                    self.prev_movement_xml_hashes[(result[0], result[1])] = result[2]
                     skipped += 1
-                elif result > 0:
-                    total += result
+                else:
+                    parsed_batches.append(result)
+
+            movement_insert_sql = """INSERT INTO train_movements
+                           (train_code, train_date, location_code,
+                            location_full_name, location_order,
+                            location_type, train_origin, train_destination,
+                            scheduled_arrival, scheduled_departure,
+                            expected_arrival, expected_departure,
+                            actual_arrival, actual_departure,
+                            auto_arrival, auto_departure,
+                            stop_type, fetched_at)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                                   %s, %s, %s, %s, %s, %s, %s, NOW())"""
+
+            if parsed_batches:
+                all_rows = [
+                    row
+                    for _, _, _, rows_to_insert, _ in parsed_batches
+                    for row in rows_to_insert
+                ]
+                async with self.pool.connection() as conn:
+                    combined_ok = False
+                    try:
+                        await _execute_batch(conn, movement_insert_sql, all_rows)
+                        await conn.commit()
+                        combined_ok = True
+                    except Exception:
+                        if hasattr(conn, "rollback"):
+                            try:
+                                await conn.rollback()
+                            except Exception:
+                                pass
+
+                    if combined_ok:
+                        for (
+                            code,
+                            date,
+                            xml_hash,
+                            rows_to_insert,
+                            pending_hashes,
+                        ) in parsed_batches:
+                            self.prev_movement_hashes.update(pending_hashes)
+                            self.prev_movement_xml_hashes[(code, date)] = xml_hash
+                            total += len(rows_to_insert)
+                    else:
+                        for (
+                            code,
+                            date,
+                            xml_hash,
+                            rows_to_insert,
+                            pending_hashes,
+                        ) in parsed_batches:
+                            try:
+                                await _execute_batch(
+                                    conn, movement_insert_sql, rows_to_insert
+                                )
+                                await conn.commit()
+                            except Exception as e:
+                                logger.error(
+                                    f"train movements fetch failed for {code}: {e}"
+                                )
+                                if hasattr(conn, "rollback"):
+                                    try:
+                                        await conn.rollback()
+                                    except Exception:
+                                        pass
+                                continue
+                            self.prev_movement_hashes.update(pending_hashes)
+                            self.prev_movement_xml_hashes[(code, date)] = xml_hash
+                            total += len(rows_to_insert)
+
+                _trim_cache(self.prev_movement_hashes, MAX_HASH_CACHE_SIZE)
+                _trim_cache(self.prev_movement_xml_hashes, MAX_HASH_CACHE_SIZE)
 
             duration = int((datetime.now() - start).total_seconds() * 1000)
             await self.record_fetch(
@@ -1602,6 +1863,86 @@ class IrishRailDaemon:
         except Exception as e:
             logger.error(f"all movements fetch failed: {e}")
             await self.record_fetch("getTrainMovementsXML", 0, "failed", str(e))
+
+    def _parse_train_movements(
+        self, train_code: str, train_date: str, xml: str
+    ) -> Tuple[List[tuple], Dict[tuple[str, str, str, int], int]]:
+        """parse movement XML into deduplicated stop rows and pending hashes"""
+        root, ns = _parse_xml_root(xml)
+        t_code = f"{ns}TrainCode"
+        t_date = f"{ns}TrainDate"
+        t_loc_code = f"{ns}LocationCode"
+        t_loc_name = f"{ns}LocationFullName"
+        t_order = f"{ns}LocationOrder"
+        t_loc_type = f"{ns}LocationType"
+        t_origin = f"{ns}TrainOrigin"
+        t_dest = f"{ns}TrainDestination"
+        t_sch_arr = f"{ns}ScheduledArrival"
+        t_sch_dep = f"{ns}ScheduledDeparture"
+        t_exp_arr = f"{ns}ExpectedArrival"
+        t_exp_dep = f"{ns}ExpectedDeparture"
+        t_arr = f"{ns}Arrival"
+        t_dep = f"{ns}Departure"
+        t_auto_arr = f"{ns}AutoArrival"
+        t_auto_dep = f"{ns}AutoDepart"
+        t_stop_type = f"{ns}StopType"
+        pending_hashes: Dict[tuple[str, str, str, int], int] = {}
+        rows_to_insert: List[tuple] = []
+        prev_hashes = self.prev_movement_hashes
+        default_date = train_date.strip()
+        try:
+            for movement in root:
+                try:
+                    fields = {
+                        c.tag: c.text.strip() for c in movement if c.text is not None
+                    }
+                    code = fields.get(t_code)
+                    if not code:
+                        continue
+
+                    location_code = fields.get(t_loc_code, "").upper()
+                    stop_type = fields.get(t_stop_type) or None
+                    if stop_type == "-":
+                        stop_type = None
+                    row_date = fields.get(t_date) or default_date
+                    location_order = int(fields.get(t_order) or "0")
+
+                    values = (
+                        code,
+                        row_date,
+                        location_code,
+                        fields.get(t_loc_name) or None,
+                        location_order,
+                        fields.get(t_loc_type, ""),
+                        fields.get(t_origin, ""),
+                        fields.get(t_dest, ""),
+                        fields.get(t_sch_arr) or None,
+                        fields.get(t_sch_dep) or None,
+                        fields.get(t_exp_arr) or None,
+                        fields.get(t_exp_dep) or None,
+                        fields.get(t_arr) or None,
+                        fields.get(t_dep) or None,
+                        fields.get(t_auto_arr) == "1",
+                        fields.get(t_auto_dep) == "1",
+                        stop_type,
+                    )
+                except (ValueError, TypeError) as error:
+                    logger.warning("invalid movement for %s: %s", train_code, error)
+                    continue
+
+                # LocationOrder distinguishes repeated visits to the same station.
+                cache_key = (code, row_date, location_code, location_order)
+                fingerprint = hash(values)
+                previous = pending_hashes.get(
+                    cache_key, prev_hashes.get(cache_key)
+                )
+                if previous == fingerprint:
+                    continue
+                rows_to_insert.append(values)
+                pending_hashes[cache_key] = fingerprint
+        finally:
+            root.clear()
+        return rows_to_insert, pending_hashes
 
     async def _fetch_train_movements(self, train_code: str, train_date: str) -> int:
         """get all stops for a single train's complete journey.
@@ -1616,69 +1957,18 @@ class IrishRailDaemon:
             return 0
 
         try:
-            root = parse_xml(xml)
-            pending_hashes: Dict[tuple[str, str, str, int], str] = {}
-            rows_to_insert: List[tuple] = []
-            try:
-                for movement in root:
-                    try:
-                        code = extract_text(movement, "TrainCode").strip()
-                        if not code:
-                            continue
+            xml_key = (train_code, train_date)
+            xml_hash = hash(xml)
+            if self.prev_movement_xml_hashes.get(xml_key) == xml_hash:
+                return -1
 
-                        location_code = extract_text(movement, "LocationCode").strip().upper()
-                        stop_type = extract_text(movement, "StopType") or None
-                        if stop_type == "-":
-                            stop_type = None
-
-                        values = (
-                            code,
-                            (extract_text(movement, "TrainDate") or train_date).strip(),
-                            location_code,
-                            extract_text(movement, "LocationFullName") or None,
-                            int(
-                                extract_text(movement, "LocationOrder", "0") or "0"
-                            ),
-                            extract_text(movement, "LocationType"),
-                            extract_text(movement, "TrainOrigin"),
-                            extract_text(movement, "TrainDestination"),
-                            to_time_or_none(
-                                extract_text(movement, "ScheduledArrival")
-                            ),
-                            to_time_or_none(
-                                extract_text(movement, "ScheduledDeparture")
-                            ),
-                            to_time_or_none(
-                                extract_text(movement, "ExpectedArrival")
-                            ),
-                            to_time_or_none(
-                                extract_text(movement, "ExpectedDeparture")
-                            ),
-                            to_time_or_none(extract_text(movement, "Arrival")),
-                            to_time_or_none(extract_text(movement, "Departure")),
-                            to_bool(extract_text(movement, "AutoArrival")),
-                            to_bool(extract_text(movement, "AutoDepart")),
-                            stop_type,
-                        )
-                    except (ValueError, TypeError) as error:
-                        logger.warning("invalid movement for %s: %s", train_code, error)
-                        continue
-
-                    # LocationOrder distinguishes repeated visits to the same station.
-                    cache_key = (code, values[1], location_code, values[4])
-                    fingerprint = stable_hash(*values)
-                    previous = pending_hashes.get(
-                        cache_key, self.prev_movement_hashes.get(cache_key)
-                    )
-                    if previous == fingerprint:
-                        continue
-                    rows_to_insert.append(values)
-                    pending_hashes[cache_key] = fingerprint
-            finally:
-                root.clear()
-            del root, xml
+            rows_to_insert, pending_hashes = self._parse_train_movements(
+                train_code, train_date, xml
+            )
+            del xml
 
             if not rows_to_insert:
+                self.prev_movement_xml_hashes[xml_key] = xml_hash
                 return -1
 
             async with self.pool.connection() as conn:
@@ -1700,7 +1990,9 @@ class IrishRailDaemon:
                 await conn.commit()
 
             self.prev_movement_hashes.update(pending_hashes)
+            self.prev_movement_xml_hashes[xml_key] = xml_hash
             _trim_cache(self.prev_movement_hashes, MAX_HASH_CACHE_SIZE)
+            _trim_cache(self.prev_movement_xml_hashes, MAX_HASH_CACHE_SIZE)
             return len(rows_to_insert)
 
         except Exception as e:
@@ -1716,26 +2008,44 @@ class IrishRailDaemon:
             return
 
         try:
-            root = parse_xml(xml)
+            root, ns = _parse_xml_root(xml)
+            code_tag = f"{ns}TrainCode"
+            date_tag = f"{ns}TrainDate"
             active_keys = set()
+            active_codes = set()
             try:
                 for train in root:
-                    code = extract_text(train, "TrainCode")
-                    date = extract_text(train, "TrainDate")
-                    if code and date:
-                        active_keys.add(f"{code.strip()}:{date.strip()}")
+                    code_el = train.find(code_tag)
+                    date_el = train.find(date_tag)
+                    if (
+                        code_el is not None
+                        and code_el.text
+                        and date_el is not None
+                        and date_el.text
+                    ):
+                        code = code_el.text.strip()
+                        date = date_el.text.strip()
+                        if code and date:
+                            active_keys.add((code, date))
+                            active_codes.add(code)
             finally:
                 root.clear()
             del root, xml
 
-            stale_keys = {
+            stale_keys = [
                 key for key in self.prev_movement_hashes
-                if f"{key[0]}:{key[1]}" not in active_keys
-            }
+                if (key[0], key[1]) not in active_keys
+            ]
             for key in stale_keys:
                 del self.prev_movement_hashes[key]
 
-            active_codes = {key.split(":", 1)[0] for key in active_keys}
+            stale_xml_keys = [
+                key for key in self.prev_movement_xml_hashes
+                if key not in active_keys
+            ]
+            for key in stale_xml_keys:
+                del self.prev_movement_xml_hashes[key]
+
             stale_hacon = set(self.prev_hacon_train_hashes.keys()) - active_codes
             for code in stale_hacon:
                 del self.prev_hacon_train_hashes[code]
@@ -1749,16 +2059,17 @@ class IrishRailDaemon:
                 for code in set(self.prev_boards_hashes.keys()) - active_stations:
                     del self.prev_boards_hashes[code]
 
-            stale_train_station_keys = set()
-            for key in self.prev_train_at_station_hashes.keys():
+            stale_train_station_keys = []
+            for key in self.prev_train_at_station_hashes:
                 parts = key.split(":", 2)
-                if len(parts) != 3 or f"{parts[0]}:{parts[2]}" not in active_keys:
-                    stale_train_station_keys.add(key)
+                if len(parts) != 3 or (parts[0], parts[2]) not in active_keys:
+                    stale_train_station_keys.append(key)
 
             for key in stale_train_station_keys:
                 del self.prev_train_at_station_hashes[key]
 
             _trim_cache(self.prev_movement_hashes, MAX_HASH_CACHE_SIZE)
+            _trim_cache(self.prev_movement_xml_hashes, MAX_HASH_CACHE_SIZE)
             _trim_cache(self.prev_train_at_station_hashes, MAX_HASH_CACHE_SIZE)
             _trim_cache(self.prev_hacon_train_hashes, MAX_HASH_CACHE_SIZE)
             _trim_cache(self.prev_train_hashes, MAX_HASH_CACHE_SIZE)

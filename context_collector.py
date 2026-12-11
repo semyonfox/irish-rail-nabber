@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import functools
 import io
 import json
 import logging
@@ -66,7 +67,7 @@ WEATHER_FETCH_CONCURRENCY = 6
 MAX_WEATHER_CACHE_SIZE = 5_000
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class WeatherStation:
     station_id: int
     slug: str
@@ -108,13 +109,42 @@ WEATHER_STATIONS = (
 
 
 
+_ARCHIVE_MONTHS = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
+
+
 def _number(value: object) -> Optional[float]:
     """Met Éireann pads numbers with spaces and uses '-', blanks or -99 for
     missing. -99 is out of range for every field the live feed reports"""
-    if value is None or isinstance(value, bool):
+    if value is None:
+        return None
+    val_type = type(value)
+    if val_type is str:
+        text = value.strip()
+        if not text or text == "-" or text == "-99":
+            return None
+        try:
+            return float(text)
+        except ValueError:
+            return None
+    if val_type is float or val_type is int:
+        return None if value == -99 else float(value)
+    if isinstance(value, bool):
         return None
     text = str(value).strip()
-    if not text or text.lower() in {"-", "n/a", "-99"}:
+    if not text or text == "-" or text == "-99":
         return None
     try:
         return float(text)
@@ -122,32 +152,83 @@ def _number(value: object) -> Optional[float]:
         return None
 
 
+@functools.lru_cache(maxsize=256)
+def _parse_live_timestamp_cached(date_val: str, time_val: str) -> Optional[datetime]:
+    if (
+        len(date_val) == 10
+        and date_val[2] == "-"
+        and date_val[5] == "-"
+        and len(time_val) == 5
+        and time_val[2] == ":"
+    ):
+        try:
+            local = datetime(
+                int(date_val[6:10]),
+                int(date_val[3:5]),
+                int(date_val[0:2]),
+                int(time_val[0:2]),
+                int(time_val[3:5]),
+                tzinfo=DUBLIN,
+            )
+            return local.astimezone(timezone.utc)
+        except ValueError:
+            return None
+    try:
+        local = datetime.strptime(
+            f"{date_val} {time_val}", "%d-%m-%Y %H:%M"
+        ).replace(tzinfo=DUBLIN)
+        return local.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
 def parse_live_observations(station_id: int, payload: object) -> list[tuple]:
     """rows from prodapi /observations/<slug>/<day>. reportTime is Irish local time"""
+    if not isinstance(payload, list):
+        return []
     rows = []
-    for item in payload if isinstance(payload, list) else []:
-        if not isinstance(item, Mapping):
+    append = rows.append
+    num = _number
+    parse_ts = _parse_live_timestamp_cached
+    for item in payload:
+        if type(item) is not dict and not isinstance(item, Mapping):
             continue
-        try:
-            local = datetime.strptime(
-                f"{item.get('date')} {item.get('reportTime')}", "%d-%m-%Y %H:%M"
-            ).replace(tzinfo=DUBLIN)
-        except (TypeError, ValueError):
+        get = item.get
+        date_val = get("date")
+        time_val = get("reportTime")
+        if type(date_val) is str and type(time_val) is str:
+            observed = parse_ts(date_val, time_val)
+        else:
+            try:
+                observed = (
+                    datetime.strptime(f"{date_val} {time_val}", "%d-%m-%Y %H:%M")
+                    .replace(tzinfo=DUBLIN)
+                    .astimezone(timezone.utc)
+                )
+            except (TypeError, ValueError):
+                observed = None
+        if observed is None:
             continue
-        description = str(item.get("weatherDescription") or "").strip()
-        if description.lower() in {"", "n/a"}:
+        raw_desc = get("weatherDescription")
+        if raw_desc:
+            description = (
+                raw_desc.strip() if type(raw_desc) is str else str(raw_desc).strip()
+            )
+            if not description or (len(description) == 3 and description.lower() == "n/a"):
+                description = None
+        else:
             description = None
-        rows.append(
+        append(
             (
                 station_id,
-                local.astimezone(timezone.utc),
-                _number(item.get("temperature")),
-                _number(item.get("rainfall")),
-                _number(item.get("windSpeed")),
-                _number(item.get("windGust")),
-                _number(item.get("windDirection")),
-                _number(item.get("humidity")),
-                _number(item.get("pressure")),
+                observed,
+                num(get("temperature")),
+                num(get("rainfall")),
+                num(get("windSpeed")),
+                num(get("windGust")),
+                num(get("windDirection")),
+                num(get("humidity")),
+                num(get("pressure")),
                 None,
                 description,
                 "live",
@@ -171,30 +252,79 @@ def parse_archive_header(line: str) -> Optional[list[str]]:
     ]
 
 
-def parse_archive_row(station_id: int, header: list[str], line: str) -> Optional[tuple]:
-    """one clidata hourly row. dates are UTC like 01-nov-2026 00:00"""
-    values = line.rstrip("\r\n").split(",")
-    if len(values) != len(header):
-        return None
-    row = dict(zip(header, values))
+def _parse_archive_timestamp(text: str) -> Optional[datetime]:
+    if (
+        len(text) == 17
+        and text[2] == "-"
+        and text[6] == "-"
+        and text[11] == " "
+        and text[14] == ":"
+    ):
+        month = _ARCHIVE_MONTHS.get(text[3:6].lower())
+        if month is not None:
+            try:
+                return datetime(
+                    int(text[7:11]),
+                    month,
+                    int(text[0:2]),
+                    int(text[12:14]),
+                    int(text[15:17]),
+                    tzinfo=timezone.utc,
+                )
+            except ValueError:
+                return None
     try:
-        observed = datetime.strptime(row["date"], "%d-%b-%Y %H:%M").replace(tzinfo=timezone.utc)
+        return datetime.strptime(text, "%d-%b-%Y %H:%M").replace(tzinfo=timezone.utc)
     except ValueError:
+        return None
+
+
+def _archive_column_indices(header: list[str]) -> tuple[int, int, Optional[int], Optional[int], Optional[int], Optional[int], Optional[int], Optional[int], Optional[int]]:
+    pos = {name: idx for idx, name in enumerate(header)}
+    return (
+        len(header),
+        pos["date"],
+        pos.get("temp"),
+        pos.get("rain"),
+        pos.get("wdsp"),
+        pos.get("wddir"),
+        pos.get("rhum"),
+        pos.get("msl"),
+        pos.get("vis"),
+    )
+
+
+def _parse_archive_row_indexed(
+    station_id: int,
+    indices: tuple[int, int, Optional[int], Optional[int], Optional[int], Optional[int], Optional[int], Optional[int], Optional[int]],
+    line: str,
+) -> Optional[tuple]:
+    values = line.rstrip("\r\n").split(",")
+    expected_len, i_date, i_temp, i_rain, i_wdsp, i_wddir, i_rhum, i_msl, i_vis = indices
+    if len(values) != expected_len:
+        return None
+    observed = _parse_archive_timestamp(values[i_date])
+    if observed is None:
         return None
     return (
         station_id,
         observed,
-        _number(row.get("temp")),
-        _number(row.get("rain")),
-        _number(row.get("wdsp")),
+        _number(values[i_temp]) if i_temp is not None else None,
+        _number(values[i_rain]) if i_rain is not None else None,
+        _number(values[i_wdsp]) if i_wdsp is not None else None,
         None,
-        _number(row.get("wddir")),
-        _number(row.get("rhum")),
-        _number(row.get("msl")),
-        _number(row.get("vis")),
+        _number(values[i_wddir]) if i_wddir is not None else None,
+        _number(values[i_rhum]) if i_rhum is not None else None,
+        _number(values[i_msl]) if i_msl is not None else None,
+        _number(values[i_vis]) if i_vis is not None else None,
         None,
         "archive",
     )
+
+
+def parse_archive_row(station_id: int, header: list[str], line: str) -> Optional[tuple]:
+    """one clidata hourly row. dates are UTC like 01-nov-2026 00:00"""
+    return _parse_archive_row_indexed(station_id, _archive_column_indices(header), line)
 
 
 def parse_tii_sites(payload: object) -> list[tuple]:
@@ -371,6 +501,7 @@ class ContextCollector:
         # set by a refusal, honoured by every task until it passes
         self._tii_blocked_until = 0.0
         self._prev_live_weather: dict[tuple[int, datetime], tuple] = {}
+        self._newest_live_weather: Optional[datetime] = None
 
     async def open(self) -> None:
         connector = aiohttp.TCPConnector(
@@ -492,9 +623,12 @@ class ContextCollector:
                 await conn.commit()
 
         self._prev_live_weather.update(pending_cache)
-        if self._prev_live_weather:
-            newest_obs = max(key[1] for key in self._prev_live_weather)
-            cutoff = newest_obs - timedelta(hours=72)
+        if pending_cache:
+            batch_newest = max(key[1] for key in pending_cache)
+            if self._newest_live_weather is None or batch_newest > self._newest_live_weather:
+                self._newest_live_weather = batch_newest
+        if self._prev_live_weather and self._newest_live_weather is not None:
+            cutoff = self._newest_live_weather - timedelta(hours=72)
             stale_keys = [key for key in self._prev_live_weather if key[1] < cutoff]
             for key in stale_keys:
                 del self._prev_live_weather[key]
@@ -546,14 +680,17 @@ class ContextCollector:
                 if resp.status != 304:
                     resp.raise_for_status()
                     header: Optional[list[str]] = None
+                    header_indices = None
                     batch: list[tuple] = []
                     newest_seen: Optional[datetime] = None
                     async for raw in resp.content:
                         line = raw.decode("latin-1")
                         if header is None:
                             header = parse_archive_header(line)
+                            if header is not None:
+                                header_indices = _archive_column_indices(header)
                             continue
-                        row = parse_archive_row(station_id, header, line)
+                        row = _parse_archive_row_indexed(station_id, header_indices, line)
                         if row is None:
                             continue
                         newest_seen = row[1] if newest_seen is None else max(newest_seen, row[1])

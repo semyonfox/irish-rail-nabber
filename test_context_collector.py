@@ -41,6 +41,25 @@ class WeatherParsingTests(unittest.TestCase):
         self.assertIsNone(row[7])
         self.assertIsNone(row[10])
 
+    def test_live_numeric_fields_and_invalid_dates(self) -> None:
+        numeric = {
+            "date": "25-11-2026",
+            "reportTime": "04:00",
+            "temperature": 11,
+            "rainfall": 0.5,
+            "windSpeed": -99,
+            "humidity": True,
+            "weatherDescription": "Fair",
+        }
+        (row,) = parse_live_observations(
+            532, [numeric, {"date": "99-99-2026", "reportTime": "04:00"}]
+        )
+        self.assertEqual(row[2], 11.0)
+        self.assertEqual(row[3], 0.5)
+        self.assertIsNone(row[4])
+        self.assertIsNone(row[7])
+        self.assertEqual(row[10], "Fair")
+
     def test_archive_columns_follow_the_header_not_a_fixed_order(self) -> None:
         header = parse_archive_header(
             "date,ind,rain,ind,temp,ind,wetb,dewpt,vappr,rhum,msl,ind,wdsp,ind,wddir,ww,w,sun,vis,clht,clamt\n"

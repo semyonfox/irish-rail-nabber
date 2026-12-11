@@ -3,6 +3,7 @@ import asyncio
 import time
 import unittest
 from contextlib import asynccontextmanager
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -14,6 +15,8 @@ from daemon import (
     IrishRailDaemon,
     _trim_cache,
     classify_service_alert,
+    normalize_late_minutes,
+    parse_hacon_datetime,
     parse_service_alert,
 )
 
@@ -270,6 +273,96 @@ class EfficiencyAndBoundsTests(unittest.IsolatedAsyncioTestCase):
         pool = BatchingPool()
         daemon.pool = pool
         await daemon.refresh_delay_history_rollups()
+        self.assertEqual(pool.commits, 1)
+
+    def test_parse_hacon_datetime_and_normalize_late_minutes(self):
+        self.assertEqual(
+            parse_hacon_datetime("11/12/2026 10:42:05"),
+            datetime(2026, 12, 11, 10, 42, 5),
+        )
+        self.assertEqual(
+            parse_hacon_datetime("1/2/2026 9:05:00"),
+            datetime(2026, 2, 1, 9, 5, 0),
+        )
+        self.assertIsNone(parse_hacon_datetime("01/01/1900 00:00:00"))
+        self.assertIsNone(parse_hacon_datetime("not-a-date"))
+        self.assertEqual(normalize_late_minutes(-5, "10:00", "10:01", "09:55", "09:56"), -5)
+        self.assertIsNone(normalize_late_minutes(-900, "23:55", "23:56", "00:05", "00:06"))
+        self.assertIsNone(normalize_late_minutes(-120, "23:55", "23:56", "21:55", "21:56"))
+
+    async def test_station_boards_combine_commits_and_isolate_failures(self):
+        class PartialFailPool(BatchingPool):
+            def __init__(self):
+                super().__init__()
+                self.rollbacks = 0
+
+            async def executemany(self, statement, rows):
+                row_list = list(rows)
+                if any(row[1] == "BAD" for row in row_list):
+                    raise RuntimeError("bad station")
+                self.batches.append((statement, row_list))
+
+            async def rollback(self):
+                self.rollbacks += 1
+
+        daemon = IrishRailDaemon("unused")
+        pool = PartialFailPool()
+        daemon.pool = pool
+        daemon.station_codes = ["GOOD", "BAD"]
+        daemon.record_fetch = AsyncMock()
+
+        def board_xml(code):
+            return (
+                '<ArrayOfObjStationData xmlns="http://api.irishrail.ie/realtime/">'
+                f"<objStationData><Traincode>E1</Traincode><Stationcode>{code}</Stationcode>"
+                "<Traindate>11 Dec 2026</Traindate><Status>En Route</Status>"
+                "<Late>2</Late><Exparrival>10:02</Exparrival><Expdepart>10:03</Expdepart>"
+                "<Scharrival>10:00</Scharrival><Schdepart>10:01</Schdepart></objStationData>"
+                "</ArrayOfObjStationData>"
+            )
+
+        async def fake_fetch(endpoint, params=None):
+            return board_xml(params["StationCode"])
+
+        daemon.fetch_api = fake_fetch
+        await daemon.fetch_all_station_boards()
+        self.assertEqual(len(pool.batches), 1)
+        self.assertEqual(pool.batches[0][1][0][1], "GOOD")
+        self.assertGreaterEqual(pool.rollbacks, 2)
+        self.assertIn("GOOD", daemon.prev_boards_hashes)
+        self.assertNotIn("BAD", daemon.prev_boards_hashes)
+
+    async def test_movements_combine_batches_and_cache_unchanged_xml(self):
+        daemon = IrishRailDaemon("unused")
+        pool = BatchingPool()
+        daemon.pool = pool
+        daemon.record_fetch = AsyncMock()
+
+        async def fake_fetch(endpoint, params=None):
+            if endpoint == "getCurrentTrainsXML":
+                return (
+                    '<ArrayOfObjTrainPositions xmlns="http://api.irishrail.ie/realtime/">'
+                    "<objTrainPositions><TrainCode>A1</TrainCode><TrainDate>11 Dec 2026</TrainDate></objTrainPositions>"
+                    "<objTrainPositions><TrainCode>A2</TrainCode><TrainDate>11 Dec 2026</TrainDate></objTrainPositions>"
+                    "</ArrayOfObjTrainPositions>"
+                )
+            code = params["TrainId"]
+            return (
+                '<ArrayOfObjTrainMovements xmlns="http://api.irishrail.ie/realtime/">'
+                f"<objTrainMovements><TrainCode>{code}</TrainCode><TrainDate>11 Dec 2026</TrainDate>"
+                "<LocationCode>CNLLY</LocationCode><LocationOrder>1</LocationOrder>"
+                "<Arrival>10:00</Arrival><StopType>C</StopType></objTrainMovements>"
+                "</ArrayOfObjTrainMovements>"
+            )
+
+        daemon.fetch_api = fake_fetch
+        await daemon.fetch_all_train_movements()
+        self.assertEqual(len(pool.batches), 1)
+        self.assertEqual(len(pool.batches[0][1]), 2)
+        self.assertEqual(pool.commits, 1)
+
+        await daemon.fetch_all_train_movements()
+        self.assertEqual(len(pool.batches), 1)
         self.assertEqual(pool.commits, 1)
 
 
