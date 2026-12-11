@@ -2,13 +2,10 @@ export interface BusServiceNotice {
   noticeId: string;
   header: string;
   description: string;
-  url: string | null;
   category: string;
-  startsAt: string | null;
   endsAt: string | null;
   routeIds: string[];
   routeShortNames: string[];
-  stopCount: number;
 }
 
 export interface BusBunch {

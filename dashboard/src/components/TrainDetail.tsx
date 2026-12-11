@@ -5,8 +5,6 @@ import { DelayPill, Empty, MiniStat, Sheet } from "./ui";
 import RequestError from "./RequestError";
 
 interface Movement {
-  trainCode: string;
-  trainDate: string;
   locationCode: string | null;
   locationFullName: string | null;
   locationOrder: number;

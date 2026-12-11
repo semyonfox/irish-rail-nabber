@@ -14,9 +14,6 @@ interface StationEvent {
   trainCode: string;
   origin: string | null;
   destination: string | null;
-  trainType: string | null;
-  direction: string | null;
-  status: string | null;
   scheduledArrival: string | null;
   scheduledDeparture: string | null;
   expectedArrival: string | null;
