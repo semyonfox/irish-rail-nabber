@@ -33,7 +33,7 @@ fn required_utc_datetime_to_string(dt: &DateTime<Utc>) -> String {
     dt.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct Station {
     pub station_code: String,
     pub station_desc: String,
@@ -244,7 +244,7 @@ impl From<BusRouteDelayRow> for BusRouteDelay {
     }
 }
 
-#[derive(SimpleObject, Serialize)]
+#[derive(Clone, SimpleObject, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrainPosition {
     pub train_code: String,
@@ -272,7 +272,7 @@ impl From<TrainPositionRow> for TrainPosition {
     }
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct RouteSegment {
     pub from_station_code: String,
     pub from_station_name: String,
@@ -303,7 +303,7 @@ impl From<RouteSegmentRow> for RouteSegment {
     }
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct StationEvent {
     pub train_code: String,
     pub station_code: Option<String>,
@@ -346,7 +346,7 @@ impl From<StationEventRow> for StationEvent {
     }
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct CountryBoardEvent {
     pub train_code: String,
     pub station_code: String,
@@ -391,7 +391,7 @@ impl From<CountryBoardEventRow> for CountryBoardEvent {
     }
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct TrainMovement {
     pub train_code: String,
     pub train_date: String,
@@ -434,7 +434,7 @@ impl From<TrainMovementRow> for TrainMovement {
     }
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct HourlyDelay {
     pub hour: String,
     pub station_code: Option<String>,
@@ -506,7 +506,7 @@ pub struct RouteReliability {
     pub train_count: i64,
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct FetchStatus {
     pub endpoint: Option<String>,
     pub last_status: Option<String>,

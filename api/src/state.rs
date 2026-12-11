@@ -12,7 +12,9 @@ use crate::schema::bus_published::{BusPublishedDataset, BusPublishedPage};
 use crate::schema::rail_freshness::RailFeedStatus;
 use crate::schema::types::{
     BusDeparture, BusRealtimeStatus, BusRouteDelay, BusRouteShape, BusStop, BusVehicle,
-    DelayHistoryPoint, NetworkSummary, RouteReliability, StationDelayStats,
+    CountryBoardEvent, DelayHistoryPoint, FetchStatus, HourlyDelay, NetworkSummary,
+    RouteReliability, RouteSegment, Station, StationDelayStats, StationEvent, TrainMovement,
+    TrainPosition,
 };
 use crate::schema::AppSchema;
 
@@ -41,6 +43,14 @@ pub struct QueryCache {
     pub bus_service_notices: Cache<(), Arc<Vec<BusServiceNotice>>>,
     pub bus_realtime_status: Cache<(), Arc<BusRealtimeStatus>>,
     pub rail_feed_status: Cache<(), Arc<Vec<RailFeedStatus>>>,
+    pub stations: Cache<(), Arc<Vec<Station>>>,
+    pub station_boards: Cache<String, Arc<Vec<StationEvent>>>,
+    pub country_boards: Cache<(i32, i32), Arc<Vec<CountryBoardEvent>>>,
+    pub live_trains: Cache<Option<String>, Arc<Vec<TrainPosition>>>,
+    pub train_journeys: Cache<String, Arc<Vec<TrainMovement>>>,
+    pub route_segments: Cache<(i32, i32), Arc<Vec<RouteSegment>>>,
+    pub hourly_delays: Cache<String, Arc<Vec<HourlyDelay>>>,
+    pub fetch_status: Cache<(), Arc<Vec<FetchStatus>>>,
 }
 
 impl QueryCache {
@@ -62,7 +72,7 @@ impl QueryCache {
             bus_stops: cache(Duration::from_secs(900), 256),
             bus_stop_boards: cache(Duration::from_secs(20), 1_024),
             bus_route_delays: cache(Duration::from_secs(60), 128),
-            bus_vehicles: cache(Duration::from_secs(30), 128),
+            bus_vehicles: cache(Duration::from_secs(30), 64),
             bus_live_route_shapes: cache(Duration::from_secs(30), 8),
             bus_scheduled_route_shapes: cache(Duration::from_secs(900), 256),
             // shapes are fixed per feed version, so this only bounds memory
@@ -72,6 +82,14 @@ impl QueryCache {
             bus_service_notices: cache(Duration::from_secs(60), 1),
             bus_realtime_status: cache(Duration::from_secs(15), 1),
             rail_feed_status: cache(Duration::from_secs(15), 1),
+            stations: cache(Duration::from_secs(900), 1),
+            station_boards: cache(Duration::from_secs(15), 256),
+            country_boards: cache(Duration::from_secs(15), 32),
+            live_trains: cache(Duration::from_secs(10), 16),
+            train_journeys: cache(Duration::from_secs(15), 256),
+            route_segments: cache(Duration::from_secs(300), 32),
+            hourly_delays: cache(Duration::from_secs(60), 64),
+            fetch_status: cache(Duration::from_secs(15), 1),
         }
     }
 }
