@@ -16,14 +16,20 @@ from bus_daemon import (
     DEFAULT_TRIP_UPDATES_URL,
     DEFAULT_VEHICLES_URL,
     EXPIRY_BATCH_TRIPS,
+    MAX_RETRY_AFTER_SECONDS,
     RATE_LIMIT_SAFETY_SECONDS,
     ActiveBusIds,
     FeedFormatError,
     NtaBusDaemon,
+    RealtimeFetchError,
     StaticImportResult,
     _iter_bus_shape_points,
     _iter_bus_stop_times,
+    _parse_retry_after,
     _parse_trip_updates_feed,
+    _stable_payload_hash,
+    _stop_update_state_hash,
+    _vehicle_position_state_hash,
     bus_poll_delay_histogram,
     _realtime_url_from_environment,
     _vehicles_url_from_environment,
@@ -1879,6 +1885,260 @@ class StaticArchiveTests(unittest.IsolatedAsyncioTestCase):
                     io.BytesIO(source.encode()), hashlib.sha256(source.encode()).hexdigest()
                 )
             self.assertEqual(len(list(Path(directory).glob("*.zip"))), 2)
+
+
+class ResilienceAndOptimizationTests(unittest.IsolatedAsyncioTestCase):
+    def test_parse_retry_after_supports_delta_seconds_and_http_date(self) -> None:
+        now = datetime(2026, 12, 11, 20, 0, 0, tzinfo=timezone.utc)
+        self.assertEqual(_parse_retry_after("120", now=now), 120.0)
+        self.assertEqual(_parse_retry_after(" 0 ", now=now), 0.0)
+        self.assertEqual(_parse_retry_after("-5", now=now), 0.0)
+        self.assertEqual(_parse_retry_after("99999", now=now), MAX_RETRY_AFTER_SECONDS)
+        self.assertEqual(
+            _parse_retry_after("Fri, 11 Dec 2026 20:03:00 GMT", now=now),
+            180.0,
+        )
+        self.assertEqual(
+            _parse_retry_after("Fri, 11 Dec 2026 19:55:00 GMT", now=now),
+            0.0,
+        )
+        self.assertIsNone(_parse_retry_after("not-a-date", now=now))
+        self.assertIsNone(_parse_retry_after(None, now=now))
+
+    def test_presorted_hashes_match_sorted_canonical_json(self) -> None:
+        stop_update = parse_trip_updates(
+            {
+                "entity": [
+                    {
+                        "id": "e1",
+                        "tripUpdate": {
+                            "trip": {
+                                "tripId": "t1",
+                                "routeId": "r1",
+                                "startDate": "20261211",
+                                "startTime": "09:15:00",
+                            },
+                            "vehicle": {"id": "v1"},
+                            "stopTimeUpdate": [
+                                {
+                                    "stopSequence": 3,
+                                    "stopId": "s1",
+                                    "arrival": {"time": "1789286500", "delay": 45},
+                                    "departure": {"time": "1789286520", "delay": 50},
+                                }
+                            ],
+                        },
+                    }
+                ]
+            }
+        )[0]
+        expected_stop_hash = _stable_payload_hash(
+            {
+                "trip_id": stop_update.trip_id,
+                "route_id": stop_update.route_id,
+                "service_date": stop_update.service_date,
+                "vehicle_id": stop_update.vehicle_id,
+                "trip_instance_key": stop_update.trip_instance_key,
+                "stop_id": stop_update.stop_id,
+                "stop_sequence": stop_update.stop_sequence,
+                "schedule_relationship": stop_update.schedule_relationship,
+                "arrival_time": stop_update.arrival_time,
+                "departure_time": stop_update.departure_time,
+                "arrival_delay_seconds": stop_update.arrival_delay_seconds,
+                "departure_delay_seconds": stop_update.departure_delay_seconds,
+            },
+            pre_sorted=False,
+        )
+        self.assertEqual(stop_update.update_hash, expected_stop_hash)
+        self.assertEqual(_stop_update_state_hash(stop_update), expected_stop_hash)
+
+        vehicle = parse_vehicle_positions(
+            {
+                "entity": [
+                    {
+                        "id": "v1",
+                        "vehicle": {
+                            "trip": {"tripId": "t1", "routeId": "r1", "startDate": "20261211"},
+                            "vehicle": {"id": "fleet-1", "label": "Bus 1", "licensePlate": "261-D-1"},
+                            "position": {"latitude": 53.3, "longitude": -6.2, "bearing": 90, "speed": 8.5},
+                            "currentStopSequence": 2,
+                            "stopId": "s1",
+                            "currentStatus": 1,
+                            "congestionLevel": 2,
+                            "occupancyStatus": 3,
+                            "occupancyPercentage": 55,
+                        },
+                    }
+                ]
+            }
+        )[0]
+        expected_vehicle_hash = _stable_payload_hash(
+            {
+                "vehicle_instance_key": vehicle.vehicle_instance_key,
+                "vehicle_id": vehicle.vehicle_id,
+                "vehicle_label": vehicle.vehicle_label,
+                "license_plate": vehicle.license_plate,
+                "trip_instance_key": vehicle.trip_instance_key,
+                "trip_id": vehicle.trip_id,
+                "route_id": vehicle.route_id,
+                "service_date": vehicle.service_date,
+                "schedule_relationship": vehicle.schedule_relationship,
+                "latitude": vehicle.latitude,
+                "longitude": vehicle.longitude,
+                "bearing": vehicle.bearing,
+                "speed": vehicle.speed,
+                "current_stop_sequence": vehicle.current_stop_sequence,
+                "stop_id": vehicle.stop_id,
+                "current_status": vehicle.current_status,
+                "congestion_level": vehicle.congestion_level,
+                "occupancy_status": vehicle.occupancy_status,
+                "occupancy_percentage": vehicle.occupancy_percentage,
+            },
+            pre_sorted=False,
+        )
+        self.assertEqual(vehicle.update_hash, expected_vehicle_hash)
+        self.assertEqual(_vehicle_position_state_hash(vehicle), expected_vehicle_hash)
+
+    async def test_live_insert_skips_stop_times_cte_when_stop_id_is_present(self) -> None:
+        daemon = NtaBusDaemon("unused")
+        pool = _RecordingPool()
+        daemon.pool = pool
+        feed = _parse_trip_updates_feed(
+            {
+                "header": {"incrementality": "FULL_DATASET"},
+                "entity": [
+                    {
+                        "id": "e1",
+                        "tripUpdate": {
+                            "trip": {"tripId": "t1", "routeId": "r1", "startDate": "20261211"},
+                            "stopTimeUpdate": [
+                                {"stopSequence": 1, "stopId": "s1", "arrival": {"delay": 10}},
+                                {"stopSequence": 2, "arrival": {"delay": 20}},
+                            ],
+                        },
+                    }
+                ],
+            }
+        )
+
+        await daemon._insert_trip_updates(
+            1,
+            feed.stop_updates,
+            feed.trip_freshness,
+            datetime(2026, 12, 11, tzinfo=timezone.utc),
+        )
+
+        live_calls = [
+            call for call in pool.calls if "INSERT INTO bus_stop_live" in call[0]
+        ]
+        self.assertEqual(len(live_calls), 2)
+        direct_calls = [c for c in live_calls if "bus_stop_times" not in c[0]]
+        lookup_calls = [c for c in live_calls if "bus_stop_times" in c[0]]
+        self.assertEqual(len(direct_calls), 1)
+        self.assertEqual(len(lookup_calls), 1)
+        self.assertEqual(len(direct_calls[0][1]), 1)
+        self.assertEqual(len(lookup_calls[0][1]), 1)
+
+    async def test_429_retry_after_sets_backoff_and_skips_next_poll(self) -> None:
+        daemon = NtaBusDaemon("unused", api_key="key")
+        daemon._active_feed_version_id = AsyncMock(return_value=1)
+        daemon._load_active_bus_ids = AsyncMock(
+            return_value=ActiveBusIds(1, frozenset({"r1"}), {"t1": "r1"})
+        )
+        daemon._reserve_realtime_request = AsyncMock(return_value="trip_updates")
+        daemon._fetch_realtime_payload = AsyncMock(
+            side_effect=RealtimeFetchError(
+                "GTFS-Realtime returned HTTP 429",
+                status=429,
+                retry_after=240.0,
+            )
+        )
+        daemon._extend_realtime_backoff = AsyncMock()
+        daemon.record_fetch = AsyncMock()
+
+        await daemon.poll_realtime()
+
+        self.assertEqual(daemon._consecutive_realtime_failures, 1)
+        self.assertGreater(daemon._realtime_backoff_until, 0.0)
+        daemon._extend_realtime_backoff.assert_awaited_once_with(240.0)
+
+        daemon._reserve_realtime_request.reset_mock()
+        await daemon.poll_realtime()
+        daemon._reserve_realtime_request.assert_not_awaited()
+
+    async def test_5xx_backoff_resets_after_successful_poll(self) -> None:
+        daemon = NtaBusDaemon("unused", api_key="key")
+        daemon._active_feed_version_id = AsyncMock(return_value=1)
+        daemon._load_active_bus_ids = AsyncMock(
+            return_value=ActiveBusIds(1, frozenset({"r1"}), {"t1": "r1"})
+        )
+        daemon._reserve_realtime_request = AsyncMock(return_value="vehicles")
+        daemon._fetch_realtime_payload = AsyncMock(
+            side_effect=RealtimeFetchError(
+                "GTFS-Realtime returned HTTP 503", status=503
+            )
+        )
+        daemon._extend_realtime_backoff = AsyncMock()
+        daemon.record_fetch = AsyncMock()
+
+        await daemon.poll_realtime()
+        self.assertEqual(daemon._consecutive_realtime_failures, 1)
+        daemon._extend_realtime_backoff.assert_awaited_once()
+
+        daemon._realtime_backoff_until = 0.0
+        daemon._fetch_realtime_payload = AsyncMock(
+            return_value=json.dumps({"entity": []}).encode()
+        )
+        daemon._upsert_vehicle_positions = AsyncMock(return_value=0)
+        await daemon.poll_realtime()
+        self.assertEqual(daemon._consecutive_realtime_failures, 0)
+        self.assertEqual(daemon._realtime_backoff_until, 0.0)
+
+    async def test_transient_db_write_error_retries_once_and_recovers(self) -> None:
+        daemon = NtaBusDaemon("unused", api_key="key")
+        attempts = 0
+
+        async def flaky_write(*_args):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise ConnectionResetError("connection lost")
+            return 7
+
+        with (
+            patch("bus_daemon._is_transient_db_error", return_value=True),
+            patch("bus_daemon.asyncio.sleep", new=AsyncMock()),
+        ):
+            result = await daemon._run_db_write(flaky_write, 1)
+
+        self.assertEqual(result, 7)
+        self.assertEqual(attempts, 2)
+
+    async def test_static_download_does_not_retry_404(self) -> None:
+        class _Resp:
+            status = 404
+            headers: dict[str, str] = {}
+            content_length = 0
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+        calls = 0
+
+        class _Session:
+            def get(self, *_args, **_kwargs):
+                nonlocal calls
+                calls += 1
+                return _Resp()
+
+        daemon = NtaBusDaemon("unused")
+        daemon.session = _Session()
+        with self.assertRaises(RealtimeFetchError):
+            await daemon._download_static_feed()
+        self.assertEqual(calls, 1)
 
 
 if __name__ == "__main__":
