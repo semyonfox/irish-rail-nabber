@@ -57,7 +57,6 @@
   --warn-border: #efd39c;
   --danger-border: #f2c7bf;
   --bus-border: #ead29f;
-  --bus-grid-line: rgb(18 24 20 / 0.025);
   --series-soft: #e3edfa;
   --series-blue: #2a78d6;
   --map-station: #ffffff;
@@ -74,12 +73,6 @@
   --chart-ink-2: #3d4540;
   --chart-cursor: rgb(18 24 20 / 0.04);
   --chart-tooltip-shadow: 0 12px 28px -10px rgb(18 24 20 / 0.25);
-
-  --rail-bg: var(--color-paper);
-  --rail-surface: var(--color-card);
-  --rail-border: var(--color-line);
-  --rail-text: var(--color-ink);
-  --rail-muted: var(--color-muted);
 }
 
 :root[data-theme="dark"] {
@@ -125,7 +118,6 @@
   --warn-border: #644a1d;
   --danger-border: #61342d;
   --bus-border: #60471c;
-  --bus-grid-line: rgb(255 255 255 / 0.022);
   --series-soft: #1b3046;
   --series-blue: #6da7ef;
   --map-station: #e8ede9;
@@ -351,25 +343,11 @@
   .utility-link.is-active {
     background: var(--color-card);
     color: var(--color-ink);
-  }
-  .utility-link.is-active {
     box-shadow: var(--shadow-card);
   }
   .utility-link svg {
     width: 15px;
     height: 15px;
-  }
-  .live-pill {
-    align-items: center;
-    gap: 8px;
-    height: 34px;
-    padding: 0 12px;
-    border-radius: 999px;
-    background: var(--color-card);
-    box-shadow: var(--shadow-card);
-    color: var(--color-ink-2);
-    font-size: 13px;
-    font-weight: 550;
   }
   .header-theme-toggle {
     width: 34px;
@@ -597,7 +575,8 @@
   }
   .control:focus {
     border-color: var(--color-brand);
-    outline: none;
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
     box-shadow: 0 0 0 3px var(--focus-ring);
   }
   .control::placeholder {
@@ -619,6 +598,9 @@
     background-repeat: no-repeat;
     background-size: 12px;
     cursor: pointer;
+  }
+  :root[data-theme="dark"] select.control {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23929d96' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E");
   }
   textarea.control {
     height: auto;
@@ -992,7 +974,6 @@
     border-radius: 22px;
     background: var(--color-card);
     box-shadow: var(--shadow-float);
-    animation: sheet-in 0.28s cubic-bezier(0.2, 0.7, 0.2, 1) both;
   }
   .sheet-head {
     display: flex;
@@ -1007,8 +988,9 @@
     font-family: var(--font-display);
     font-size: 32px;
     font-weight: 400;
-    line-height: 1.02;
+    line-height: 1.15;
     letter-spacing: -0.01em;
+    overflow-wrap: anywhere;
   }
   .sheet-sub {
     margin-top: 8px;
@@ -1209,10 +1191,11 @@
 
   /* bus boards borrow the amber LED and route-plate language of Irish stops */
   .bus-page {
-    background:
-      linear-gradient(90deg, transparent 0 49.9%, var(--bus-grid-line) 50%, transparent 50.1%),
-      var(--color-paper);
-    background-size: 72px 72px;
+    background: radial-gradient(1100px 380px at 8% -8%, rgb(240 170 42 / 0.07), transparent 70%);
+  }
+  .bus-page .page-title em,
+  .bus-page .eyebrow {
+    color: var(--color-bus-deep);
   }
   .bus-hero {
     display: grid;
@@ -1423,9 +1406,9 @@
   .bus-stop-option strong,
   .bus-stop-option small {
     display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .bus-stop-option strong {
     font-size: 14px;
@@ -1496,19 +1479,19 @@
   .bus-route-chip {
     min-width: 42px;
     max-width: 68px;
-    height: 28px;
+    min-height: 28px;
     padding: 0 8px;
-    overflow: hidden;
+    overflow: visible;
     font-size: 12px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .bus-departure strong,
   .bus-departure small {
     display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .bus-departure strong {
     font-size: 14.5px;
@@ -1554,26 +1537,6 @@
   from {
     opacity: 0;
     transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes sheet-in {
-  from {
-    opacity: 0;
-    transform: translateX(16px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes sheet-up {
-  from {
-    opacity: 0;
-    transform: translateY(24px);
   }
   to {
     opacity: 1;
@@ -1686,13 +1649,20 @@
     font-size: 17px;
   }
   .bus-departure {
-    grid-template-columns: 50px 44px minmax(0, 1fr);
+    grid-template-columns: 50px minmax(0, 1fr) auto;
     gap: 9px;
     padding: 13px 14px;
   }
+  .bus-departure > .bus-route-chip {
+    grid-column: 2;
+  }
+  .bus-departure > div {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
   .bus-departure > .pill {
     grid-column: 3;
-    justify-self: start;
+    grid-row: 1;
   }
   .bus-map-frame {
     height: clamp(300px, 54dvh, 440px);
@@ -1775,12 +1745,6 @@
 }
 .mobile-change-stop {
   display: none;
-}
-.bus-stop-option strong,
-.bus-departure strong,
-.bus-departure small {
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 /* separate rules, because a browser without popover drops any selector list
    containing :popover-open */
@@ -1931,12 +1895,6 @@
     padding-right: 10px;
     padding-left: 10px;
   }
-  input,
-  select,
-  textarea,
-  .control {
-    font-size: max(16px, 1rem);
-  }
   .control {
     width: 100%;
     min-width: 0;
@@ -1948,13 +1906,6 @@
   .page-inner {
     gap: 16px;
     padding: 24px 14px 32px;
-  }
-  .page-inner > a,
-  .page-inner header a:not(.btn) {
-    display: inline-flex;
-    align-items: center;
-    align-self: flex-start;
-    min-height: 44px;
   }
   .page-title {
     font-size: 38px;
@@ -2006,20 +1957,6 @@
   }
   .bus-stop-list {
     max-height: none;
-  }
-  .bus-departure {
-    grid-template-columns: 50px minmax(0, 1fr) auto;
-  }
-  .bus-departure > .bus-route-chip {
-    grid-column: 2;
-  }
-  .bus-departure > div {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
-  .bus-departure > .pill {
-    grid-column: 3;
-    grid-row: 1;
   }
   .responsive-table,
   .responsive-table tbody {
@@ -2114,7 +2051,8 @@
 }
 
 .station-board-link {
-  padding: 0;
+  min-height: 44px;
+  padding: 4px 0;
   border: 0;
   background: transparent;
   color: var(--color-brand);
@@ -2125,21 +2063,9 @@
   text-underline-offset: 3px;
   cursor: pointer;
 }
-@media (max-width: 639px) {
-  .station-board-link {
-    min-height: 44px;
-  }
-}
 
 .page .grid > * {
   min-width: 0;
-}
-.bus-page {
-  background: radial-gradient(1100px 380px at 8% -8%, rgb(240 170 42 / 0.07), transparent 70%);
-}
-.bus-page .page-title em,
-.bus-page .eyebrow {
-  color: var(--color-bus-deep);
 }
 
 .bus-map-frame:has(> .sheet) .maplibregl-ctrl-top-right {
@@ -2163,13 +2089,6 @@
   .sheet-title {
     font-size: 26px;
   }
-}
-
-.bus-map-canvas.maplibregl-map {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
 }
 
 .skip-link {
@@ -2314,15 +2233,6 @@
   color: var(--color-warn);
   font-size: 13px;
 }
-.station-board-link {
-  min-height: 44px;
-  padding: 4px 0;
-  color: var(--color-brand);
-  text-align: left;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
 .stations-page .sheet {
   position: relative;
   inset: auto;
@@ -2330,47 +2240,80 @@
   max-height: none;
   flex: none;
 }
-.sheet .truncate,
-.bus-stop-option strong,
-.bus-stop-option small,
-.bus-departure strong,
-.bus-departure small {
+.sheet .truncate {
   white-space: normal;
   overflow: visible;
   overflow-wrap: anywhere;
-}
-.sheet-title {
-  line-height: 1.15;
-  overflow-wrap: anywhere;
-}
-.bus-route-chip {
-  height: auto;
-  min-height: 28px;
-  white-space: normal;
-  overflow: visible;
-  overflow-wrap: anywhere;
-}
-.control:focus {
-  outline: 2px solid var(--color-brand);
-  outline-offset: 2px;
 }
 .pill,
 .mini-value,
 .board-time {
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 640px), (pointer: coarse) {
+@media (max-width: 639px), (pointer: coarse) {
   .icon-btn,
   .btn,
   .btn-sm,
   .utility-link,
   .nav-link,
-  .transport-mode {
+  .transport-mode,
+  .sort-btn {
     min-height: 44px;
   }
   .icon-btn,
+  .btn,
+  .btn-sm,
   .utility-link {
     min-width: 44px;
+  }
+  .station-board-link,
+  .live-summary-details a {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .page-inner > a,
+  .page-inner header a:not(.btn) {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    min-height: 44px;
+  }
+  .maplibregl-ctrl-attrib-button {
+    width: 44px;
+    height: 44px;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 24px 24px;
+  }
+  .maplibregl-ctrl-attrib.maplibregl-compact {
+    min-height: 44px;
+    padding-right: 44px;
+    border-radius: 22px;
+  }
+  .maplibregl-ctrl-attrib.maplibregl-compact-show {
+    min-height: 44px;
+    padding-top: 0;
+    padding-bottom: 0;
+    padding-right: 48px;
+  }
+  .maplibregl-ctrl-bottom-left,
+  .maplibregl-ctrl-bottom-right {
+    max-width: calc(100% - 8px);
+  }
+  .maplibregl-ctrl-attrib.maplibregl-compact,
+  .maplibregl-ctrl-attrib.maplibregl-compact-show {
+    max-width: 100%;
+  }
+  .maplibregl-ctrl-attrib-inner {
+    white-space: normal;
+  }
+  .maplibregl-ctrl-attrib a {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
   }
   .transport-modes {
     height: auto;
@@ -2378,8 +2321,13 @@
   .seg button {
     min-height: 44px;
   }
+  input,
+  select,
+  textarea,
   .control {
-    font-size: 16px;
+    font-size: max(16px, 1rem);
+  }
+  .control {
     min-height: 44px;
   }
   .maplibregl-ctrl-group button {
@@ -2434,6 +2382,10 @@
   }
 }
 @media (max-width: 340px) {
+  .brand {
+    min-width: 44px;
+    justify-content: center;
+  }
   .brand-copy {
     display: none;
   }
@@ -2477,10 +2429,6 @@
   .brand {
     min-height: 44px;
   }
-}
-
-.sheet {
-  animation: none;
 }
 
 .sheet .bg-brand-soft .code {
