@@ -1,12 +1,13 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useAuth } from "../auth/useAuth";
 import { useTheme } from "../theme";
 import { transportLinks, transportModeForPath, transportModePath } from "./transportNavigation";
 import { BrandMark, Icon } from "./ui";
-import HelpDialog from "./HelpDialog";
 import { telemetry, telemetryRoute } from "../utils/telemetry";
+
+const HelpDialog = lazy(() => import("./HelpDialog"));
 
 function subscribeConnection(onChange: () => void) {
   window.addEventListener("online", onChange);
@@ -287,7 +288,11 @@ export default function Layout() {
       <nav className="mobile-nav" aria-label="Primary" data-mode={transportMode}>
         {primaryLinks}
       </nav>
-      {helpOpen ? <HelpDialog onClose={() => setHelpOpen(false)} /> : null}
+      {helpOpen ? (
+        <Suspense fallback={null}>
+          <HelpDialog onClose={() => setHelpOpen(false)} />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
