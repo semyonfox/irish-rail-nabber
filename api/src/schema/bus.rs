@@ -85,10 +85,10 @@ fn group_bus_route_shapes(rows: Vec<BusShapePointRow>) -> Vec<BusRouteShape> {
             .is_none_or(|shape| shape.route_id != row.route_id || shape.shape_id != row.shape_id);
         if starts_new_shape {
             shapes.push(BusRouteShape {
-                route_id: row.route_id.clone(),
-                route_short_name: row.route_short_name.clone(),
-                shape_id: row.shape_id.clone(),
-                route_color: row.route_color.clone(),
+                route_id: row.route_id,
+                route_short_name: row.route_short_name,
+                shape_id: row.shape_id,
+                route_color: row.route_color,
                 points: Vec::new(),
             });
         }

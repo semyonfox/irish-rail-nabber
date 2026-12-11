@@ -18,9 +18,9 @@ use tokio::{
 
 use crate::schema::{
     rail_freshness::{rail_feed_status, RailFeedStatus},
-    station::fetch_country_board,
+    station::fetch_country_board_late_minutes,
     train::fetch_live_trains,
-    types::{CountryBoardEvent, TrainPosition},
+    types::TrainPosition,
 };
 use crate::state::QueryCache;
 
@@ -120,20 +120,20 @@ async fn fetch_payload(
     pool: &PgPool,
     cache: &QueryCache,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-    let (trains, board) = tokio::try_join!(
+    let (trains, board, feed_status) = tokio::join!(
         fetch_live_trains(pool, None),
-        fetch_country_board(pool, 100, 45),
-    )?;
+        fetch_country_board_late_minutes(pool, 100, 45),
+        rail_feed_status(pool, cache),
+    );
+    let trains = trains?;
+    let board = board?;
     let payload = LiveRailPayload {
         live_trains: trains.into_iter().map(TrainPosition::from).collect(),
         country_board: board
             .into_iter()
-            .map(CountryBoardEvent::from)
-            .map(|event| LiveBoardEvent {
-                late_minutes: event.late_minutes,
-            })
+            .map(|late_minutes| LiveBoardEvent { late_minutes })
             .collect(),
-        rail_feed_status: rail_feed_status(pool, cache).await,
+        rail_feed_status: feed_status,
     };
     Ok(serde_json::to_string(&payload)?)
 }

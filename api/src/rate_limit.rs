@@ -1,6 +1,7 @@
 use std::{
     env,
     net::{AddrParseError, IpAddr, SocketAddr},
+    sync::OnceLock,
 };
 
 use axum::{
@@ -78,12 +79,26 @@ fn unlimited_roles() -> Vec<String> {
         .collect()
 }
 
-pub fn plan_limit(role: &str) -> Option<i64> {
-    let free = env_limit_value("API_RATE_LIMIT_FREE_TIER_LIMIT", FREE_TIER_LIMIT);
-    let coffee = env_limit_value("API_RATE_LIMIT_COFFEE_TIER_LIMIT", COFFEE_TIER_LIMIT);
-    let unlimited_roles = unlimited_roles();
+struct RateLimitConfig {
+    free: i64,
+    coffee: i64,
+    unlimited_roles: Vec<String>,
+    ip_salt: String,
+}
 
-    configured_plan_limit(role, free, coffee, &unlimited_roles)
+fn rate_limit_config() -> &'static RateLimitConfig {
+    static CONFIG: OnceLock<RateLimitConfig> = OnceLock::new();
+    CONFIG.get_or_init(|| RateLimitConfig {
+        free: env_limit_value("API_RATE_LIMIT_FREE_TIER_LIMIT", FREE_TIER_LIMIT),
+        coffee: env_limit_value("API_RATE_LIMIT_COFFEE_TIER_LIMIT", COFFEE_TIER_LIMIT),
+        unlimited_roles: unlimited_roles(),
+        ip_salt: env::var("API_RATE_LIMIT_IP_SALT").unwrap_or_else(|_| "rail-salt".to_string()),
+    })
+}
+
+pub fn plan_limit(role: &str) -> Option<i64> {
+    let config = rate_limit_config();
+    configured_plan_limit(role, config.free, config.coffee, &config.unlimited_roles)
 }
 
 fn configured_plan_limit(
@@ -92,26 +107,35 @@ fn configured_plan_limit(
     coffee: i64,
     unlimited_roles: &[String],
 ) -> Option<i64> {
-    let role = role.to_lowercase();
-    if unlimited_roles.iter().any(|value| value == &role) {
+    if unlimited_roles
+        .iter()
+        .any(|value| value.eq_ignore_ascii_case(role))
+    {
         return None;
     }
 
-    let limit = if role == "coffee" { coffee } else { free };
+    let limit = if role.eq_ignore_ascii_case("coffee") {
+        coffee
+    } else {
+        free
+    };
     // Zero disables the cap. This matches the null value exposed by /billing/limits.
     (limit > 0).then_some(limit)
 }
 
 pub fn rate_limit_policy() -> RateLimitPolicy {
-    let free = env_limit_value("API_RATE_LIMIT_FREE_TIER_LIMIT", FREE_TIER_LIMIT);
-    let coffee = env_limit_value("API_RATE_LIMIT_COFFEE_TIER_LIMIT", COFFEE_TIER_LIMIT);
-    let unlimited = unlimited_roles();
+    let config = rate_limit_config();
 
     RateLimitPolicy {
-        free: configured_plan_limit("free", free, coffee, &unlimited),
-        coffee: configured_plan_limit("coffee", free, coffee, &unlimited),
-        pro: configured_plan_limit("pro", free, coffee, &unlimited),
-        unlimited_roles: unlimited,
+        free: configured_plan_limit("free", config.free, config.coffee, &config.unlimited_roles),
+        coffee: configured_plan_limit(
+            "coffee",
+            config.free,
+            config.coffee,
+            &config.unlimited_roles,
+        ),
+        pro: configured_plan_limit("pro", config.free, config.coffee, &config.unlimited_roles),
+        unlimited_roles: config.unlimited_roles.clone(),
     }
 }
 
@@ -202,8 +226,7 @@ fn billing_subject(action: BillingAction, user: &AuthUser) -> String {
 
 fn hash_identity(ip: &str) -> String {
     let mut hasher = Sha256::new();
-    let salt = env::var("API_RATE_LIMIT_IP_SALT").unwrap_or_else(|_| "rail-salt".to_string());
-    hasher.update(salt.as_bytes());
+    hasher.update(rate_limit_config().ip_salt.as_bytes());
     hasher.update(ip.as_bytes());
     hex::encode(hasher.finalize())
 }
@@ -225,18 +248,9 @@ fn exceeded_plan_limit(request_count: i64, limit: Option<i64>) -> Option<i64> {
 fn rate_limit_headers(headers: &mut axum::http::HeaderMap, used: i64, limit: i64) {
     let remaining = (limit - used).max(0);
     let reset_at = next_window_reset_unix_ts();
-    headers.insert(
-        "X-RateLimit-Limit",
-        HeaderValue::from_str(&limit.to_string()).unwrap_or(HeaderValue::from_static("0")),
-    );
-    headers.insert(
-        "X-RateLimit-Remaining",
-        HeaderValue::from_str(&remaining.to_string()).unwrap_or(HeaderValue::from_static("0")),
-    );
-    headers.insert(
-        "X-RateLimit-Reset",
-        HeaderValue::from_str(&reset_at.to_string()).unwrap_or(HeaderValue::from_static("0")),
-    );
+    headers.insert("X-RateLimit-Limit", HeaderValue::from(limit));
+    headers.insert("X-RateLimit-Remaining", HeaderValue::from(remaining));
+    headers.insert("X-RateLimit-Reset", HeaderValue::from(reset_at));
 }
 
 pub async fn graphql_rate_limit(
