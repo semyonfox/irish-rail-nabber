@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import * as L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "./vehicle-map.css";
@@ -6,7 +6,15 @@ import "./vehicle-map.css";
 import { ireland, mapGroups, type VehicleMapProps } from "./map-data";
 import { usePalette } from "./theme";
 
-export default function VehicleMap({
+const singlePinIcon = (mode: "rail" | "bus") =>
+  L.divIcon({
+    className: `traein-pin ${mode} `,
+    html: "<span></span>",
+    iconSize: [44, 44],
+    iconAnchor: [22, 22],
+  });
+
+export default memo(function VehicleMap({
   points,
   mode,
   onSelect,
@@ -66,6 +74,7 @@ export default function VehicleMap({
     const layer = markerLayer.current;
     if (!instance || !layer) return;
 
+    const pinIcon = singlePinIcon(mode);
     function draw() {
       if (!instance || !layer) return;
       const bounds = instance.getBounds();
@@ -83,12 +92,15 @@ export default function VehicleMap({
         },
       )) {
         const title = count > 1 ? `${count} vehicles. Zoom in` : label;
-        const icon = L.divIcon({
-          className: `traein-pin ${mode} ${count > 1 ? "cluster" : ""}`,
-          html: `<span>${count > 1 ? count : ""}</span>`,
-          iconSize: [44, 44],
-          iconAnchor: [22, 22],
-        });
+        const icon =
+          count > 1
+            ? L.divIcon({
+                className: `traein-pin ${mode} cluster`,
+                html: `<span>${count}</span>`,
+                iconSize: [44, 44],
+                iconAnchor: [22, 22],
+              })
+            : pinIcon;
         const marker = L.marker([latitude, longitude], {
           title,
           alt: title,
@@ -131,4 +143,4 @@ export default function VehicleMap({
       ) : null}
     </div>
   );
-}
+});

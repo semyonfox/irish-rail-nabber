@@ -2,11 +2,13 @@ import { isClerkAPIResponseError, useAuth, useSignIn } from "@clerk/clerk-expo";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 
+import { updatedLine } from "../src/api";
 import { clerkKey, useApi } from "../src/session";
 import {
   Button,
   Card,
   Copy,
+  failureTitle,
   Field,
   Notice,
   Row,
@@ -254,15 +256,16 @@ function AccountDetails() {
     >
       {account.error ? (
         <Notice
-          title={
-            account.data
-              ? "Showing the last account details"
-              : "Account details unavailable"
-          }
+          title={failureTitle(
+            account.offline,
+            Boolean(account.data),
+            "Showing the last account details",
+            "Account details unavailable",
+          )}
           darken
           retry={account.refresh}
         >
-          {account.error}
+          {updatedLine(account.error, account.updatedAt)}
         </Notice>
       ) : null}
       {account.kind === "loading" ? <Skeleton label="Loading account" /> : null}
