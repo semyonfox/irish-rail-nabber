@@ -1,7 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Linking, View } from "react-native";
 
-import { clock, updatedLine, type BusDeparture, type BusStop } from "../src/api";
+import {
+  clock,
+  dublinTime,
+  updatedLine,
+  type BusDeparture,
+  type BusStop,
+} from "../src/api";
 import type { MapPoint } from "../src/map-data";
 import { MapPanel } from "../src/map-panel";
 import { useApi } from "../src/session";
@@ -30,6 +36,7 @@ const stopName = (stop: BusStop) =>
   stop.stopName || stop.stopCode || stop.stopId;
 const stopKey = (stop: BusStop) => stop.stopId;
 const keyedRowKey = <T,>(row: { key: string; item: T }) => row.key;
+const cancelledPattern = /cancel|skip|delet/i;
 // gtfs can send a realtime time without a delay, so derive it when it's missing
 function busDelay(bus: {
   delaySeconds: number | null;
@@ -177,26 +184,46 @@ const StopRow = memo(function StopRow({
   );
 });
 
+type PreparedDeparture = {
+  bus: BusDeparture;
+  time: string | null;
+  at: number;
+  route: string;
+  cancelled: boolean;
+  minutes: number | null;
+  scheduled: boolean;
+};
+
+function prepareDeparture(bus: BusDeparture): PreparedDeparture {
+  const minutes = busDelay(bus);
+  return {
+    bus,
+    time: clock(bus.expectedTime) ?? clock(bus.scheduledTime),
+    at: Date.parse(bus.expectedTime ?? bus.scheduledTime ?? ""),
+    route: routeName(bus.routeShortName, bus.routeId),
+    cancelled: cancelledPattern.test(bus.scheduleRelationship ?? ""),
+    minutes,
+    // ADR-0004
+    scheduled:
+      minutes == null &&
+      bus.scheduledTime != null &&
+      (bus.expectedTime == null || bus.expectedTime === bus.scheduledTime),
+  };
+}
+
 const DepartureRow = memo(function DepartureRow({
-  bus,
-  now,
+  entry,
+  due,
   first,
   last,
 }: {
-  bus: BusDeparture;
-  now: number;
+  entry: PreparedDeparture;
+  due: string | null;
   first: boolean;
   last: boolean;
 }) {
   const colours = usePalette();
-  const time = clock(bus.expectedTime) ?? clock(bus.scheduledTime);
-  const at = Date.parse(bus.expectedTime ?? bus.scheduledTime ?? "");
-  const due = Number.isFinite(at)
-    ? dueText(Math.round((at - now) / 60_000))
-    : null;
-  const route = routeName(bus.routeShortName, bus.routeId);
-  const cancelled = /cancel|skip|delet/i.test(bus.scheduleRelationship ?? "");
-  const minutes = busDelay(bus);
+  const { bus, time, route, cancelled, minutes, scheduled } = entry;
   return (
     <View style={frameStyle(first, last, colours)}>
       <Row first={first}>
@@ -234,16 +261,7 @@ const DepartureRow = memo(function DepartureRow({
             </Copy>
           ) : null}
         </View>
-        <Delay
-          minutes={minutes}
-          cancelled={cancelled}
-          // ADR-0004
-          scheduled={
-            minutes == null &&
-            bus.scheduledTime != null &&
-            (bus.expectedTime == null || bus.expectedTime === bus.scheduledTime)
-          }
-        />
+        <Delay minutes={minutes} cancelled={cancelled} scheduled={scheduled} />
       </Row>
     </View>
   );
@@ -259,8 +277,8 @@ function latestFetch(rows: readonly { fetchedAt: string }[]) {
 }
 
 function departureStatus(at: number | null, now: number) {
-  if (at == null) return null;
-  const time = clock(new Date(at).toISOString());
+  if (at == null || !Number.isFinite(at)) return null;
+  const time = dublinTime.format(at);
   if (!time) return null;
   const age = now - at;
   const current = age > -60_000 && age < 240_000;
@@ -386,25 +404,32 @@ function BusBoard({ stop, onBack }: { stop: BusStop; onBack: () => void }) {
   const board = useResource(load, { interval: 60_000 });
   const now = useNow();
   const rows = useMemo(() => board.data ?? [], [board.data]);
+  const prepared = useMemo(() => rows.map(prepareDeparture), [rows]);
   const keyed = useMemo(
     () =>
       uniqueKeys(
-        rows,
-        (bus) =>
+        prepared,
+        ({ bus }) =>
           `${bus.entityId ?? bus.tripId ?? "trip"}:${bus.serviceDate ?? ""}:${bus.scheduledTime ?? bus.expectedTime ?? ""}`,
       ),
-    [rows],
+    [prepared],
   );
-  const status = departureStatus(latestFetch(rows), now);
+  const fetchedAt = useMemo(() => latestFetch(rows), [rows]);
+  const status = departureStatus(fetchedAt, now);
   const renderDeparture = useCallback(
-    (row: (typeof keyed)[number], index: number) => (
-      <DepartureRow
-        bus={row.item}
-        now={now}
-        first={index === 0}
-        last={index === keyed.length - 1}
-      />
-    ),
+    (row: (typeof keyed)[number], index: number) => {
+      const due = Number.isFinite(row.item.at)
+        ? dueText(Math.round((row.item.at - now) / 60_000))
+        : null;
+      return (
+        <DepartureRow
+          entry={row.item}
+          due={due}
+          first={index === 0}
+          last={index === keyed.length - 1}
+        />
+      );
+    },
     [keyed.length, now],
   );
 

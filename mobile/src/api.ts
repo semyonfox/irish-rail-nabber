@@ -84,6 +84,17 @@ const me = z.object({
   role: z.string(),
 });
 
+const trainsSchema = z.array(train);
+const railFeedsSchema = z.array(railFeedStatus).nullable();
+const stationsSchema = z.array(station);
+const stationBoardSchema = z.array(stationEvent);
+const busVehiclesSchema = z.array(busVehicle);
+const busRealtimeStatusSchema = z.object({ vehiclesLastSuccessAt: text });
+const busStopsSchema = z.array(busStop);
+const busBoardSchema = z.array(busDeparture);
+const offlinePattern =
+  /network request failed|load failed|internet connection appears to be offline/i;
+
 export type Station = z.infer<typeof station>;
 export type StationEvent = z.infer<typeof stationEvent>;
 export type BusStop = z.infer<typeof busStop>;
@@ -116,9 +127,7 @@ function browserOffline() {
 function offlineCause(error: unknown) {
   if (browserOffline()) return true;
   if (!(error instanceof Error)) return false;
-  return /network request failed|load failed|internet connection appears to be offline/i.test(
-    error.message,
-  );
+  return offlinePattern.test(error.message);
 }
 
 type Limits = {
@@ -253,16 +262,13 @@ export function createApi(getToken: TokenGetter) {
     async trains(signal: AbortSignal) {
       const field = await query(queries.LIVE_TRAINS, {}, signal);
       return {
-        trains: decode(z.array(train), field("liveTrains")),
-        feeds: decode(
-          z.array(railFeedStatus).nullable(),
-          field("railFeedStatus") ?? null,
-        ),
+        trains: decode(trainsSchema, field("liveTrains")),
+        feeds: decode(railFeedsSchema, field("railFeedStatus") ?? null),
       };
     },
     async stations(signal: AbortSignal) {
       const field = await query(queries.STATIONS, {}, signal);
-      return decode(z.array(station), field("stations"));
+      return decode(stationsSchema, field("stations"));
     },
     async stationBoard(stationCode: string, signal: AbortSignal) {
       const field = await query(
@@ -271,20 +277,17 @@ export function createApi(getToken: TokenGetter) {
         signal,
       );
       return {
-        events: decode(z.array(stationEvent), field("stationBoard")),
-        feeds: decode(
-          z.array(railFeedStatus).nullable(),
-          field("railFeedStatus") ?? null,
-        ),
+        events: decode(stationBoardSchema, field("stationBoard")),
+        feeds: decode(railFeedsSchema, field("railFeedStatus") ?? null),
       };
     },
     async busPositions(signal: AbortSignal) {
       // busRealtimeStatus is non-null, so if either field fails the whole
       // response is null and neither is usable on its own
       const field = await query(queries.BUS_VEHICLES, { limit: 2000 }, signal);
-      const vehicles = decode(z.array(busVehicle), field("busVehicles"));
+      const vehicles = decode(busVehiclesSchema, field("busVehicles"));
       const status = decode(
-        z.object({ vehiclesLastSuccessAt: text }),
+        busRealtimeStatusSchema,
         field("busRealtimeStatus"),
       );
       return {
@@ -299,7 +302,7 @@ export function createApi(getToken: TokenGetter) {
         { search, limit: 30 },
         signal,
       );
-      return decode(z.array(busStop), field("busStops"));
+      return decode(busStopsSchema, field("busStops"));
     },
     async busBoard(stopId: string, signal: AbortSignal) {
       const field = await query(
@@ -307,7 +310,7 @@ export function createApi(getToken: TokenGetter) {
         { stopId, limit: 30 },
         signal,
       );
-      return decode(z.array(busDeparture), field("busStopBoard"));
+      return decode(busBoardSchema, field("busStopBoard"));
     },
     async me(signal: AbortSignal) {
       return decode(me, await request("/auth/me", getToken, signal, limits));

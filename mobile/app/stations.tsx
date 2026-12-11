@@ -10,6 +10,7 @@ import {
   type StationEvent,
 } from "../src/api";
 import { useApi } from "../src/session";
+import { filterStations, indexStations } from "../src/station-search";
 import { usePalette } from "../src/theme";
 import {
   Button,
@@ -38,11 +39,11 @@ const minutesOf = (hhmm: string) =>
 
 const stationKey = (station: Station) => station.stationCode;
 const keyedRowKey = <T,>(row: { key: string; item: T }) => row.key;
+const cancelledPattern = /cancel/i;
 
 // ADR-0005
-function minutesUntil(hhmm: string, at: number) {
-  const now = minutesOf(dublinTime.format(at));
-  return ((minutesOf(hhmm) - now + 1440 + 60) % 1440) - 60;
+function minutesUntil(hhmm: string, nowMinutes: number) {
+  return ((minutesOf(hhmm) - nowMinutes + 1440 + 60) % 1440) - 60;
 }
 
 const StationRow = memo(function StationRow({
@@ -97,7 +98,7 @@ const RailRow = memo(function RailRow({
 }) {
   const colours = usePalette();
   const place = mode === "departures" ? event.destination : event.origin;
-  const cancelled = /cancel/i.test(event.status ?? "");
+  const cancelled = cancelledPattern.test(event.status ?? "");
   const due = gone ? null : dueText(until);
   const placeLabel = place
     ? mode === "departures"
@@ -164,27 +165,27 @@ function RailBoard({
   const now = useNow();
   const events = board.data?.events;
   const boardFeed = railFeed(board.data?.feeds, "getStationDataByCodeXML");
-  const rows = useMemo(
-    () =>
-      (events ?? [])
-        .flatMap((event) => {
-          const departure = mode === "departures";
-          const expected = railTime(
-            departure ? event.expectedDeparture : event.expectedArrival,
-          );
-          const scheduled = railTime(
-            departure ? event.scheduledDeparture : event.scheduledArrival,
-          );
-          const time = expected ?? scheduled;
-          if (!time) return [];
-          const until = minutesUntil(time, now);
-          // a minute of grace before calling it gone, on this board's own
-          // time (departure or arrival)
-          return [{ event, scheduled, time, until, gone: until < -1 }];
-        })
-        .sort((a, b) => Number(a.gone) - Number(b.gone) || a.until - b.until),
-    [events, mode, now],
-  );
+  const rows = useMemo(() => {
+    if (!events?.length) return [];
+    const nowMinutes = minutesOf(dublinTime.format(now));
+    const departure = mode === "departures";
+    return events
+      .flatMap((event) => {
+        const expected = railTime(
+          departure ? event.expectedDeparture : event.expectedArrival,
+        );
+        const scheduled = railTime(
+          departure ? event.scheduledDeparture : event.scheduledArrival,
+        );
+        const time = expected ?? scheduled;
+        if (!time) return [];
+        const until = minutesUntil(time, nowMinutes);
+        // a minute of grace before calling it gone, on this board's own
+        // time (departure or arrival)
+        return [{ event, scheduled, time, until, gone: until < -1 }];
+      })
+      .sort((a, b) => Number(a.gone) - Number(b.gone) || a.until - b.until);
+  }, [events, mode, now]);
   const keyed = useMemo(
     () => uniqueKeys(rows, (row) => `${row.event.trainCode}:${row.time}`),
     [rows],
@@ -294,16 +295,13 @@ function StationSearch({
   setSearch: (search: string) => void;
 }) {
   const needle = search.trim().toLocaleLowerCase("en-IE");
+  const indexed = useMemo(
+    () => indexStations(list.data ?? []),
+    [list.data],
+  );
   const matches = useMemo(
-    () =>
-      (list.data ?? [])
-        .filter((station) =>
-          `${station.stationDesc} ${station.stationCode}`
-            .toLocaleLowerCase("en-IE")
-            .includes(needle),
-        )
-        .sort((a, b) => a.stationDesc.localeCompare(b.stationDesc, "en-IE")),
-    [list.data, needle],
+    () => filterStations(indexed, needle),
+    [indexed, needle],
   );
   const renderStation = useCallback(
     (station: Station, index: number) => (

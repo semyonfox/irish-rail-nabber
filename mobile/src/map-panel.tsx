@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 
 import type { MapPoint } from "./map-data";
@@ -38,7 +38,11 @@ export function MapPanel({
   const { height } = useWindowDimensions();
   const mapHeight = Math.max(320, Math.min(500, Math.round(height * 0.54)));
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = points.find(({ id }) => id === selectedId);
+  const clearSelected = useCallback(() => setSelectedId(null), []);
+  const selected = useMemo(
+    () => (selectedId ? points.find(({ id }) => id === selectedId) : undefined),
+    [points, selectedId],
+  );
 
   return (
     <View style={{ gap: 10 }}>
@@ -97,7 +101,7 @@ export function MapPanel({
                 <Button
                   label="Close vehicle details"
                   icon="close"
-                  onPress={() => setSelectedId(null)}
+                  onPress={clearSelected}
                 />
               </View>
             ) : (
