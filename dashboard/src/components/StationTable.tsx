@@ -6,6 +6,8 @@ import {
   legacyCreateColumnHelper,
   useLegacyTable,
 } from "@tanstack/react-table/legacy";
+import { Link } from "react-router-dom";
+import { useAuth } from "../auth/useAuth";
 import { STATION_DELAY_STATS } from "../graphql/queries";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import { formatPct } from "../utils/format";
@@ -42,11 +44,14 @@ export default function StationTable({
   const [sorting, setSorting] = useState<SortingState>([{ id: "avgLateMinutes", desc: true }]);
   const [search, setSearch] = useState("");
   const [hours, setHours] = useState(24);
+  const { user, loading: authLoading } = useAuth();
+  const paid = user?.role === "coffee" || user?.role === "pro" || user?.role === "admin";
 
   const [{ data, fetching, error, operation }, retry] = usePollingQuery<StationDelayStatsData>({
     query: STATION_DELAY_STATS,
     variables: { hours, limit: 200 },
     pollInterval: 30000,
+    pause: !paid,
   });
 
   const columns = useMemo(
@@ -115,6 +120,19 @@ export default function StationTable({
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
   });
+
+  if (authLoading) {
+    return <Empty>Loading station data…</Empty>;
+  }
+
+  if (!paid) {
+    return (
+      <Empty>
+        Station delay rankings are included with Coffee Club and Pro.{" "}
+        <Link to="/pricing">See plans</Link>
+      </Empty>
+    );
+  }
 
   if (fetching && !data) {
     return <Empty>Loading station data…</Empty>;
