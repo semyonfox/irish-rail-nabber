@@ -2226,8 +2226,6 @@ class NtaBusDaemon:
                             "stop-time count changed while reading the static archive"
                         )
 
-                    # a new feed is too small to trigger autoanalyze. without it
-                    # journey queries can scan the whole feed for each observation
                     await connection.execute("ANALYZE bus_trips (feed_version_id)")
                     await connection.execute(
                         """UPDATE transit_feed_versions
@@ -3096,8 +3094,6 @@ class NtaBusDaemon:
                             retired_id,
                         )
 
-                    # a poll can finish after its timetable retires. bind the final
-                    # poll time so the archive lookup reads only its own chunk
                     snapshots = await connection.execute(
                         """SELECT DISTINCT p.feed_version_id, p.last_seen_at
                            FROM bus_vehicle_positions p
