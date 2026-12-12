@@ -2226,6 +2226,7 @@ class NtaBusDaemon:
                             "stop-time count changed while reading the static archive"
                         )
 
+                    await connection.execute("ANALYZE bus_trips (feed_version_id)")
                     await connection.execute(
                         """UPDATE transit_feed_versions
                            SET imported_at = NOW(), shapes_imported = TRUE
@@ -3078,23 +3079,39 @@ class NtaBusDaemon:
                         (STATIC_IMPORT_LOCK,),
                     )
                 ).fetchone()
-                retired_ids = (
-                    await (
-                        await connection.execute(RETIRED_TIMETABLES_SQL, (FEED_SOURCE,))
-                    ).fetchall()
-                    if locked and locked[0]
-                    else []
-                )
-                for (retired_id,) in retired_ids:
-                    retired = await connection.execute(
-                        "DELETE FROM bus_stop_times WHERE feed_version_id = %s",
-                        (retired_id,),
+                if locked and locked[0]:
+                    retired_ids = await connection.execute(
+                        RETIRED_TIMETABLES_SQL, (FEED_SOURCE,)
                     )
-                    logger.info(
-                        "pruned %s stop times from retired timetable %s",
-                        retired.rowcount,
-                        retired_id,
+                    for (retired_id,) in await retired_ids.fetchall():
+                        retired = await connection.execute(
+                            "DELETE FROM bus_stop_times WHERE feed_version_id = %s",
+                            (retired_id,),
+                        )
+                        logger.info(
+                            "pruned %s stop times from retired timetable %s",
+                            retired.rowcount,
+                            retired_id,
+                        )
+
+                    snapshots = await connection.execute(
+                        """SELECT DISTINCT p.feed_version_id, p.last_seen_at
+                           FROM bus_vehicle_positions p
+                           JOIN transit_feed_versions v ON v.id = p.feed_version_id
+                           WHERE v.source = %s AND NOT v.is_active""",
+                        (FEED_SOURCE,),
                     )
+                    for version_id, seen_at in await snapshots.fetchall():
+                        await connection.execute(
+                            """DELETE FROM bus_vehicle_positions p
+                               USING bus_vehicle_observations a
+                               WHERE p.feed_version_id = %s AND p.last_seen_at = %s
+                                 AND a.fetched_at = %s
+                                 AND a.feed_version_id = p.feed_version_id
+                                 AND a.vehicle_instance_key = p.vehicle_instance_key""",
+                            (version_id, seen_at, seen_at),
+                            prepare=False,
+                        )
 
             samples = trips = 0
             deadline = time.monotonic() + EXPIRY_RUN_SECONDS
