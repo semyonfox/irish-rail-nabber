@@ -357,6 +357,12 @@ keeps taking batches for up to two minutes, so a backlog after downtime clears
 within a few runs. Migration 021 vacuums the working tables after 2% of a
 table is dead rather than the default 20%.
 
+A poll can finish after its timetable retires, which leaves those vehicles in
+`bus_vehicle_positions` with no active timetable to replace them. The same
+upkeep run deletes them once their final poll is in the vehicle archive. Before
+this, 76,068 rows had built up by December 2026, and 7,803 of them had never
+reached the archive.
+
 Space freed this way is reused but not returned. A fresh primary key on
 `bus_delay_samples` takes about 114 bytes a row against 225 in production
 after the backlog, so once expiry has caught up, rebuild the bloated keys
