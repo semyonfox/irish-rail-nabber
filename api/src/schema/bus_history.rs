@@ -329,7 +329,6 @@ impl BusHistoryQuery {
                     "WITH stats AS (
                          SELECT scope_id AS stop_id, MAX(feed_version_id) AS feed_version_id,
                                 (SUM(delay_seconds::numeric * sample_count) / SUM(sample_count))::float8 AS avg_delay_seconds,
-                                bus_histogram_percentile(array_agg(delay_seconds), array_agg(sample_count), 0.95) AS p95_delay_seconds,
                                 MAX(delay_seconds)::int4 AS max_delay_seconds,
                                 (100.0 * COALESCE(SUM(sample_count) FILTER (WHERE delay_seconds BETWEEN -60 AND 300), 0) / SUM(sample_count))::float8 AS on_time_pct,
                                 SUM(sample_count)::bigint AS sample_count
@@ -338,18 +337,28 @@ impl BusHistoryQuery {
                            AND bucket >= time_bucket(INTERVAL '1 hour', $1::timestamptz)
                            AND ($3::text IS NULL OR scope_id = $3)
                          GROUP BY scope_id
+                     ), ranked AS (
+                         SELECT stats.*, COALESCE(stop.stop_name, stats.stop_id) AS stop_name
+                         FROM stats
+                         LEFT JOIN bus_stops stop
+                            ON stop.feed_version_id = stats.feed_version_id
+                           AND stop.stop_id = stats.stop_id
+                         WHERE ($2::text IS NULL OR stop.stop_name ILIKE $2 OR stats.stop_id ILIKE $2)
+                         ORDER BY stats.avg_delay_seconds DESC, stats.stop_id
+                         LIMIT $4
                      )
-                     SELECT stats.feed_version_id, stats.stop_id,
-                            COALESCE(stop.stop_name, stats.stop_id) AS stop_name,
-                            stats.avg_delay_seconds, stats.p95_delay_seconds, stats.max_delay_seconds,
-                            stats.on_time_pct, stats.sample_count
-                     FROM stats
-                     LEFT JOIN bus_stops stop
-                        ON stop.feed_version_id = stats.feed_version_id
-                       AND stop.stop_id = stats.stop_id
-                     WHERE ($2::text IS NULL OR stop.stop_name ILIKE $2 OR stats.stop_id ILIKE $2)
-                     ORDER BY stats.avg_delay_seconds DESC, stats.stop_id
-                     LIMIT $4",
+                     SELECT ranked.feed_version_id, ranked.stop_id, ranked.stop_name,
+                            ranked.avg_delay_seconds, p95.p95_delay_seconds, ranked.max_delay_seconds,
+                            ranked.on_time_pct, ranked.sample_count
+                     FROM ranked
+                     CROSS JOIN LATERAL (
+                         SELECT bus_histogram_percentile(array_agg(h.delay_seconds), array_agg(h.sample_count), 0.95) AS p95_delay_seconds
+                         FROM bus_delay_histogram h
+                         WHERE h.scope_kind = 'stop'
+                           AND h.scope_id = ranked.stop_id
+                           AND h.bucket >= time_bucket(INTERVAL '1 hour', $1::timestamptz)
+                     ) p95
+                     ORDER BY ranked.avg_delay_seconds DESC, ranked.stop_id",
                 )
                 .bind(history_cutoff(hours))
                 .bind(search)
