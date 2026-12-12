@@ -12,7 +12,11 @@ pub async fn record_daily_request(
     subject: &str,
     role_snapshot: &str,
 ) -> Result<DailyUsageRecord, sqlx::Error> {
-    sqlx::query_as::<_, DailyUsageRecord>(
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET LOCAL synchronous_commit = off")
+        .execute(&mut *tx)
+        .await?;
+    let usage = sqlx::query_as::<_, DailyUsageRecord>(
         "
         INSERT INTO api_daily_usage (for_date, subject, request_count, role_snapshot, updated_at)
         VALUES (CURRENT_DATE, $1, 1, $2, NOW())
@@ -26,8 +30,10 @@ pub async fn record_daily_request(
     )
     .bind(subject)
     .bind(role_snapshot)
-    .fetch_one(pool)
-    .await
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(usage)
 }
 
 pub async fn get_subject_usage(
