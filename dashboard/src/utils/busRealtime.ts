@@ -57,6 +57,8 @@ export function busFeedState(status: BusRealtimeStatus | null, fetching: boolean
 }
 
 // ADR-0004
+export const BUS_FEED_STALE_MS = 240_000;
+
 export function busSourceStatus(
   status: BusRealtimeStatus | null,
   source: "vehicles" | "tripUpdates",
@@ -68,7 +70,44 @@ export function busSourceStatus(
     null;
   const age = lastSuccessAt == null ? NaN : now - Date.parse(lastSuccessAt);
   // ADR-0004
-  return { ...status, lastSuccessAt, isLive: Number.isFinite(age) && age >= 0 && age < 240_000 };
+  return {
+    ...status,
+    lastSuccessAt,
+    isLive: Number.isFinite(age) && age >= 0 && age < BUS_FEED_STALE_MS,
+  };
+}
+
+export function sameBusRealtimeStatus(
+  left: BusRealtimeStatus | null,
+  right: BusRealtimeStatus | null,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.isLive === right.isLive &&
+    left.lastSuccessAt === right.lastSuccessAt &&
+    left.vehiclesLastSuccessAt === right.vehiclesLastSuccessAt &&
+    left.tripUpdatesLastSuccessAt === right.tripUpdatesLastSuccessAt
+  );
+}
+
+export function soonestFeedExpiry(
+  status: BusRealtimeStatus | null,
+  staleMs = BUS_FEED_STALE_MS,
+): number | null {
+  if (!status) return null;
+  let soonest: number | null = null;
+  for (const value of [
+    status.vehiclesLastSuccessAt,
+    status.tripUpdatesLastSuccessAt,
+    status.lastSuccessAt,
+  ]) {
+    if (!value) continue;
+    const expires = Date.parse(value) + staleMs;
+    if (!Number.isFinite(expires)) continue;
+    if (soonest == null || expires < soonest) soonest = expires;
+  }
+  return soonest;
 }
 
 export function busUpdateAge(value: string | null | undefined, now = Date.now()) {

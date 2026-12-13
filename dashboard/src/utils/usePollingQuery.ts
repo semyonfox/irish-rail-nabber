@@ -1,6 +1,22 @@
 import { useEffect, useRef } from "react";
 import { useQuery, type AnyVariables, type DocumentInput, type RequestPolicy } from "urql";
 
+// a visibility resume and a timer can land in the same turn, before urql
+// reports fetching. collapse that pair into one request.
+export const POLL_COALESCE_MS = 500;
+
+export function canPollNow(input: { visible: boolean; online: boolean; busy: boolean }): boolean {
+  return input.visible && input.online && !input.busy;
+}
+
+export function shouldIssuePoll(
+  lastIssuedAt: number,
+  now: number,
+  coalesceMs = POLL_COALESCE_MS,
+): boolean {
+  return now - lastIssuedAt >= coalesceMs;
+}
+
 export function usePollingQuery<
   Data = unknown,
   Variables extends AnyVariables = AnyVariables,
@@ -27,33 +43,64 @@ export function usePollingQuery<
   useEffect(() => {
     if (!opts.pollInterval || opts.pause) return;
 
-    let timeout: ReturnType<typeof setTimeout>;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    let lastIssuedAt = Date.now();
+    const interval = opts.pollInterval;
+
+    const clearTimer = () => {
+      if (timeout === undefined) return;
+      clearTimeout(timeout);
+      timeout = undefined;
+    };
+
+    const issue = () => {
+      const now = Date.now();
+      if (
+        !canPollNow({
+          visible: document.visibilityState === "visible",
+          online: navigator.onLine,
+          busy: fetchingRef.current,
+        }) ||
+        !shouldIssuePoll(lastIssuedAt, now)
+      ) {
+        return;
+      }
+      lastIssuedAt = now;
+      reexecute({ requestPolicy: "network-only" });
+    };
+
     const schedule = () => {
-      // Small jitter prevents every mounted widget and browser tab from
-      // hammering the API at the same instant.
+      clearTimer();
+      if (stopped || document.visibilityState !== "visible" || !navigator.onLine) return;
       const jitter = 0.9 + Math.random() * 0.2;
-      timeout = setTimeout(poll, opts.pollInterval! * jitter);
+      timeout = setTimeout(() => {
+        timeout = undefined;
+        issue();
+        schedule();
+      }, interval * jitter);
     };
-    const poll = () => {
-      if (document.visibilityState === "visible" && navigator.onLine && !fetchingRef.current) {
-        reexecute({ requestPolicy: "network-only" });
+
+    const onVisibleOrOnline = () => {
+      if (document.visibilityState !== "visible" || !navigator.onLine) {
+        clearTimer();
+        return;
       }
-      schedule();
-    };
-    const resume = () => {
-      if (document.visibilityState === "visible" && navigator.onLine && !fetchingRef.current) {
-        reexecute({ requestPolicy: "network-only" });
-      }
+      issue();
+      if (timeout === undefined) schedule();
     };
 
     schedule();
-    document.addEventListener("visibilitychange", resume);
-    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", onVisibleOrOnline);
+    window.addEventListener("online", onVisibleOrOnline);
+    window.addEventListener("offline", clearTimer);
 
     return () => {
-      clearTimeout(timeout);
-      document.removeEventListener("visibilitychange", resume);
-      window.removeEventListener("online", resume);
+      stopped = true;
+      clearTimer();
+      document.removeEventListener("visibilitychange", onVisibleOrOnline);
+      window.removeEventListener("online", onVisibleOrOnline);
+      window.removeEventListener("offline", clearTimer);
     };
   }, [opts.pollInterval, opts.pause, reexecute]);
 

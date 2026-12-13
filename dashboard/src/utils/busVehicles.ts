@@ -30,6 +30,19 @@ export function busVehicleKey(vehicle: BusVehicle) {
   );
 }
 
+export function busFleetDrawKey(
+  vehicles: readonly BusVehicle[],
+  selectedKey: string | null,
+  selectedRouteId: string | null,
+  bunchedTripIds: readonly string[],
+): string {
+  let key = `${selectedKey ?? ""}\t${selectedRouteId ?? ""}\t${bunchedTripIds.join(",")}`;
+  for (const vehicle of vehicles) {
+    key += `\n${busVehicleKey(vehicle)}\t${vehicle.longitude}\t${vehicle.latitude}\t${vehicle.routeId ?? ""}\t${vehicle.tripId ?? ""}`;
+  }
+  return key;
+}
+
 export function busVehicleRoute(vehicle: BusVehicle) {
   return vehicle.routeShortName?.trim() || vehicle.routeId?.trim() || "Bus";
 }
