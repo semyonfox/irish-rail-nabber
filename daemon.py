@@ -20,7 +20,9 @@ bug fixes over the original version:
 """
 
 import asyncio
+import functools
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -170,7 +172,7 @@ def _trim_cache(cache: dict, max_size: int) -> int:
     overflow = len(cache) - max_size
     if overflow <= 0:
         return 0
-    for key in list(cache.keys())[:overflow]:
+    for key in tuple(itertools.islice(cache, overflow)):
         del cache[key]
     return overflow
 
@@ -443,27 +445,28 @@ def extract_text(element: Optional[ET.Element], tag: str, default: str = "") -> 
 def to_time_or_none(val: str) -> Optional[str]:
     """convert empty/missing time strings to None for TIME columns.
     non-empty strings are returned as-is for PostgreSQL to parse."""
-    if not val or not val.strip():
+    if not val:
         return None
-    return val.strip()
+    stripped = val.strip()
+    return stripped or None
 
 
 def to_int_or_none(val: str) -> Optional[int]:
     """parse integers including negatives. handles '-1', '0', '5', etc.
     returns None for empty or non-numeric strings."""
-    if not val or not val.strip():
+    if not val:
         return None
     try:
-        return int(val.strip())
+        return int(val)
     except ValueError:
         return None
 
 
 def _parse_float_or_none(val: str) -> Optional[float]:
-    if not val or not val.strip():
+    if not val:
         return None
     try:
-        return float(val.strip())
+        return float(val)
     except ValueError:
         return None
 
@@ -537,6 +540,7 @@ def to_bool(val: str) -> bool:
     return val.strip() == "1" if val else False
 
 
+@functools.lru_cache(maxsize=256)
 def parse_hacon_datetime(val: str) -> Optional[datetime]:
     """parse HACON dd/MM/yyyy HH:mm:ss timestamps.
 
@@ -898,17 +902,21 @@ class IrishRailDaemon:
         status: str,
         error: str = None,
         duration_ms: int = 0,
+        *,
+        conn=None,
     ):
         """log fetch attempt to database for monitoring"""
+        sql = """INSERT INTO fetch_history
+                 (endpoint, record_count, status, error_msg, duration_ms, fetched_at)
+                 VALUES (%s, %s, %s, %s, %s, NOW())"""
+        params = (endpoint, count, status, error, duration_ms)
+        if conn is not None:
+            await conn.execute(sql, params)
+            return
         try:
-            async with self.pool.connection() as conn:
-                await conn.execute(
-                    """INSERT INTO fetch_history
-                       (endpoint, record_count, status, error_msg, duration_ms, fetched_at)
-                       VALUES (%s, %s, %s, %s, %s, NOW())""",
-                    (endpoint, count, status, error, duration_ms),
-                )
-                await conn.commit()
+            async with self.pool.connection() as pooled_conn:
+                await pooled_conn.execute(sql, params)
+                await pooled_conn.commit()
         except Exception as e:
             logger.warning(f"failed to record fetch: {e}")
 
@@ -1124,7 +1132,7 @@ class IrishRailDaemon:
 
     async def fetch_trains(self):
         """capture live train positions (per-train dedup with freshness heartbeat)"""
-        start = datetime.now()
+        start_mono = time.monotonic()
         if self.upstream_paused("getCurrentTrainsXML"):
             return
         xml = await self.fetch_api("getCurrentTrainsXML")
@@ -1135,6 +1143,26 @@ class IrishRailDaemon:
 
         try:
             content_hash = hash(xml)
+            now_mono = time.monotonic()
+            prev_hashes = self.prev_train_hashes
+            if (
+                content_hash == self.prev_trains_hash
+                and prev_hashes
+                and all(
+                    (now_mono - ts) < TRAIN_SNAPSHOT_HEARTBEAT_SECONDS
+                    for _, ts in prev_hashes.values()
+                )
+            ):
+                prev_type_updated = self._type_map_updated
+                await self._refresh_type_map()
+                if self._type_map_updated == prev_type_updated:
+                    duration = int((time.monotonic() - start_mono) * 1000)
+                    await self.record_fetch(
+                        "getCurrentTrainsXML", 0, "success", duration_ms=duration
+                    )
+                    logger.info("trains: 0 records")
+                    return
+
             root, ns = _parse_xml_root(xml)
             if len(root):
                 await self._refresh_type_map()
@@ -1146,16 +1174,14 @@ class IrishRailDaemon:
             t_date = f"{ns}TrainDate"
             t_dir = f"{ns}Direction"
             t_msg = f"{ns}PublicMessage"
-            now_mono = time.monotonic()
             rows_to_insert = []
             pending_hashes: Dict[str, Tuple[int, float]] = {}
             type_map = self._type_map
-            prev_hashes = self.prev_train_hashes
             try:
                 for train in root:
                     try:
                         fields = {
-                            c.tag: c.text.strip() for c in train if c.text is not None
+                            c.tag: c.text.strip() for c in train if c.text
                         }
                         code = fields.get(t_code)
                         if not code:
@@ -1179,7 +1205,9 @@ class IrishRailDaemon:
                                 train_type,
                             )
                         )
-                        previous = pending_hashes.get(code, prev_hashes.get(code))
+                        previous = pending_hashes.get(code)
+                        if previous is None:
+                            previous = prev_hashes.get(code)
                         if (
                             previous is not None
                             and previous[0] == fp
@@ -1207,6 +1235,7 @@ class IrishRailDaemon:
                 root.clear()
             del root, xml
 
+            count = len(rows_to_insert)
             if rows_to_insert:
                 async with self.pool.connection() as conn:
                     await _execute_batch(
@@ -1218,16 +1247,24 @@ class IrishRailDaemon:
                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())""",
                         rows_to_insert,
                     )
+                    duration = int((time.monotonic() - start_mono) * 1000)
+                    await self.record_fetch(
+                        "getCurrentTrainsXML",
+                        count,
+                        "success",
+                        duration_ms=duration,
+                        conn=conn,
+                    )
                     await conn.commit()
+            else:
+                duration = int((time.monotonic() - start_mono) * 1000)
+                await self.record_fetch(
+                    "getCurrentTrainsXML", 0, "success", duration_ms=duration
+                )
 
             self.prev_train_hashes.update(pending_hashes)
             _trim_cache(self.prev_train_hashes, MAX_HASH_CACHE_SIZE)
             self.prev_trains_hash = content_hash
-            count = len(rows_to_insert)
-            duration = int((datetime.now() - start).total_seconds() * 1000)
-            await self.record_fetch(
-                "getCurrentTrainsXML", count, "success", duration_ms=duration
-            )
             logger.info(f"trains: {count} records")
 
         except Exception as e:
@@ -1247,7 +1284,7 @@ class IrishRailDaemon:
            (benchmark shows only ~1 of 75 trains changes per poll, so per-train
             dedup eliminates 98.6% of would-be inserts)
         """
-        start = datetime.now()
+        start_mono = time.monotonic()
         if self.upstream_paused("getHaconTrainsXML"):
             return
         xml = await self.fetch_api("getHaconTrainsXML")
@@ -1260,7 +1297,7 @@ class IrishRailDaemon:
             # whole-response dedup (cheap escape hatch — most polls hit this)
             content_hash = hash(xml)
             if content_hash == self.prev_hacon_hash:
-                duration = int((datetime.now() - start).total_seconds() * 1000)
+                duration = int((time.monotonic() - start_mono) * 1000)
                 await self.record_fetch(
                     "getHaconTrainsXML", 0, "success", duration_ms=duration
                 )
@@ -1290,7 +1327,7 @@ class IrishRailDaemon:
             try:
                 for train in root:
                     fields = {
-                        c.tag: c.text.strip() for c in train if c.text is not None
+                        c.tag: c.text.strip() for c in train if c.text
                     }
                     code = fields.get(t_code)
                     if not code:
@@ -1320,7 +1357,9 @@ class IrishRailDaemon:
                             )
                         )
 
-                        previous = pending_hashes.get(code, prev_hashes.get(code))
+                        previous = pending_hashes.get(code)
+                        if previous is None:
+                            previous = prev_hashes.get(code)
                         if previous == fp:
                             unchanged += 1
                             continue
@@ -1358,6 +1397,7 @@ class IrishRailDaemon:
                 root.clear()
             del root, xml
 
+            inserted = len(rows_to_insert)
             if rows_to_insert:
                 async with self.pool.connection() as conn:
                     await _execute_batch(
@@ -1372,16 +1412,24 @@ class IrishRailDaemon:
                                    %s, %s, %s, %s, NOW())""",
                         rows_to_insert,
                     )
+                    duration = int((time.monotonic() - start_mono) * 1000)
+                    await self.record_fetch(
+                        "getHaconTrainsXML",
+                        inserted,
+                        "success",
+                        duration_ms=duration,
+                        conn=conn,
+                    )
                     await conn.commit()
+            else:
+                duration = int((time.monotonic() - start_mono) * 1000)
+                await self.record_fetch(
+                    "getHaconTrainsXML", 0, "success", duration_ms=duration
+                )
 
-            inserted = len(rows_to_insert)
             self.prev_hacon_train_hashes.update(pending_hashes)
             _trim_cache(self.prev_hacon_train_hashes, MAX_HASH_CACHE_SIZE)
             self.prev_hacon_hash = content_hash
-            duration = int((datetime.now() - start).total_seconds() * 1000)
-            await self.record_fetch(
-                "getHaconTrainsXML", inserted, "success", duration_ms=duration
-            )
             if inserted > 0:
                 total = inserted + unchanged
                 logger.info(
@@ -1395,7 +1443,7 @@ class IrishRailDaemon:
 
     async def fetch_all_station_boards(self):
         """poll all stations for arrivals/departures (per-station dedup)"""
-        start = datetime.now()
+        start_mono = time.monotonic()
         if self.upstream_paused("getStationDataByCodeXML"):
             return
 
@@ -1412,12 +1460,25 @@ class IrishRailDaemon:
 
         semaphore = asyncio.Semaphore(STATION_FETCH_CONCURRENCY)
 
-        async def fetch_with_limit(code):
+        async def fetch_and_parse(code: str):
             async with semaphore:
-                return await self._fetch_board_xml(code)
+                _, xml = await self._fetch_board_xml(code)
+            if not xml:
+                return None
+            content_hash = hash(_TIMESTAMP_RE.sub("", xml))
+            if self.prev_boards_hashes.get(code) == content_hash:
+                return (code, content_hash, None, None)
+            try:
+                rows_to_insert, pending_hashes = self._parse_station_events(code, xml)
+            except ET.ParseError as e:
+                logger.debug(f"board parse error for {code}: {e}")
+                return None
+            return (code, content_hash, rows_to_insert, pending_hashes)
 
-        fetch_tasks = [fetch_with_limit(code) for code in self.station_codes]
-        board_results = await asyncio.gather(*fetch_tasks, return_exceptions=True)
+        board_results = await asyncio.gather(
+            *(fetch_and_parse(code) for code in self.station_codes),
+            return_exceptions=True,
+        )
 
         changed_count = 0
         had_success = False
@@ -1430,24 +1491,13 @@ class IrishRailDaemon:
             if isinstance(result, Exception):
                 logger.debug(f"fetch error: {result}")
                 continue
-
-            station_code, xml = result
-            if not xml:
+            if result is None:
                 continue
 
-            content_hash = hash(_TIMESTAMP_RE.sub("", xml))
-            if self.prev_boards_hashes.get(station_code) == content_hash:
+            station_code, content_hash, rows_to_insert, pending_hashes = result
+            if rows_to_insert is None:
                 had_success = True
                 continue
-
-            try:
-                rows_to_insert, pending_hashes = self._parse_station_events(
-                    station_code, xml
-                )
-            except ET.ParseError as e:
-                logger.debug(f"board parse error for {station_code}: {e}")
-                continue
-
             if not rows_to_insert:
                 self.prev_boards_hashes[station_code] = content_hash
                 had_success = True
@@ -1469,6 +1519,7 @@ class IrishRailDaemon:
                                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                                        %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())"""
 
+        recorded_in_tx = False
         if parsed_batches:
             all_rows = [
                 row
@@ -1479,8 +1530,18 @@ class IrishRailDaemon:
                 combined_ok = False
                 try:
                     await _execute_batch(conn, station_insert_sql, all_rows)
+                    duration = int((time.monotonic() - start_mono) * 1000)
+                    await self.record_fetch(
+                        "getStationDataByCodeXML",
+                        len(all_rows),
+                        "success",
+                        error=None,
+                        duration_ms=duration,
+                        conn=conn,
+                    )
                     await conn.commit()
                     combined_ok = True
+                    recorded_in_tx = True
                 except Exception:
                     if hasattr(conn, "rollback"):
                         try:
@@ -1530,15 +1591,16 @@ class IrishRailDaemon:
 
             _trim_cache(self.prev_train_at_station_hashes, MAX_HASH_CACHE_SIZE)
 
-        duration = int((datetime.now() - start).total_seconds() * 1000)
-        status = "success" if had_success and write_error is None else "failed"
-        await self.record_fetch(
-            "getStationDataByCodeXML",
-            total_records,
-            status,
-            error=write_error,
-            duration_ms=duration,
-        )
+        if not recorded_in_tx:
+            duration = int((time.monotonic() - start_mono) * 1000)
+            status = "success" if had_success and write_error is None else "failed"
+            await self.record_fetch(
+                "getStationDataByCodeXML",
+                total_records,
+                status,
+                error=write_error,
+                duration_ms=duration,
+            )
         if changed_count > 0:
             logger.info(
                 f"station boards: {total_records} records from "
@@ -1585,7 +1647,7 @@ class IrishRailDaemon:
             for board in root:
                 try:
                     fields = {
-                        c.tag: c.text.strip() for c in board if c.text is not None
+                        c.tag: c.text.strip() for c in board if c.text
                     }
                     train_code = fields.get(t_code)
                     if not train_code:
@@ -1597,13 +1659,24 @@ class IrishRailDaemon:
                     expected_arrival = fields.get(t_exp_arr) or None
                     expected_departure = fields.get(t_exp_dep) or None
                     late_str = fields.get(t_late)
-                    late_minutes = normalize_late_minutes(
-                        to_int_or_none(late_str) if late_str else None,
-                        scheduled_arrival,
-                        scheduled_departure,
-                        expected_arrival,
-                        expected_departure,
-                    )
+                    if late_str:
+                        try:
+                            late_val = int(late_str)
+                        except ValueError:
+                            late_minutes = None
+                        else:
+                            if -60 <= late_val <= 720:
+                                late_minutes = late_val
+                            else:
+                                late_minutes = normalize_late_minutes(
+                                    late_val,
+                                    scheduled_arrival,
+                                    scheduled_departure,
+                                    expected_arrival,
+                                    expected_departure,
+                                )
+                    else:
+                        late_minutes = None
                     status = fields.get(t_status, "")
                     last_location = fields.get(t_last_loc, "")
 
@@ -1617,11 +1690,20 @@ class IrishRailDaemon:
                         )
                     )
                     cache_key = f"{train_code}:{station_code}:{train_date}"
-                    previous = pending_hashes.get(cache_key, prev_hashes.get(cache_key))
+                    previous = pending_hashes.get(cache_key)
+                    if previous is None:
+                        previous = prev_hashes.get(cache_key)
                     if previous == fingerprint:
                         continue
 
                     due_str = fields.get(t_due)
+                    if due_str:
+                        try:
+                            due_in = int(due_str)
+                        except ValueError:
+                            due_in = None
+                    else:
+                        due_in = None
                     values = (
                         train_code,
                         station_code,
@@ -1637,7 +1719,7 @@ class IrishRailDaemon:
                         expected_departure,
                         late_minutes,
                         last_location,
-                        to_int_or_none(due_str) if due_str else None,
+                        due_in,
                         fields.get(t_loc_type) or None,
                         fields.get(t_orig_time) or None,
                         fields.get(t_dest_time) or None,
@@ -1685,7 +1767,7 @@ class IrishRailDaemon:
 
     async def fetch_all_train_movements(self):
         """track full journey paths for all live trains (with dedup)"""
-        start = datetime.now()
+        start_mono = time.monotonic()
         if self.upstream_paused("getCurrentTrainsXML"):
             return
 
@@ -1792,6 +1874,7 @@ class IrishRailDaemon:
                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                                    %s, %s, %s, %s, %s, %s, %s, NOW())"""
 
+            recorded_in_tx = False
             if parsed_batches:
                 all_rows = [
                     row
@@ -1802,8 +1885,17 @@ class IrishRailDaemon:
                     combined_ok = False
                     try:
                         await _execute_batch(conn, movement_insert_sql, all_rows)
+                        duration = int((time.monotonic() - start_mono) * 1000)
+                        await self.record_fetch(
+                            "getTrainMovementsXML",
+                            len(all_rows),
+                            "success",
+                            duration_ms=duration,
+                            conn=conn,
+                        )
                         await conn.commit()
                         combined_ok = True
+                        recorded_in_tx = True
                     except Exception:
                         if hasattr(conn, "rollback"):
                             try:
@@ -1852,10 +1944,11 @@ class IrishRailDaemon:
                 _trim_cache(self.prev_movement_hashes, MAX_HASH_CACHE_SIZE)
                 _trim_cache(self.prev_movement_xml_hashes, MAX_HASH_CACHE_SIZE)
 
-            duration = int((datetime.now() - start).total_seconds() * 1000)
-            await self.record_fetch(
-                "getTrainMovementsXML", total, "success", duration_ms=duration
-            )
+            if not recorded_in_tx:
+                duration = int((time.monotonic() - start_mono) * 1000)
+                await self.record_fetch(
+                    "getTrainMovementsXML", total, "success", duration_ms=duration
+                )
             logger.info(
                 f"train movements: {total} stops inserted, {skipped} trains unchanged"
             )
@@ -1894,7 +1987,7 @@ class IrishRailDaemon:
             for movement in root:
                 try:
                     fields = {
-                        c.tag: c.text.strip() for c in movement if c.text is not None
+                        c.tag: c.text.strip() for c in movement if c.text
                     }
                     code = fields.get(t_code)
                     if not code:
@@ -1933,9 +2026,9 @@ class IrishRailDaemon:
                 # LocationOrder distinguishes repeated visits to the same station.
                 cache_key = (code, row_date, location_code, location_order)
                 fingerprint = hash(values)
-                previous = pending_hashes.get(
-                    cache_key, prev_hashes.get(cache_key)
-                )
+                previous = pending_hashes.get(cache_key)
+                if previous is None:
+                    previous = prev_hashes.get(cache_key)
                 if previous == fingerprint:
                     continue
                 rows_to_insert.append(values)

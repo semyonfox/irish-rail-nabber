@@ -388,11 +388,11 @@ async def bench_memory(cycles: int = 100) -> tuple[float, float, dict[str, int]]
     current_bytes, peak_bytes = tracemalloc.get_traced_memory()
     tracemalloc.stop()
     cache_sizes = {
-        "train_hashes": len(daemon.prev_train_hashes),
-        "hacon_hashes": len(daemon.prev_hacon_train_hashes),
-        "board_hashes": len(daemon.prev_boards_hashes),
-        "station_event_hashes": len(daemon.prev_train_at_station_hashes),
-        "movement_hashes": len(daemon.prev_movement_hashes),
+        "train_hashes": len(getattr(daemon, "prev_train_hashes", {})),
+        "hacon_hashes": len(getattr(daemon, "prev_hacon_train_hashes", {})),
+        "board_hashes": len(getattr(daemon, "prev_boards_hashes", {})),
+        "station_event_hashes": len(getattr(daemon, "prev_train_at_station_hashes", {})),
+        "movement_hashes": len(getattr(daemon, "prev_movement_hashes", {})),
     }
     return current_bytes / 1024.0, peak_bytes / 1024.0, cache_sizes
 
@@ -413,7 +413,10 @@ async def run_all(profile_target: str | None, runs: int) -> None:
             profiler.enable()
             elapsed_ms, stats = await fn()
             profiler.disable()
-            print(f"{name:28s} {elapsed_ms:8.2f} ms  rows={stats['rows']}  batches={stats['executemany']}  commits={stats['commit']}")
+            print(
+                f"{name:28s} {elapsed_ms:8.2f} ms  rows={stats['rows']}  "
+                f"batches={stats['executemany']}  executes={stats['execute']}  commits={stats['commit']}"
+            )
             pstats.Stats(profiler).sort_stats("cumtime").print_stats(20)
         else:
             await fn()
@@ -426,7 +429,8 @@ async def run_all(profile_target: str | None, runs: int) -> None:
             lo = min(samples)
             print(
                 f"{name:28s} median={med:7.2f} ms  min={lo:7.2f} ms  "
-                f"rows={stats['rows']}  batches={stats['executemany']}  commits={stats['commit']}"
+                f"rows={stats['rows']}  batches={stats['executemany']}  "
+                f"executes={stats['execute']}  commits={stats['commit']}"
             )
 
     if not profile_target or profile_target == "memory":

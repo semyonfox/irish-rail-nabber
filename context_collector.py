@@ -20,6 +20,7 @@ import asyncio
 import csv
 import functools
 import io
+import itertools
 import json
 import logging
 import os
@@ -132,24 +133,22 @@ def _number(value: object) -> Optional[float]:
         return None
     val_type = type(value)
     if val_type is str:
-        text = value.strip()
-        if not text or text == "-" or text == "-99":
+        if not value or value == "-":
             return None
         try:
-            return float(text)
+            parsed = float(value)
         except ValueError:
             return None
+        return None if parsed == -99.0 else parsed
     if val_type is float or val_type is int:
         return None if value == -99 else float(value)
     if isinstance(value, bool):
         return None
-    text = str(value).strip()
-    if not text or text == "-" or text == "-99":
-        return None
     try:
-        return float(text)
+        parsed = float(str(value))
     except ValueError:
         return None
+    return None if parsed == -99.0 else parsed
 
 
 @functools.lru_cache(maxsize=256)
@@ -603,6 +602,7 @@ class ContextCollector:
         )
         rows: list[tuple] = []
         pending_cache: dict[tuple[int, datetime], tuple] = {}
+        prev_live_weather = self._prev_live_weather
         failed = 0
         for station_rows in results:
             if station_rows is None:
@@ -610,7 +610,9 @@ class ContextCollector:
                 continue
             for row in station_rows:
                 key = (row[0], row[1])
-                previous = pending_cache.get(key, self._prev_live_weather.get(key))
+                previous = pending_cache.get(key)
+                if previous is None:
+                    previous = prev_live_weather.get(key)
                 if previous == row:
                     continue
                 rows.append(row)
@@ -622,20 +624,20 @@ class ContextCollector:
                     await cur.executemany(WEATHER_UPSERT, rows)
                 await conn.commit()
 
-        self._prev_live_weather.update(pending_cache)
+        prev_live_weather.update(pending_cache)
         if pending_cache:
             batch_newest = max(key[1] for key in pending_cache)
             if self._newest_live_weather is None or batch_newest > self._newest_live_weather:
                 self._newest_live_weather = batch_newest
-        if self._prev_live_weather and self._newest_live_weather is not None:
+        if prev_live_weather and self._newest_live_weather is not None:
             cutoff = self._newest_live_weather - timedelta(hours=72)
-            stale_keys = [key for key in self._prev_live_weather if key[1] < cutoff]
+            stale_keys = [key for key in prev_live_weather if key[1] < cutoff]
             for key in stale_keys:
-                del self._prev_live_weather[key]
-        overflow = len(self._prev_live_weather) - MAX_WEATHER_CACHE_SIZE
+                del prev_live_weather[key]
+        overflow = len(prev_live_weather) - MAX_WEATHER_CACHE_SIZE
         if overflow > 0:
-            for key in list(self._prev_live_weather.keys())[:overflow]:
-                del self._prev_live_weather[key]
+            for key in tuple(itertools.islice(prev_live_weather, overflow)):
+                del prev_live_weather[key]
 
         await self.record_fetch(
             "met/observations", len(rows), "success" if not failed else "partial",

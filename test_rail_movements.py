@@ -365,6 +365,22 @@ class EfficiencyAndBoundsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(pool.batches), 1)
         self.assertEqual(pool.commits, 1)
 
+    async def test_fetch_trains_commits_batch_and_fetch_history_together(self):
+        daemon = IrishRailDaemon("unused")
+        pool = BatchingPool()
+        daemon.pool = pool
+        daemon._refresh_type_map = AsyncMock()
+        daemon.fetch_api = AsyncMock(
+            return_value=(
+                "<trains><train><TrainCode>A1</TrainCode><TrainStatus>R</TrainStatus>"
+                "<TrainLatitude>53.30</TrainLatitude><TrainLongitude>-6.2</TrainLongitude>"
+                "<TrainDate>11 Dec 2026</TrainDate><Direction>N</Direction><PublicMessage/></train></trains>"
+            )
+        )
+        await daemon.fetch_trains()
+        self.assertEqual(len(pool.batches), 1)
+        self.assertEqual(pool.commits, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
