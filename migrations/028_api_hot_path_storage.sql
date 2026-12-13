@@ -56,4 +56,26 @@ BEGIN
             fillfactor = 70
         );
     END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_class
+        WHERE oid = 'bus_stop_live'::regclass
+          AND reloptions @> ARRAY['autovacuum_vacuum_scale_factor=0.02', 'fillfactor=80']
+    ) THEN
+        ALTER TABLE bus_stop_live SET (
+            autovacuum_vacuum_scale_factor = 0.02,
+            fillfactor = 80
+        );
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_class
+        WHERE oid = 'bus_delay_samples'::regclass
+          AND reloptions @> ARRAY['autovacuum_vacuum_scale_factor=0.02', 'fillfactor=80']
+    ) THEN
+        ALTER TABLE bus_delay_samples SET (
+            autovacuum_vacuum_scale_factor = 0.02,
+            fillfactor = 80
+        );
+    END IF;
 END $$;
