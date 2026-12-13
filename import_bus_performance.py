@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import csv
 from datetime import datetime, timezone
+import email.utils
 import gzip
 import hashlib
 import io
@@ -19,8 +20,11 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 import re
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 from psycopg import sql
@@ -36,6 +40,9 @@ METRICS = (
 )
 COLUMNS = ("import_id", "operator_name", "route_short_name", "report_year", "report_period", *METRICS)
 MAX_ROWS = 30000
+_ROW_KEYS = frozenset(("S", "C", "R", "Ø"))
+_SENTINEL = object()
+_PERIOD_RE = re.compile(r"(?:Period |P)(\d{1,2})")
 
 
 def expression(kind: str, field: str) -> dict:
@@ -82,14 +89,46 @@ def metric_definitions() -> dict:
     }
 
 
+def _parse_retry_after(value: str | None) -> float | None:
+    if not value or not value.strip():
+        return None
+    cleaned = value.strip()
+    try:
+        seconds = float(cleaned)
+    except ValueError:
+        try:
+            retry_at = email.utils.parsedate_to_datetime(cleaned)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=timezone.utc)
+        seconds = (retry_at.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds()
+    return min(60.0, max(0.0, seconds)) if math.isfinite(seconds) else None
+
+
 def download_json(url: str, payload: dict | None = None) -> dict:
-    request = urllib.request.Request(
-        url, data=None if payload is None else json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", "X-PowerBI-ResourceKey": PUBLIC_REPORT,
-                 "User-Agent": "traein-public-performance-import/1"},
-    )
-    with urllib.request.urlopen(request, timeout=60) as response:
-        body = response.read(32 * 1024 * 1024 + 1)
+    body_bytes = None if payload is None else json.dumps(payload).encode()
+    headers = {
+        "Content-Type": "application/json",
+        "X-PowerBI-ResourceKey": PUBLIC_REPORT,
+        "User-Agent": "traein-public-performance-import/1",
+    }
+    for attempt in range(1, 5):
+        request = urllib.request.Request(url, data=body_bytes, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                body = response.read(32 * 1024 * 1024 + 1)
+            break
+        except urllib.error.HTTPError as error:
+            if (error.code != 429 and error.code < 500) or attempt == 4:
+                raise
+            retry_after = _parse_retry_after(error.headers.get("Retry-After") if error.headers else None)
+            delay = retry_after if retry_after is not None else random.uniform(0.5, 1.0) * min(30.0, 2 ** (attempt - 1))
+            time.sleep(delay)
+        except urllib.error.URLError:
+            if attempt == 4:
+                raise
+            time.sleep(random.uniform(0.5, 1.0) * min(30.0, 2 ** (attempt - 1)))
     if len(body) > 32 * 1024 * 1024:
         raise ValueError("Public source response exceeds the import size limit")
     result = json.loads(body)
@@ -126,7 +165,7 @@ def decode_rows(payload: dict, expected_names: list[str]) -> list[dict]:
     previous = None
     decoded = []
     for row in rows:
-        if set(row) - {"S", "C", "R", "Ø"}:
+        if not (row.keys() <= _ROW_KEYS):
             raise ValueError("Unexpected hierarchical/source row layout")
         if "S" in row:
             if schema is not None and schema != row["S"]:
@@ -154,8 +193,7 @@ def decode_rows(payload: dict, expected_names: list[str]) -> list[dict]:
                 except StopIteration:
                     raise ValueError("Source row is missing values") from None
             raw.append(value)
-        sentinel = object()
-        if next(values, sentinel) is not sentinel:
+        if next(values, _SENTINEL) is not _SENTINEL:
             raise ValueError("Source row has extra values")
         previous = raw
         by_transport_name = {}
@@ -183,6 +221,8 @@ def number(value: object) -> float | None:
 
 def normalize(families: dict[str, list[dict]]) -> list[dict]:
     combined: dict[tuple, dict] = {}
+    current_year = datetime.now(timezone.utc).year
+    period_match = _PERIOD_RE.fullmatch
     for family, rows in families.items():
         seen = set()
         for raw in rows:
@@ -191,9 +231,9 @@ def normalize(families: dict[str, list[dict]]) -> list[dict]:
             # reject missing dimensions so an incomplete import cannot appear complete
             if not isinstance(operator, str) or not operator.strip() or not isinstance(route, str) or not route.strip():
                 raise ValueError("Missing published route/operator identity")
-            if year is None or not year.is_integer() or not 2000 <= year <= datetime.now(timezone.utc).year:
+            if year is None or not year.is_integer() or not 2000 <= year <= current_year:
                 raise ValueError("Invalid published year")
-            match = re.fullmatch(r"(?:Period |P)(\d{1,2})", period or "")
+            match = period_match(period or "")
             if not match or not 1 <= int(match[1]) <= 13:
                 raise ValueError(f"Unrecognized reporting period: {period!r}")
             # The public EWT union labels the BE DAC contract "Bus Éireann".
@@ -204,7 +244,15 @@ def normalize(families: dict[str, list[dict]]) -> list[dict]:
             if key in seen:
                 raise ValueError(f"Duplicate route-period in {family}: {key!r}")
             seen.add(key)
-            record = combined.setdefault(key, dict(zip(COLUMNS[1:5], key, strict=True)))
+            record = combined.get(key)
+            if record is None:
+                record = {
+                    "operator_name": key[0],
+                    "route_short_name": key[1],
+                    "report_year": key[2],
+                    "report_period": key[3],
+                }
+                combined[key] = record
             for metric in METRICS:
                 if metric not in raw:
                     continue
