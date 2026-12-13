@@ -1,4 +1,4 @@
-use async_graphql::{ComplexObject, SimpleObject};
+use async_graphql::SimpleObject;
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, Utc};
 use serde::Serialize;
@@ -33,7 +33,7 @@ fn required_utc_datetime_to_string(dt: &DateTime<Utc>) -> String {
     dt.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct Station {
     pub station_code: String,
     pub station_desc: String,
@@ -186,27 +186,15 @@ pub struct BusShapePoint {
 }
 
 #[derive(Clone, SimpleObject)]
-#[graphql(complex)]
 pub struct BusRouteShape {
     pub route_id: String,
     pub route_short_name: Option<String>,
     pub shape_id: String,
     pub route_color: Option<String>,
     pub points: Vec<BusShapePoint>,
-}
-
-#[ComplexObject]
-impl BusRouteShape {
     /// the same points as an encoded polyline at five decimal places, a
     /// fraction of the size for drawing every live route at once
-    async fn polyline(&self) -> String {
-        let points: Vec<_> = self
-            .points
-            .iter()
-            .map(|point| (point.latitude, point.longitude))
-            .collect();
-        crate::geometry::encode_polyline(&points)
-    }
+    pub polyline: String,
 }
 
 #[derive(Clone, SimpleObject)]
@@ -244,7 +232,7 @@ impl From<BusRouteDelayRow> for BusRouteDelay {
     }
 }
 
-#[derive(SimpleObject, Serialize)]
+#[derive(Clone, SimpleObject, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrainPosition {
     pub train_code: String,
@@ -272,7 +260,7 @@ impl From<TrainPositionRow> for TrainPosition {
     }
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct RouteSegment {
     pub from_station_code: String,
     pub from_station_name: String,
@@ -303,7 +291,7 @@ impl From<RouteSegmentRow> for RouteSegment {
     }
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct StationEvent {
     pub train_code: String,
     pub station_code: Option<String>,
@@ -346,7 +334,7 @@ impl From<StationEventRow> for StationEvent {
     }
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct CountryBoardEvent {
     pub train_code: String,
     pub station_code: String,
@@ -391,7 +379,7 @@ impl From<CountryBoardEventRow> for CountryBoardEvent {
     }
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct TrainMovement {
     pub train_code: String,
     pub train_date: String,
@@ -434,7 +422,7 @@ impl From<TrainMovementRow> for TrainMovement {
     }
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct HourlyDelay {
     pub hour: String,
     pub station_code: Option<String>,
@@ -506,7 +494,7 @@ pub struct RouteReliability {
     pub train_count: i64,
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 pub struct FetchStatus {
     pub endpoint: Option<String>,
     pub last_status: Option<String>,

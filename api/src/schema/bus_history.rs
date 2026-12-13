@@ -166,7 +166,7 @@ impl BusHistoryQuery {
         stop_id: Option<String>,
         #[graphql(default = 24)] hours: i32,
         #[graphql(default)] resolution: BusHistoryResolution,
-    ) -> Result<Vec<BusHistoryPoint>> {
+    ) -> Result<Arc<Vec<BusHistoryPoint>>> {
         let route_id = route_id
             .map(|id| validate_identifier(id, "routeId"))
             .transpose()?;
@@ -237,7 +237,7 @@ impl BusHistoryQuery {
             })
             .await
             .map_err(|error| Error::new(error.to_string()))?;
-        Ok((*result).clone())
+        Ok(result)
     }
 
     /// searches the whole schedule, including timetable-only routes with no realtime data
@@ -249,7 +249,7 @@ impl BusHistoryQuery {
         route_id: Option<String>,
         feed_version_id: Option<i64>,
         #[graphql(default = 60)] limit: i32,
-    ) -> Result<Vec<BusRoute>> {
+    ) -> Result<Arc<Vec<BusRoute>>> {
         let search = search_pattern(search)?;
         let route_id = route_id
             .map(|id| validate_identifier(id, "routeId"))
@@ -292,7 +292,7 @@ impl BusHistoryQuery {
             })
             .await
             .map_err(|error| Error::new(error.to_string()))?;
-        Ok((*result).clone())
+        Ok(result)
     }
 
     /// stop rankings from the same delay bins as route and network history
@@ -309,7 +309,7 @@ impl BusHistoryQuery {
         _feed_version_id: Option<i64>,
         stop_id: Option<String>,
         #[graphql(default = 100)] limit: i32,
-    ) -> Result<Vec<BusStopStats>> {
+    ) -> Result<Arc<Vec<BusStopStats>>> {
         let hours = history_hours(ctx, hours, HistoryKind::StopRankings);
         let search = search_pattern(search)?;
         let stop_id = stop_id
@@ -371,7 +371,7 @@ impl BusHistoryQuery {
             })
             .await
             .map_err(|error| Error::new(error.to_string()))?;
-        Ok((*result).clone())
+        Ok(result)
     }
 
     /// latest prediction for each upcoming trip and stop on a route, including skipped stops
@@ -382,7 +382,7 @@ impl BusHistoryQuery {
         route_id: String,
         feed_version_id: i64,
         #[graphql(default = 100)] limit: i32,
-    ) -> Result<Vec<BusRouteStopDelay>> {
+    ) -> Result<Arc<Vec<BusRouteStopDelay>>> {
         let route_id = validate_identifier(route_id, "routeId")?;
         let feed_version_id = validate_feed_version(feed_version_id)?;
         let limit = limit.clamp(1, 200);
@@ -459,7 +459,7 @@ impl BusHistoryQuery {
             })
             .await
             .map_err(|error| Error::new(error.to_string()))?;
-        Ok((*result).clone())
+        Ok(result)
     }
 
     /// recorded journeys on a route, including trips no longer on the live board
@@ -471,7 +471,7 @@ impl BusHistoryQuery {
         route_id: String,
         #[graphql(default = 24)] hours: i32,
         #[graphql(default = 100)] limit: i32,
-    ) -> Result<Vec<BusJourney>> {
+    ) -> Result<Arc<Vec<BusJourney>>> {
         let feed_version_id = validate_feed_version(feed_version_id)?;
         let route_id = validate_identifier(route_id, "routeId")?;
         let hours = history_hours(ctx, hours, HistoryKind::Journeys);
@@ -513,7 +513,7 @@ impl BusHistoryQuery {
             })
             .await
             .map_err(|error| Error::new(error.to_string()))?;
-        Ok((*result).clone())
+        Ok(result)
     }
 
     /// last reported prediction at each stop of a recorded journey, not a confirmed arrival
@@ -525,7 +525,7 @@ impl BusHistoryQuery {
         route_id: String,
         trip_instance_key: String,
         #[graphql(default = 72)] hours: i32,
-    ) -> Result<Vec<BusRouteStopDelay>> {
+    ) -> Result<Arc<Vec<BusRouteStopDelay>>> {
         let feed_version_id = validate_feed_version(feed_version_id)?;
         let route_id = validate_identifier(route_id, "routeId")?;
         let trip_instance_key = validate_identifier(trip_instance_key, "tripInstanceKey")?;
@@ -578,7 +578,7 @@ impl BusHistoryQuery {
             })
             .await
             .map_err(|error| Error::new(error.to_string()))?;
-        Ok((*result).clone())
+        Ok(result)
     }
 }
 

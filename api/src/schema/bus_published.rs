@@ -66,7 +66,7 @@ impl BusPublishedQuery {
     async fn bus_published_dataset(
         &self,
         ctx: &Context<'_>,
-    ) -> Result<Option<BusPublishedDataset>> {
+    ) -> Result<Arc<Option<BusPublishedDataset>>> {
         let pool = ctx.data::<PgPool>()?.clone();
         let result = ctx
             .data::<QueryCache>()?
@@ -91,7 +91,7 @@ impl BusPublishedQuery {
             })
             .await
             .map_err(|error| Error::new(error.to_string()))?;
-        Ok((*result).clone())
+        Ok(result)
     }
 
     /// published route-period records, newest reporting period first
@@ -106,7 +106,7 @@ impl BusPublishedQuery {
         year: Option<i32>,
         #[graphql(default = 200)] limit: i32,
         #[graphql(default = 0)] offset: i32,
-    ) -> Result<BusPublishedPage> {
+    ) -> Result<Arc<BusPublishedPage>> {
         validate_import_id(&import_id)?;
         let search = search_pattern(search)?;
         let operator_name = operator_name
@@ -174,7 +174,7 @@ impl BusPublishedQuery {
             })
             .await
             .map_err(|error| Error::new(error.to_string()))?;
-        Ok((*result).clone())
+        Ok(result)
     }
 }
 

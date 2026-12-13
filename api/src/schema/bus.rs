@@ -85,11 +85,12 @@ fn group_bus_route_shapes(rows: Vec<BusShapePointRow>) -> Vec<BusRouteShape> {
             .is_none_or(|shape| shape.route_id != row.route_id || shape.shape_id != row.shape_id);
         if starts_new_shape {
             shapes.push(BusRouteShape {
-                route_id: row.route_id.clone(),
-                route_short_name: row.route_short_name.clone(),
-                shape_id: row.shape_id.clone(),
-                route_color: row.route_color.clone(),
+                route_id: row.route_id,
+                route_short_name: row.route_short_name,
+                shape_id: row.shape_id,
+                route_color: row.route_color,
                 points: Vec::new(),
+                polyline: String::new(),
             });
         }
         shapes
@@ -101,6 +102,15 @@ fn group_bus_route_shapes(rows: Vec<BusShapePointRow>) -> Vec<BusRouteShape> {
                 longitude: row.longitude,
                 sequence: row.shape_pt_sequence,
             });
+    }
+
+    for shape in &mut shapes {
+        shape.polyline = crate::geometry::encode_polyline_iter(
+            shape
+                .points
+                .iter()
+                .map(|point| (point.latitude, point.longitude)),
+        );
     }
 
     shapes
@@ -126,7 +136,7 @@ async fn evict_empty_scheduled_shapes(
 #[Object]
 impl BusQuery {
     #[graphql(complexity = 10)]
-    async fn bus_realtime_status(&self, ctx: &Context<'_>) -> Result<BusRealtimeStatus> {
+    async fn bus_realtime_status(&self, ctx: &Context<'_>) -> Result<Arc<BusRealtimeStatus>> {
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
         let pool = pool.clone();
@@ -164,7 +174,7 @@ impl BusQuery {
             .await
             .map_err(|error| Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     #[graphql(complexity = 25)]
@@ -173,7 +183,7 @@ impl BusQuery {
         ctx: &Context<'_>,
         search: Option<String>,
         #[graphql(default = 50)] limit: i32,
-    ) -> Result<Vec<BusStop>> {
+    ) -> Result<Arc<Vec<BusStop>>> {
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
         let pattern = search_pattern(search)?;
@@ -213,7 +223,7 @@ impl BusQuery {
             .await
             .map_err(|error| Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     #[graphql(complexity = 100)]
@@ -222,7 +232,7 @@ impl BusQuery {
         ctx: &Context<'_>,
         stop_id: String,
         #[graphql(default = 30)] limit: i32,
-    ) -> Result<Vec<BusDeparture>> {
+    ) -> Result<Arc<Vec<BusDeparture>>> {
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
         let stop_id = validate_identifier(stop_id, "stopId")?;
@@ -382,7 +392,7 @@ impl BusQuery {
         .await
         .map_err(|error| Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     #[graphql(complexity = 400)]
@@ -391,7 +401,7 @@ impl BusQuery {
         ctx: &Context<'_>,
         route_id: Option<String>,
         #[graphql(default = 2000)] limit: i32,
-    ) -> Result<Vec<BusVehicle>> {
+    ) -> Result<Arc<Vec<BusVehicle>>> {
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
         let route_id = route_id
@@ -461,7 +471,7 @@ impl BusQuery {
             .await
             .map_err(|error| Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     #[graphql(complexity = 150)]
@@ -470,7 +480,7 @@ impl BusQuery {
         ctx: &Context<'_>,
         stop_id: Option<String>,
         #[graphql(default = 24)] limit: i32,
-    ) -> Result<Vec<BusRouteShape>> {
+    ) -> Result<Arc<Vec<BusRouteShape>>> {
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
         let stop_id = stop_id
@@ -638,7 +648,7 @@ impl BusQuery {
 
         evict_empty_scheduled_shapes(cache, &cache_key, result.as_ref()).await;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     #[graphql(complexity = 300)]
@@ -647,7 +657,7 @@ impl BusQuery {
         ctx: &Context<'_>,
         #[graphql(default = 24)] hours: i32,
         #[graphql(default = 30)] limit: i32,
-    ) -> Result<Vec<BusRouteDelay>> {
+    ) -> Result<Arc<Vec<BusRouteDelay>>> {
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
         let hours = bus_route_delay_hours(ctx, hours);
@@ -738,7 +748,7 @@ impl BusQuery {
             .await
             .map_err(|error| Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 }
 
@@ -807,6 +817,7 @@ mod tests {
             shape_id: "shape-404-out".into(),
             route_color: None,
             points: Vec::new(),
+            polyline: String::new(),
         }]);
         cache
             .bus_scheduled_route_shapes

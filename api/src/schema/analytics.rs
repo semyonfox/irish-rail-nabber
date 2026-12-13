@@ -35,7 +35,7 @@ impl AnalyticsQuery {
         #[graphql(default = 168)] hours: i32,
         #[graphql(default = "hour")] bucket: String,
         since: Option<String>,
-    ) -> Result<Vec<DelayHistoryPoint>> {
+    ) -> Result<Arc<Vec<DelayHistoryPoint>>> {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
@@ -91,7 +91,7 @@ impl AnalyticsQuery {
             ))
         }).await.map_err(|error| async_graphql::Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     async fn hourly_delays(
@@ -99,35 +99,48 @@ impl AnalyticsQuery {
         ctx: &Context<'_>,
         station_code: Option<String>,
         #[graphql(default = 24)] hours: i32,
-    ) -> Result<Vec<HourlyDelay>> {
+    ) -> Result<Arc<Vec<HourlyDelay>>> {
         ensure_premium(ctx)?;
-        let pool = ctx.data::<PgPool>()?;
+        let pool = ctx.data::<PgPool>()?.clone();
+        let cache = ctx.data::<QueryCache>()?;
         let bounded_hours = clamp_i32(hours, ANALYTICS_HOURS.0, ANALYTICS_HOURS.1);
+        let cache_key = format!(
+            "{}:{bounded_hours}",
+            station_code.as_deref().unwrap_or("*")
+        );
 
-        let rows = if let Some(sc) = station_code {
-            sqlx::query_as::<_, HourlyDelayRow>(
-                "SELECT hour, station_code, avg_late_minutes, max_late_minutes, event_count
-                 FROM hourly_delays
-                 WHERE hour > NOW() - make_interval(hours => $1) AND station_code = $2
-                 ORDER BY hour DESC",
-            )
-            .bind(bounded_hours)
-            .bind(&sc)
-            .fetch_all(pool)
-            .await?
-        } else {
-            sqlx::query_as::<_, HourlyDelayRow>(
-                "SELECT hour, station_code, avg_late_minutes, max_late_minutes, event_count
-                 FROM hourly_delays
-                 WHERE hour > NOW() - make_interval(hours => $1)
-                 ORDER BY hour DESC",
-            )
-            .bind(bounded_hours)
-            .fetch_all(pool)
-            .await?
-        };
+        let result = cache
+            .hourly_delays
+            .try_get_with(cache_key, async move {
+                let rows = if let Some(sc) = station_code {
+                    sqlx::query_as::<_, HourlyDelayRow>(
+                        "SELECT hour, station_code, avg_late_minutes, max_late_minutes, event_count
+                         FROM hourly_delays
+                         WHERE hour > NOW() - make_interval(hours => $1) AND station_code = $2
+                         ORDER BY hour DESC",
+                    )
+                    .bind(bounded_hours)
+                    .bind(&sc)
+                    .fetch_all(&pool)
+                    .await?
+                } else {
+                    sqlx::query_as::<_, HourlyDelayRow>(
+                        "SELECT hour, station_code, avg_late_minutes, max_late_minutes, event_count
+                         FROM hourly_delays
+                         WHERE hour > NOW() - make_interval(hours => $1)
+                         ORDER BY hour DESC",
+                    )
+                    .bind(bounded_hours)
+                    .fetch_all(&pool)
+                    .await?
+                };
 
-        Ok(rows.into_iter().map(HourlyDelay::from).collect())
+                Ok::<_, sqlx::Error>(Arc::new(rows.into_iter().map(HourlyDelay::from).collect()))
+            })
+            .await
+            .map_err(|error| async_graphql::Error::new(error.to_string()))?;
+
+        Ok(result)
     }
 
     async fn station_delay_stats(
@@ -135,7 +148,7 @@ impl AnalyticsQuery {
         ctx: &Context<'_>,
         #[graphql(default = 24)] hours: i32,
         #[graphql(default = 50)] limit: i32,
-    ) -> Result<Vec<StationDelayStats>> {
+    ) -> Result<Arc<Vec<StationDelayStats>>> {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
@@ -193,10 +206,10 @@ impl AnalyticsQuery {
                 .collect()))
         }).await.map_err(|error| async_graphql::Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
-    async fn network_summary(&self, ctx: &Context<'_>) -> Result<NetworkSummary> {
+    async fn network_summary(&self, ctx: &Context<'_>) -> Result<Arc<NetworkSummary>> {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
@@ -245,7 +258,7 @@ impl AnalyticsQuery {
             }))
         }).await.map_err(|error| async_graphql::Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     async fn route_reliability(
@@ -253,7 +266,7 @@ impl AnalyticsQuery {
         ctx: &Context<'_>,
         #[graphql(default = 24)] hours: i32,
         #[graphql(default = 3)] min_trains: i32,
-    ) -> Result<Vec<RouteReliability>> {
+    ) -> Result<Arc<Vec<RouteReliability>>> {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
@@ -308,23 +321,32 @@ impl AnalyticsQuery {
                 .collect()))
         }).await.map_err(|error| async_graphql::Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
-    async fn fetch_status(&self, ctx: &Context<'_>) -> Result<Vec<FetchStatus>> {
+    async fn fetch_status(&self, ctx: &Context<'_>) -> Result<Arc<Vec<FetchStatus>>> {
         ensure_premium(ctx)?;
-        let pool = ctx.data::<PgPool>()?;
+        let pool = ctx.data::<PgPool>()?.clone();
+        let cache = ctx.data::<QueryCache>()?;
 
-        let rows = sqlx::query_as::<_, FetchHistoryRow>(
-            "SELECT DISTINCT ON (endpoint)
-                endpoint, record_count, duration_ms, status, error_msg, fetched_at
-             FROM fetch_history
-             ORDER BY endpoint, fetched_at DESC",
-        )
-        .fetch_all(pool)
-        .await?;
+        let result = cache
+            .fetch_status
+            .try_get_with((), async move {
+                let rows = sqlx::query_as::<_, FetchHistoryRow>(
+                    "SELECT DISTINCT ON (endpoint)
+                        endpoint, record_count, duration_ms, status, error_msg, fetched_at
+                     FROM fetch_history
+                     ORDER BY endpoint, fetched_at DESC",
+                )
+                .fetch_all(&pool)
+                .await?;
 
-        Ok(rows.into_iter().map(FetchStatus::from).collect())
+                Ok::<_, sqlx::Error>(Arc::new(rows.into_iter().map(FetchStatus::from).collect()))
+            })
+            .await
+            .map_err(|error| async_graphql::Error::new(error.to_string()))?;
+
+        Ok(result)
     }
 }
 
