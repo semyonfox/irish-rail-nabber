@@ -54,25 +54,26 @@ impl StationQuery {
         ctx: &Context<'_>,
         station_type: Option<String>,
         is_dart: Option<bool>,
-    ) -> Result<Vec<Station>> {
+    ) -> Result<Arc<Vec<Station>>> {
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
         let all = cached_stations(pool, cache).await?;
 
         if station_type.is_none() && is_dart.is_none() {
-            return Ok((*all).clone());
+            return Ok(all);
         }
 
-        Ok(all
-            .iter()
-            .filter(|station| {
-                station_type
-                    .as_deref()
-                    .is_none_or(|st| station.station_type.as_deref() == Some(st))
-                    && is_dart.is_none_or(|dart| station.is_dart == Some(dart))
-            })
-            .cloned()
-            .collect())
+        Ok(Arc::new(
+            all.iter()
+                .filter(|station| {
+                    station_type
+                        .as_deref()
+                        .is_none_or(|st| station.station_type.as_deref() == Some(st))
+                        && is_dart.is_none_or(|dart| station.is_dart == Some(dart))
+                })
+                .cloned()
+                .collect(),
+        ))
     }
 
     async fn station(&self, ctx: &Context<'_>, station_code: String) -> Result<Option<Station>> {
@@ -92,7 +93,7 @@ impl StationQuery {
         ctx: &Context<'_>,
         station_code: String,
         #[graphql(default = 20)] limit: i32,
-    ) -> Result<Vec<StationEvent>> {
+    ) -> Result<Arc<Vec<StationEvent>>> {
         let pool = ctx.data::<PgPool>()?.clone();
         let cache = ctx.data::<QueryCache>()?;
         let code = station_code.trim().to_uppercase();
@@ -141,7 +142,7 @@ impl StationQuery {
             .await
             .map_err(|error| Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     async fn country_board(
@@ -149,7 +150,7 @@ impl StationQuery {
         ctx: &Context<'_>,
         #[graphql(default = 80)] limit: i32,
         #[graphql(default = 45)] minutes: i32,
-    ) -> Result<Vec<CountryBoardEvent>> {
+    ) -> Result<Arc<Vec<CountryBoardEvent>>> {
         let pool = ctx.data::<PgPool>()?.clone();
         let cache = ctx.data::<QueryCache>()?;
         let bounded_limit = limit.clamp(20, 200);
@@ -166,7 +167,7 @@ impl StationQuery {
             .await
             .map_err(|error| Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 }
 

@@ -59,10 +59,10 @@ impl LiveRail {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct LiveRailPayload {
+struct LiveRailPayload<'a> {
     live_trains: Vec<TrainPosition>,
     country_board: Vec<LiveBoardEvent>,
-    rail_feed_status: Option<Vec<RailFeedStatus>>,
+    rail_feed_status: Option<&'a [RailFeedStatus]>,
 }
 
 #[derive(Serialize)]
@@ -133,7 +133,7 @@ async fn fetch_payload(
             .into_iter()
             .map(|late_minutes| LiveBoardEvent { late_minutes })
             .collect(),
-        rail_feed_status: feed_status,
+        rail_feed_status: feed_status.as_deref().map(Vec::as_slice),
     };
     Ok(serde_json::to_string(&payload)?)
 }

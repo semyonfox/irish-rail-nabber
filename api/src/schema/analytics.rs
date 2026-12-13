@@ -35,7 +35,7 @@ impl AnalyticsQuery {
         #[graphql(default = 168)] hours: i32,
         #[graphql(default = "hour")] bucket: String,
         since: Option<String>,
-    ) -> Result<Vec<DelayHistoryPoint>> {
+    ) -> Result<Arc<Vec<DelayHistoryPoint>>> {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
@@ -91,7 +91,7 @@ impl AnalyticsQuery {
             ))
         }).await.map_err(|error| async_graphql::Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     async fn hourly_delays(
@@ -99,7 +99,7 @@ impl AnalyticsQuery {
         ctx: &Context<'_>,
         station_code: Option<String>,
         #[graphql(default = 24)] hours: i32,
-    ) -> Result<Vec<HourlyDelay>> {
+    ) -> Result<Arc<Vec<HourlyDelay>>> {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?.clone();
         let cache = ctx.data::<QueryCache>()?;
@@ -140,7 +140,7 @@ impl AnalyticsQuery {
             .await
             .map_err(|error| async_graphql::Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     async fn station_delay_stats(
@@ -148,7 +148,7 @@ impl AnalyticsQuery {
         ctx: &Context<'_>,
         #[graphql(default = 24)] hours: i32,
         #[graphql(default = 50)] limit: i32,
-    ) -> Result<Vec<StationDelayStats>> {
+    ) -> Result<Arc<Vec<StationDelayStats>>> {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
@@ -206,10 +206,10 @@ impl AnalyticsQuery {
                 .collect()))
         }).await.map_err(|error| async_graphql::Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
-    async fn network_summary(&self, ctx: &Context<'_>) -> Result<NetworkSummary> {
+    async fn network_summary(&self, ctx: &Context<'_>) -> Result<Arc<NetworkSummary>> {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
@@ -258,7 +258,7 @@ impl AnalyticsQuery {
             }))
         }).await.map_err(|error| async_graphql::Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     async fn route_reliability(
@@ -266,7 +266,7 @@ impl AnalyticsQuery {
         ctx: &Context<'_>,
         #[graphql(default = 24)] hours: i32,
         #[graphql(default = 3)] min_trains: i32,
-    ) -> Result<Vec<RouteReliability>> {
+    ) -> Result<Arc<Vec<RouteReliability>>> {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
@@ -321,10 +321,10 @@ impl AnalyticsQuery {
                 .collect()))
         }).await.map_err(|error| async_graphql::Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
-    async fn fetch_status(&self, ctx: &Context<'_>) -> Result<Vec<FetchStatus>> {
+    async fn fetch_status(&self, ctx: &Context<'_>) -> Result<Arc<Vec<FetchStatus>>> {
         ensure_premium(ctx)?;
         let pool = ctx.data::<PgPool>()?.clone();
         let cache = ctx.data::<QueryCache>()?;
@@ -346,7 +346,7 @@ impl AnalyticsQuery {
             .await
             .map_err(|error| async_graphql::Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 }
 

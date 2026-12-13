@@ -38,7 +38,7 @@ pub struct TrainQuery;
 
 #[Object]
 impl TrainQuery {
-    async fn rail_feed_status(&self, ctx: &Context<'_>) -> Result<Option<Vec<RailFeedStatus>>> {
+    async fn rail_feed_status(&self, ctx: &Context<'_>) -> Result<Option<Arc<Vec<RailFeedStatus>>>> {
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
         Ok(rail_freshness::rail_feed_status(pool, cache).await)
@@ -48,7 +48,7 @@ impl TrainQuery {
         &self,
         ctx: &Context<'_>,
         train_type: Option<String>,
-    ) -> Result<Vec<TrainPosition>> {
+    ) -> Result<Arc<Vec<TrainPosition>>> {
         let pool = ctx.data::<PgPool>()?.clone();
         let cache = ctx.data::<QueryCache>()?;
         let key = train_type.clone();
@@ -64,7 +64,7 @@ impl TrainQuery {
             .await
             .map_err(|error| Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     async fn train_journey(
@@ -72,7 +72,7 @@ impl TrainQuery {
         ctx: &Context<'_>,
         train_code: String,
         train_date: Option<String>,
-    ) -> Result<Vec<TrainMovement>> {
+    ) -> Result<Arc<Vec<TrainMovement>>> {
         let pool = ctx.data::<PgPool>()?.clone();
         let cache = ctx.data::<QueryCache>()?;
 
@@ -135,7 +135,7 @@ impl TrainQuery {
             .await
             .map_err(|error| Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     async fn train_history(
@@ -171,7 +171,7 @@ impl TrainQuery {
         ctx: &Context<'_>,
         #[graphql(default = 12)] hours: i32,
         #[graphql(default = 300)] limit: i32,
-    ) -> Result<Vec<RouteSegment>> {
+    ) -> Result<Arc<Vec<RouteSegment>>> {
         let pool = ctx.data::<PgPool>()?.clone();
         let cache = ctx.data::<QueryCache>()?;
         let bounded_hours = hours.clamp(1, 72);
@@ -267,7 +267,7 @@ impl TrainQuery {
             .await
             .map_err(|error| Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 }
 

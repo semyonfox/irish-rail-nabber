@@ -37,7 +37,10 @@ pub struct RailFeedStatus {
     stale: bool,
 }
 
-pub async fn rail_feed_status(pool: &PgPool, cache: &QueryCache) -> Option<Vec<RailFeedStatus>> {
+pub async fn rail_feed_status(
+    pool: &PgPool,
+    cache: &QueryCache,
+) -> Option<Arc<Vec<RailFeedStatus>>> {
     let result = cache
         .rail_feed_status
         .try_get_with((), async {
@@ -80,7 +83,7 @@ pub async fn rail_feed_status(pool: &PgPool, cache: &QueryCache) -> Option<Vec<R
         .await;
 
     match result {
-        Ok(feeds) => Some((*feeds).clone()),
+        Ok(feeds) => Some(feeds),
         Err(error) => {
             tracing::warn!(%error, "rail feed freshness unavailable");
             None

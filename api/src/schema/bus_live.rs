@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
 use super::types::{BusRouteShape, BusShapePoint};
-use crate::geometry::{simplify, LatLon, RouteLine};
+use crate::geometry::{encode_polyline, simplify, LatLon, RouteLine};
 use crate::state::QueryCache;
 
 const LIVE_SHAPE_LIMIT: (i32, i32) = (1, 2_000);
@@ -172,19 +172,20 @@ pub fn find_bunches(
     vehicles: &[RunningVehicle],
     geometry: &HashMap<ShapeKey, Arc<Vec<LatLon>>>,
 ) -> Vec<BusBunch> {
-    let mut by_shape: HashMap<ShapeKey, Vec<&RunningVehicle>> = HashMap::new();
+    let mut by_shape: HashMap<(i64, &str), Vec<&RunningVehicle>> = HashMap::new();
     for vehicle in vehicles {
         by_shape
-            .entry((vehicle.feed_version_id, vehicle.shape_id.clone()))
+            .entry((vehicle.feed_version_id, vehicle.shape_id.as_str()))
             .or_default()
             .push(vehicle);
     }
 
     let mut bunches = Vec::new();
-    for (key, group) in by_shape {
+    for ((feed_version_id, shape_id), group) in by_shape {
         if group.len() < 2 {
             continue;
         }
+        let key = (feed_version_id, shape_id.to_string());
         let Some(line) = geometry.get(&key).and_then(|points| RouteLine::new(points)) else {
             continue;
         };
@@ -264,6 +265,7 @@ fn to_shape(row: ActiveShapeRow, points: &[LatLon]) -> BusRouteShape {
         route_short_name: row.route_short_name,
         shape_id: row.shape_id,
         route_color: row.route_color,
+        polyline: encode_polyline(points),
         points: points
             .iter()
             .enumerate()
@@ -285,7 +287,7 @@ impl BusLiveQuery {
         &self,
         ctx: &Context<'_>,
         #[graphql(default = 100)] limit: i32,
-    ) -> Result<Vec<BusRouteShape>> {
+    ) -> Result<Arc<Vec<BusRouteShape>>> {
         let pool = ctx.data::<PgPool>()?.clone();
         let cache = ctx.data::<QueryCache>()?.clone();
         let limit = limit.clamp(LIVE_SHAPE_LIMIT.0, LIVE_SHAPE_LIMIT.1);
@@ -342,13 +344,13 @@ impl BusLiveQuery {
             .await
             .map_err(|error| Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     /// buses on the same route and direction running together although the
     /// timetable spaces them at least six minutes apart
     #[graphql(complexity = 50)]
-    async fn bus_bunching(&self, ctx: &Context<'_>) -> Result<Vec<BusBunch>> {
+    async fn bus_bunching(&self, ctx: &Context<'_>) -> Result<Arc<Vec<BusBunch>>> {
         let pool = ctx.data::<PgPool>()?.clone();
         let cache = ctx.data::<QueryCache>()?.clone();
 
@@ -416,13 +418,13 @@ impl BusLiveQuery {
             .await
             .map_err(|error| Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 
     /// NTA bus notices in effect now. the feed only carries live notices, so
     /// one missed alerts poll is tolerated before a notice drops off
     #[graphql(complexity = 50)]
-    async fn bus_service_notices(&self, ctx: &Context<'_>) -> Result<Vec<BusServiceNotice>> {
+    async fn bus_service_notices(&self, ctx: &Context<'_>) -> Result<Arc<Vec<BusServiceNotice>>> {
         let pool = ctx.data::<PgPool>()?.clone();
         let cache = ctx.data::<QueryCache>()?;
 
@@ -512,7 +514,7 @@ impl BusLiveQuery {
             .await
             .map_err(|error| Error::new(error.to_string()))?;
 
-        Ok((*result).clone())
+        Ok(result)
     }
 }
 
