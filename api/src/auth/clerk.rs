@@ -102,7 +102,7 @@ impl VerificationStage {
 // Keep verifier failures safe to log. In particular, never retain the token,
 // claim values, key ID, or errors whose messages may include input data.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct VerificationError {
+pub struct VerificationError {
     stage: VerificationStage,
     kind: &'static str,
 }

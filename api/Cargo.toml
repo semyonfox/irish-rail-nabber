@@ -28,5 +28,11 @@ moka = { version = "0.12", features = ["future"] }
 standardwebhooks = "1.0.1"
 
 [profile.release]
-opt-level = 1
+opt-level = 3
+lto = "thin"
+codegen-units = 1
 strip = true
+
+[[bench]]
+name = "hot_paths"
+harness = false

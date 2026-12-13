@@ -140,7 +140,7 @@ const DEFAULT_TOOL_RESULT_CHARS: usize = 3500;
 const CHAT_TOTAL_TIMEOUT_SECONDS: u64 = 110;
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct ChatRequest {
+pub struct ChatRequest {
     message: String,
 }
 
@@ -161,7 +161,7 @@ struct ChatResponse {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct ErrorResponse {
+pub struct ErrorResponse {
     error: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<&'static str>,

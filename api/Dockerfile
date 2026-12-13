@@ -2,6 +2,7 @@ FROM rust:1.100-slim@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f32
 WORKDIR /app
 COPY Cargo.toml Cargo.lock feed-stale-seconds.json ./
 COPY src/ src/
+COPY benches/ benches/
 RUN cargo build --release
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0

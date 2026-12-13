@@ -1,13 +1,6 @@
-mod auth;
-mod billing;
-mod chat;
-mod db;
-mod geometry;
-mod live_rail;
-mod models;
-mod rate_limit;
-mod schema;
-mod state;
+use irish_rail_api::{
+    auth, billing, chat, db, live_rail, models, rate_limit, schema, state,
+};
 
 use async_graphql::http::{playground_source, GraphQLPlaygroundConfig};
 use async_graphql_axum::{GraphQLRequest, GraphQLResponse};
