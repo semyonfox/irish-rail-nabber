@@ -2140,6 +2140,109 @@ class ResilienceAndOptimizationTests(unittest.IsolatedAsyncioTestCase):
             await daemon._download_static_feed()
         self.assertEqual(calls, 1)
 
+    def test_fast_hashes_match_json_dumps_for_unicode_and_edge_values(self) -> None:
+        stop_update = parse_trip_updates(
+            {
+                "header": {"timestamp": "1765480000"},
+                "entity": [
+                    {
+                        "id": "e1",
+                        "tripUpdate": {
+                            "trip": {
+                                "tripId": 't"1\\x',
+                                "routeId": "Bus Éireann",
+                                "startDate": "20261211",
+                                "startTime": "08:00:00",
+                            },
+                            "vehicle": {"id": "Dún\nLaoghaire"},
+                            "stopTimeUpdate": [
+                                {
+                                    "stopSequence": 1,
+                                    "stopId": "Baile Átha Cliath",
+                                    "arrival": {"delay": -5, "time": "1765480100"},
+                                    "departure": {"delay": 0, "time": "99999999999999999999"},
+                                    "scheduleRelationship": "CUSTOM_REL",
+                                }
+                            ],
+                        },
+                    }
+                ],
+            }
+        )[0]
+        self.assertIsNone(stop_update.departure_time)
+        expected_stop = _stable_payload_hash(
+            {
+                "trip_id": stop_update.trip_id,
+                "route_id": stop_update.route_id,
+                "service_date": stop_update.service_date,
+                "vehicle_id": stop_update.vehicle_id,
+                "trip_instance_key": stop_update.trip_instance_key,
+                "stop_id": stop_update.stop_id,
+                "stop_sequence": stop_update.stop_sequence,
+                "schedule_relationship": stop_update.schedule_relationship,
+                "arrival_time": stop_update.arrival_time,
+                "departure_time": stop_update.departure_time,
+                "arrival_delay_seconds": stop_update.arrival_delay_seconds,
+                "departure_delay_seconds": stop_update.departure_delay_seconds,
+            },
+            pre_sorted=False,
+        )
+        self.assertEqual(stop_update.update_hash, expected_stop)
+        self.assertEqual(_stop_update_state_hash(stop_update), expected_stop)
+
+        vehicle = parse_vehicle_positions(
+            {
+                "entity": [
+                    {
+                        "id": "v1",
+                        "vehicle": {
+                            "trip": {"tripId": "t1", "routeId": "Bus Éireann", "startDate": "20261211"},
+                            "vehicle": {
+                                "id": "fleet-É",
+                                "label": 'L"1\\2',
+                                "licensePlate": "261-D-É",
+                            },
+                            "position": {
+                                "latitude": 53.3498,
+                                "longitude": -6.2603,
+                                "bearing": float("nan"),
+                                "speed": float("inf"),
+                            },
+                            "currentStatus": "CUSTOM_STATUS",
+                            "congestionLevel": "CUSTOM_CONGESTION",
+                            "occupancyStatus": "CUSTOM_OCCUPANCY",
+                        },
+                    }
+                ]
+            }
+        )[0]
+        expected_vehicle = _stable_payload_hash(
+            {
+                "vehicle_instance_key": vehicle.vehicle_instance_key,
+                "vehicle_id": vehicle.vehicle_id,
+                "vehicle_label": vehicle.vehicle_label,
+                "license_plate": vehicle.license_plate,
+                "trip_instance_key": vehicle.trip_instance_key,
+                "trip_id": vehicle.trip_id,
+                "route_id": vehicle.route_id,
+                "service_date": vehicle.service_date,
+                "schedule_relationship": vehicle.schedule_relationship,
+                "latitude": vehicle.latitude,
+                "longitude": vehicle.longitude,
+                "bearing": vehicle.bearing,
+                "speed": vehicle.speed,
+                "current_stop_sequence": vehicle.current_stop_sequence,
+                "stop_id": vehicle.stop_id,
+                "current_status": vehicle.current_status,
+                "congestion_level": vehicle.congestion_level,
+                "occupancy_status": vehicle.occupancy_status,
+                "occupancy_percentage": vehicle.occupancy_percentage,
+            },
+            pre_sorted=False,
+        )
+        self.assertEqual(vehicle.update_hash, expected_vehicle)
+        self.assertEqual(_vehicle_position_state_hash(vehicle), expected_vehicle)
+
 
 if __name__ == "__main__":
     unittest.main()

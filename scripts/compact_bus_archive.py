@@ -19,6 +19,7 @@ production host run it inside the collector image, for example
 """
 
 import argparse
+import functools
 import os
 import time
 from dataclasses import dataclass
@@ -50,7 +51,7 @@ STOP_STATE = (
 )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Archive:
     name: str
     time_column: str
@@ -209,59 +210,37 @@ def prepare(conn: psycopg.Connection, archive: Archive) -> None:
     print(f"{archive.name}: created {archive.compact} from {start}", flush=True)
 
 
-def copy_range(
-    conn: psycopg.Connection,
-    archive: Archive,
-    start: datetime,
-    end: datetime | None,
-    column_names: list[str] | None = None,
-) -> int:
-    """Copy the kept rows of [start, end) and check both sides hold the same rows.
-
-    Runs inside the caller's transaction. Uses INSERT ... RETURNING so the
-    source query and window deduplication run once per range, then verifies
-    the stored compact rows match the inserted count and whole-row checksum.
-    """
-
-    names = column_names if column_names is not None else [
-        name for name, _ in columns(conn, archive.compact)
-    ]
+@functools.lru_cache(maxsize=16)
+def _copy_range_queries(
+    archive: Archive, names: tuple[str, ...], bounded: bool
+) -> tuple[sql.Composed, sql.Composed]:
     col_list = sql.SQL(", ").join(map(sql.Identifier, names))
     converted = [
-        sql.SQL(HASH_SQL.format("{}") + " AS {}").format(
-            sql.Identifier(name), sql.Identifier(name)
-        )
-        if archive.hashed and name == "update_hash"
-        else sql.Identifier(name)
-        for name in names
+        sql.SQL(HASH_SQL.format("{}") + " AS {}").format(sql.Identifier(n), sql.Identifier(n))
+        if archive.hashed and n == "update_hash"
+        else sql.Identifier(n)
+        for n in names
     ]
-    time_column = sql.Identifier(archive.time_column)
-    window = sql.SQL("{} >= %(start)s").format(time_column)
-    if end is not None:
-        window = sql.SQL("{} AND {} < %(end)s").format(window, time_column)
-    params = {"start": start, "end": end}
-
+    time_col = sql.Identifier(archive.time_column)
+    window = sql.SQL("{} >= %(start)s").format(time_col)
+    if bounded:
+        window = sql.SQL("{} AND {} < %(end)s").format(window, time_col)
     if archive.drops_repeats:
-        # reads back a little before start so the first rows of the window
-        # still see their predecessor
-        params["lookback"] = start - REPEAT_LOOKBACK
-        lookback = sql.SQL("{} >= %(lookback)s").format(time_column)
-        if end is not None:
-            lookback = sql.SQL("{} AND {} < %(end)s").format(lookback, time_column)
+        lookback = sql.SQL("{} >= %(lookback)s").format(time_col)
+        if bounded:
+            lookback = sql.SQL("{} AND {} < %(end)s").format(lookback, time_col)
         state = sql.SQL("ROW({})").format(sql.SQL(", ").join(map(sql.Identifier, STOP_STATE)))
         kept = sql.SQL(
-            """SELECT {converted} FROM (
-                   SELECT *, {state} IS NOT DISTINCT FROM lag({state}) OVER (
-                       PARTITION BY {trip} ORDER BY {time}
-                   ) AS repeats
-                   FROM {source} WHERE {lookback}
-               ) observed
-               WHERE {window} AND NOT (trip_id IS NOT NULL AND repeats)"""
+            "SELECT {converted} FROM ("
+            "SELECT *, {state} IS NOT DISTINCT FROM lag({state}) OVER ("
+            "PARTITION BY {trip} ORDER BY {time}) AS repeats "
+            "FROM {source} WHERE {lookback}) observed "
+            "WHERE {window} AND NOT (trip_id IS NOT NULL AND repeats)"
         ).format(
             converted=sql.SQL(", ").join(converted),
             state=state,
             trip=sql.SQL(", ").join(map(sql.Identifier, STOP_TRIP)),
-            time=time_column,
+            time=time_col,
             source=sql.Identifier(archive.name),
             lookback=lookback,
             window=window,
@@ -270,32 +249,50 @@ def copy_range(
         kept = sql.SQL("SELECT {} FROM {} WHERE {}").format(
             sql.SQL(", ").join(converted), sql.Identifier(archive.name), window
         )
+    compact = sql.Identifier(archive.compact)
+    insert_q = sql.SQL(
+        "WITH inserted AS (INSERT INTO {compact} ({cols}) {kept} RETURNING {cols}) "
+        "SELECT count(*), COALESCE(sum(hashtextextended(ROW({cols})::text, 0)), 0) FROM inserted"
+    ).format(compact=compact, cols=col_list, kept=kept)
+    verify_q = sql.SQL(
+        "SELECT count(*), COALESCE(sum(hashtextextended(ROW({cols})::text, 0)), 0) "
+        "FROM {compact} WHERE {window}"
+    ).format(compact=compact, cols=col_list, window=window)
+    return insert_q, verify_q
 
-    expected = conn.execute(
-        sql.SQL(
-            "WITH inserted AS (INSERT INTO {compact} ({cols}) {kept} RETURNING {cols}) "
-            "SELECT count(*), COALESCE(sum(hashtextextended(ROW({cols})::text, 0)), 0) "
-            "FROM inserted"
-        ).format(compact=sql.Identifier(archive.compact), cols=col_list, kept=kept),
-        params,
-    ).fetchone()
+
+def copy_range(
+    conn: psycopg.Connection,
+    archive: Archive,
+    start: datetime,
+    end: datetime | None,
+    column_names: list[str] | tuple[str, ...] | None = None,
+) -> int:
+    """Copy the kept rows of [start, end) and verify both sides match."""
+
+    names = (
+        tuple(column_names)
+        if column_names is not None
+        else tuple(name for name, _ in columns(conn, archive.compact))
+    )
+    params: dict[str, datetime | None] = {"start": start, "end": end}
+    if archive.drops_repeats:
+        # reads back a little before start so the first rows of the window
+        # still see their predecessor
+        params["lookback"] = start - REPEAT_LOOKBACK
+
+    insert_query, verify_query = _copy_range_queries(archive, names, end is not None)
+    expected = conn.execute(insert_query, params).fetchone()
     written = expected[0]
 
-    actual = conn.execute(
-        sql.SQL(
-            "SELECT count(*), COALESCE(sum(hashtextextended(ROW({cols})::text, 0)), 0) "
-            "FROM {compact} WHERE {window}"
-        ).format(compact=sql.Identifier(archive.compact), cols=col_list, window=window),
-        params,
-    ).fetchone()
+    actual = conn.execute(verify_query, params).fetchone()
     if actual != expected:
         raise RuntimeError(
             f"{archive.name} {start}..{end}: copied {written}, "
             f"inserted {expected}, compact {actual}"
         )
     conn.execute(
-        """UPDATE bus_storage_backfill_progress
-           SET last_id = last_id + %s, updated_at = NOW() WHERE name = %s""",
+        "UPDATE bus_storage_backfill_progress SET last_id = last_id + %s, updated_at = NOW() WHERE name = %s",
         (written, archive.copied_rows),
     )
     return written
@@ -364,6 +361,7 @@ def rename_indexes(conn: psycopg.Connection, table: str, old_prefix: str, new_pr
 
 def swap(conn: psycopg.Connection, archive: Archive) -> None:
     copied = catch_up(conn, archive, None)
+    col_names = tuple(name for name, _ in columns(conn, archive.compact))
     for attempt in range(1, LOCK_ATTEMPTS + 1):
         try:
             with conn.transaction():
@@ -375,7 +373,7 @@ def swap(conn: psycopg.Connection, archive: Archive) -> None:
                         sql.Identifier(archive.name), sql.Identifier(archive.compact)
                     )
                 )
-                tail = copy_range(conn, archive, copied, None)
+                tail = copy_range(conn, archive, copied, None, col_names)
                 conn.execute(
                     "SELECT remove_compression_policy(%s::regclass, if_exists => TRUE)",
                     (archive.name,),
