@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import functools
 import io
+import itertools
 import json
 import logging
 import os
@@ -60,9 +62,13 @@ TII_COOLDOWN_SECONDS = 1800
 RETRY_AFTER_FAILURE = timedelta(hours=6)
 # TII reports speeds in millimetres per second
 MM_PER_S_TO_KMH = 0.0036
+LIVE_TIMEOUT = aiohttp.ClientTimeout(total=30, connect=10, sock_read=20)
+ARCHIVE_TIMEOUT = aiohttp.ClientTimeout(total=600, connect=20, sock_read=120)
+WEATHER_FETCH_CONCURRENCY = 6
+MAX_WEATHER_CACHE_SIZE = 5_000
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class WeatherStation:
     station_id: int
     slug: str
@@ -104,46 +110,124 @@ WEATHER_STATIONS = (
 
 
 
+_ARCHIVE_MONTHS = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
+
+
 def _number(value: object) -> Optional[float]:
     """Met Éireann pads numbers with spaces and uses '-', blanks or -99 for
     missing. -99 is out of range for every field the live feed reports"""
-    if value is None or isinstance(value, bool):
+    if value is None:
         return None
-    text = str(value).strip()
-    if not text or text.lower() in {"-", "n/a", "-99"}:
+    val_type = type(value)
+    if val_type is str:
+        if not value or value == "-":
+            return None
+        try:
+            parsed = float(value)
+        except ValueError:
+            return None
+        return None if parsed == -99.0 else parsed
+    if val_type is float or val_type is int:
+        return None if value == -99 else float(value)
+    if isinstance(value, bool):
         return None
     try:
-        return float(text)
+        parsed = float(str(value))
     except ValueError:
+        return None
+    return None if parsed == -99.0 else parsed
+
+
+@functools.lru_cache(maxsize=256)
+def _parse_live_timestamp_cached(date_val: str, time_val: str) -> Optional[datetime]:
+    if (
+        len(date_val) == 10
+        and date_val[2] == "-"
+        and date_val[5] == "-"
+        and len(time_val) == 5
+        and time_val[2] == ":"
+    ):
+        try:
+            local = datetime(
+                int(date_val[6:10]),
+                int(date_val[3:5]),
+                int(date_val[0:2]),
+                int(time_val[0:2]),
+                int(time_val[3:5]),
+                tzinfo=DUBLIN,
+            )
+            return local.astimezone(timezone.utc)
+        except ValueError:
+            return None
+    try:
+        local = datetime.strptime(
+            f"{date_val} {time_val}", "%d-%m-%Y %H:%M"
+        ).replace(tzinfo=DUBLIN)
+        return local.astimezone(timezone.utc)
+    except (TypeError, ValueError):
         return None
 
 
 def parse_live_observations(station_id: int, payload: object) -> list[tuple]:
     """rows from prodapi /observations/<slug>/<day>. reportTime is Irish local time"""
+    if not isinstance(payload, list):
+        return []
     rows = []
-    for item in payload if isinstance(payload, list) else []:
-        if not isinstance(item, Mapping):
+    append = rows.append
+    num = _number
+    parse_ts = _parse_live_timestamp_cached
+    for item in payload:
+        if type(item) is not dict and not isinstance(item, Mapping):
             continue
-        try:
-            local = datetime.strptime(
-                f"{item.get('date')} {item.get('reportTime')}", "%d-%m-%Y %H:%M"
-            ).replace(tzinfo=DUBLIN)
-        except (TypeError, ValueError):
+        get = item.get
+        date_val = get("date")
+        time_val = get("reportTime")
+        if type(date_val) is str and type(time_val) is str:
+            observed = parse_ts(date_val, time_val)
+        else:
+            try:
+                observed = (
+                    datetime.strptime(f"{date_val} {time_val}", "%d-%m-%Y %H:%M")
+                    .replace(tzinfo=DUBLIN)
+                    .astimezone(timezone.utc)
+                )
+            except (TypeError, ValueError):
+                observed = None
+        if observed is None:
             continue
-        description = str(item.get("weatherDescription") or "").strip()
-        if description.lower() in {"", "n/a"}:
+        raw_desc = get("weatherDescription")
+        if raw_desc:
+            description = (
+                raw_desc.strip() if type(raw_desc) is str else str(raw_desc).strip()
+            )
+            if not description or (len(description) == 3 and description.lower() == "n/a"):
+                description = None
+        else:
             description = None
-        rows.append(
+        append(
             (
                 station_id,
-                local.astimezone(timezone.utc),
-                _number(item.get("temperature")),
-                _number(item.get("rainfall")),
-                _number(item.get("windSpeed")),
-                _number(item.get("windGust")),
-                _number(item.get("windDirection")),
-                _number(item.get("humidity")),
-                _number(item.get("pressure")),
+                observed,
+                num(get("temperature")),
+                num(get("rainfall")),
+                num(get("windSpeed")),
+                num(get("windGust")),
+                num(get("windDirection")),
+                num(get("humidity")),
+                num(get("pressure")),
                 None,
                 description,
                 "live",
@@ -167,30 +251,79 @@ def parse_archive_header(line: str) -> Optional[list[str]]:
     ]
 
 
-def parse_archive_row(station_id: int, header: list[str], line: str) -> Optional[tuple]:
-    """one clidata hourly row. dates are UTC like 01-nov-2026 00:00"""
-    values = line.rstrip("\r\n").split(",")
-    if len(values) != len(header):
-        return None
-    row = dict(zip(header, values))
+def _parse_archive_timestamp(text: str) -> Optional[datetime]:
+    if (
+        len(text) == 17
+        and text[2] == "-"
+        and text[6] == "-"
+        and text[11] == " "
+        and text[14] == ":"
+    ):
+        month = _ARCHIVE_MONTHS.get(text[3:6].lower())
+        if month is not None:
+            try:
+                return datetime(
+                    int(text[7:11]),
+                    month,
+                    int(text[0:2]),
+                    int(text[12:14]),
+                    int(text[15:17]),
+                    tzinfo=timezone.utc,
+                )
+            except ValueError:
+                return None
     try:
-        observed = datetime.strptime(row["date"], "%d-%b-%Y %H:%M").replace(tzinfo=timezone.utc)
+        return datetime.strptime(text, "%d-%b-%Y %H:%M").replace(tzinfo=timezone.utc)
     except ValueError:
+        return None
+
+
+def _archive_column_indices(header: list[str]) -> tuple[int, int, Optional[int], Optional[int], Optional[int], Optional[int], Optional[int], Optional[int], Optional[int]]:
+    pos = {name: idx for idx, name in enumerate(header)}
+    return (
+        len(header),
+        pos["date"],
+        pos.get("temp"),
+        pos.get("rain"),
+        pos.get("wdsp"),
+        pos.get("wddir"),
+        pos.get("rhum"),
+        pos.get("msl"),
+        pos.get("vis"),
+    )
+
+
+def _parse_archive_row_indexed(
+    station_id: int,
+    indices: tuple[int, int, Optional[int], Optional[int], Optional[int], Optional[int], Optional[int], Optional[int], Optional[int]],
+    line: str,
+) -> Optional[tuple]:
+    values = line.rstrip("\r\n").split(",")
+    expected_len, i_date, i_temp, i_rain, i_wdsp, i_wddir, i_rhum, i_msl, i_vis = indices
+    if len(values) != expected_len:
+        return None
+    observed = _parse_archive_timestamp(values[i_date])
+    if observed is None:
         return None
     return (
         station_id,
         observed,
-        _number(row.get("temp")),
-        _number(row.get("rain")),
-        _number(row.get("wdsp")),
+        _number(values[i_temp]) if i_temp is not None else None,
+        _number(values[i_rain]) if i_rain is not None else None,
+        _number(values[i_wdsp]) if i_wdsp is not None else None,
         None,
-        _number(row.get("wddir")),
-        _number(row.get("rhum")),
-        _number(row.get("msl")),
-        _number(row.get("vis")),
+        _number(values[i_wddir]) if i_wddir is not None else None,
+        _number(values[i_rhum]) if i_rhum is not None else None,
+        _number(values[i_msl]) if i_msl is not None else None,
+        _number(values[i_vis]) if i_vis is not None else None,
         None,
         "archive",
     )
+
+
+def parse_archive_row(station_id: int, header: list[str], line: str) -> Optional[tuple]:
+    """one clidata hourly row. dates are UTC like 01-nov-2026 00:00"""
+    return _parse_archive_row_indexed(station_id, _archive_column_indices(header), line)
 
 
 def parse_tii_sites(payload: object) -> list[tuple]:
@@ -366,10 +499,19 @@ class ContextCollector:
         self._tii_last_call = 0.0
         # set by a refusal, honoured by every task until it passes
         self._tii_blocked_until = 0.0
+        self._prev_live_weather: dict[tuple[int, datetime], tuple] = {}
+        self._newest_live_weather: Optional[datetime] = None
 
     async def open(self) -> None:
+        connector = aiohttp.TCPConnector(
+            limit=16,
+            limit_per_host=8,
+            ttl_dns_cache=300,
+            enable_cleanup_closed=True,
+        )
         self.session = aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=600, connect=20, sock_read=120),
+            connector=connector,
+            timeout=LIVE_TIMEOUT,
             headers={"User-Agent": USER_AGENT},
         )
 
@@ -378,7 +520,7 @@ class ContextCollector:
             await self.session.close()
 
     async def _get_json(self, url: str) -> object:
-        async with self.session.get(url) as resp:
+        async with self.session.get(url, timeout=LIVE_TIMEOUT) as resp:
             resp.raise_for_status()
             return await resp.json(content_type=None)
 
@@ -396,9 +538,11 @@ class ContextCollector:
                 await asyncio.sleep(wait)
             try:
                 if method == "GET":
-                    request = self.session.get(url, headers=headers)
+                    request = self.session.get(url, headers=headers, timeout=LIVE_TIMEOUT)
                 else:
-                    request = self.session.post(url, headers=headers, json=body or {})
+                    request = self.session.post(
+                        url, headers=headers, json=body or {}, timeout=LIVE_TIMEOUT
+                    )
                 async with request as resp:
                     if resp.status in (403, 429) or resp.status >= 500:
                         retry_after = resp.headers.get("Retry-After", "")
@@ -437,21 +581,64 @@ class ContextCollector:
     async def fetch_live_weather(self) -> None:
         """today and yesterday for every station, so a missed hour heals itself"""
         await self.ensure_weather_stations()
-        rows: list[tuple] = []
-        failed = 0
-        for station in WEATHER_STATIONS:
-            for day in ("today", "yesterday"):
+        semaphore = asyncio.Semaphore(WEATHER_FETCH_CONCURRENCY)
+
+        async def fetch_one(station: WeatherStation, day: str) -> Optional[list[tuple]]:
+            async with semaphore:
                 try:
-                    payload = await self._get_json(MET_LIVE_URL.format(slug=station.slug, day=day))
+                    payload = await self._get_json(
+                        MET_LIVE_URL.format(slug=station.slug, day=day)
+                    )
                 except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-                    failed += 1
+                    return None
+                return parse_live_observations(station.station_id, payload)
+
+        results = await asyncio.gather(
+            *(
+                fetch_one(station, day)
+                for station in WEATHER_STATIONS
+                for day in ("today", "yesterday")
+            )
+        )
+        rows: list[tuple] = []
+        pending_cache: dict[tuple[int, datetime], tuple] = {}
+        prev_live_weather = self._prev_live_weather
+        failed = 0
+        for station_rows in results:
+            if station_rows is None:
+                failed += 1
+                continue
+            for row in station_rows:
+                key = (row[0], row[1])
+                previous = pending_cache.get(key)
+                if previous is None:
+                    previous = prev_live_weather.get(key)
+                if previous == row:
                     continue
-                rows.extend(parse_live_observations(station.station_id, payload))
+                rows.append(row)
+                pending_cache[key] = row
+
         if rows:
             async with self.pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.executemany(WEATHER_UPSERT, rows)
                 await conn.commit()
+
+        prev_live_weather.update(pending_cache)
+        if pending_cache:
+            batch_newest = max(key[1] for key in pending_cache)
+            if self._newest_live_weather is None or batch_newest > self._newest_live_weather:
+                self._newest_live_weather = batch_newest
+        if prev_live_weather and self._newest_live_weather is not None:
+            cutoff = self._newest_live_weather - timedelta(hours=72)
+            stale_keys = [key for key in prev_live_weather if key[1] < cutoff]
+            for key in stale_keys:
+                del prev_live_weather[key]
+        overflow = len(prev_live_weather) - MAX_WEATHER_CACHE_SIZE
+        if overflow > 0:
+            for key in tuple(itertools.islice(prev_live_weather, overflow)):
+                del prev_live_weather[key]
+
         await self.record_fetch(
             "met/observations", len(rows), "success" if not failed else "partial",
             f"{failed} station-days failed" if failed else None,
@@ -488,19 +675,24 @@ class ContextCollector:
         try:
             headers = {"If-Modified-Since": last_modified} if last_modified else {}
             async with self.session.get(
-                MET_ARCHIVE_URL.format(station=station_id), headers=headers
+                MET_ARCHIVE_URL.format(station=station_id),
+                headers=headers,
+                timeout=ARCHIVE_TIMEOUT,
             ) as resp:
                 if resp.status != 304:
                     resp.raise_for_status()
                     header: Optional[list[str]] = None
+                    header_indices = None
                     batch: list[tuple] = []
                     newest_seen: Optional[datetime] = None
                     async for raw in resp.content:
                         line = raw.decode("latin-1")
                         if header is None:
                             header = parse_archive_header(line)
+                            if header is not None:
+                                header_indices = _archive_column_indices(header)
                             continue
-                        row = parse_archive_row(station_id, header, line)
+                        row = _parse_archive_row_indexed(station_id, header_indices, line)
                         if row is None:
                             continue
                         newest_seen = row[1] if newest_seen is None else max(newest_seen, row[1])
@@ -543,7 +735,11 @@ class ContextCollector:
         return len(rows)
 
     async def fetch_weather_warnings(self) -> None:
-        payload = await self._get_json(MET_WARNINGS_URL)
+        try:
+            payload = await self._get_json(MET_WARNINGS_URL)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as failure:
+            await self.record_fetch("met/warnings", 0, "failed", str(failure)[:200])
+            return
         rows = warning_rows(payload)
         if rows:
             async with self.pool.connection() as conn:
@@ -579,17 +775,21 @@ class ContextCollector:
             await conn.commit()
         if fresh and fresh[0]:
             return
-        payload = await self._tii(
-            "POST",
-            "sites",
-            {
-                "array": 0,
-                "hasLocation": 1,
-                "isPed": 0,
-                "fields": ["id", "location", "name", "description", "cosit",
-                           "bearing", "parameters", "speedLimit"],
-            },
-        )
+        try:
+            payload = await self._tii(
+                "POST",
+                "sites",
+                {
+                    "array": 0,
+                    "hasLocation": 1,
+                    "isPed": 0,
+                    "fields": ["id", "location", "name", "description", "cosit",
+                               "bearing", "parameters", "speedLimit"],
+                },
+            )
+        except (TiiUnavailable, aiohttp.ClientError, asyncio.TimeoutError, ValueError) as failure:
+            await self.record_fetch("tii/sites", 0, "failed", str(failure)[:200])
+            return
         rows = parse_tii_sites(payload)
         async with self.pool.connection() as conn:
             async with conn.cursor() as cur:
@@ -726,7 +926,9 @@ class ContextCollector:
     async def _fetch_tii_day(self, day: date) -> Optional[list[tuple]]:
         """rows for one bulk day, None when the bucket answers 403 or 404.
         anything else raises, so the day is retried"""
-        async with self.session.get(TII_DAILY_CLASS_URL.format(d=day)) as resp:
+        async with self.session.get(
+            TII_DAILY_CLASS_URL.format(d=day), timeout=LIVE_TIMEOUT
+        ) as resp:
             if resp.status in (403, 404):
                 return None
             if resp.status != 200:
