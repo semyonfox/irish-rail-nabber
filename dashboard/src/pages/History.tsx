@@ -27,19 +27,22 @@ const buckets: { value: Bucket; label: string }[] = [
   { value: "week", label: "Weekly" },
 ];
 
+const hourFormatter = new Intl.DateTimeFormat("en-IE", {
+  weekday: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const dayFormatter = new Intl.DateTimeFormat("en-IE", { day: "numeric", month: "short" });
+
 function bucketLabel(value: string, bucket: Bucket) {
   const date = new Date(value);
   if (bucket === "hour") {
-    return new Intl.DateTimeFormat("en-IE", {
-      weekday: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(date);
+    return hourFormatter.format(date);
   }
   if (bucket === "week") {
-    return `Week of ${new Intl.DateTimeFormat("en-IE", { day: "numeric", month: "short" }).format(date)}`;
+    return `Week of ${dayFormatter.format(date)}`;
   }
-  return new Intl.DateTimeFormat("en-IE", { day: "numeric", month: "short" }).format(date);
+  return dayFormatter.format(date);
 }
 
 function aggregateHistory(points: StoredDelayPoint[], hours: number, bucket: Bucket) {
@@ -55,7 +58,9 @@ function aggregateHistory(points: StoredDelayPoint[], hours: number, bucket: Buc
       date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
     }
     const key = bucket === "hour" ? point.bucket : date.toISOString().slice(0, 19);
-    groups.set(key, [...(groups.get(key) ?? []), point]);
+    const list = groups.get(key);
+    if (list) list.push(point);
+    else groups.set(key, [point]);
   }
 
   return [...groups.entries()].map(([groupBucket, values]) => {

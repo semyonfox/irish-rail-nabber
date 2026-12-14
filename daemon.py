@@ -317,6 +317,14 @@ def parse_xml(xml_str: str) -> ET.Element:
     return ET.fromstring(xml_content)
 
 
+def _children_text(element: ET.Element) -> Dict[str, str]:
+    """Index direct child tag texts in a single pass."""
+    return {
+        child.tag: child.text.strip() if child.text else ""
+        for child in element
+    }
+
+
 def extract_text(element: Optional[ET.Element], tag: str, default: str = "") -> str:
     """pull text from XML element, return default if missing"""
     if element is None:
@@ -330,27 +338,28 @@ def extract_text(element: Optional[ET.Element], tag: str, default: str = "") -> 
 def to_time_or_none(val: str) -> Optional[str]:
     """convert empty/missing time strings to None for TIME columns.
     non-empty strings are returned as-is for PostgreSQL to parse."""
-    if not val or not val.strip():
+    if not val:
         return None
-    return val.strip()
+    stripped = val.strip()
+    return stripped or None
 
 
 def to_int_or_none(val: str) -> Optional[int]:
     """parse integers including negatives. handles '-1', '0', '5', etc.
     returns None for empty or non-numeric strings."""
-    if not val or not val.strip():
+    if not val:
         return None
     try:
-        return int(val.strip())
+        return int(val)
     except ValueError:
         return None
 
 
 def _parse_float_or_none(val: str) -> Optional[float]:
-    if not val or not val.strip():
+    if not val:
         return None
     try:
-        return float(val.strip())
+        return float(val)
     except ValueError:
         return None
 
@@ -402,6 +411,8 @@ def normalize_late_minutes(
         return None
     if abs(late) > 720:
         return None
+    if late >= -60:
+        return late
 
     scheduled = (
         _time_to_minutes(scheduled_arrival if scheduled_arrival != "00:00" else None)
@@ -411,7 +422,7 @@ def normalize_late_minutes(
     )
     expected = _time_to_minutes(expected_arrival) or _time_to_minutes(expected_departure)
 
-    if late < -60 and scheduled is not None and expected is not None and expected < scheduled:
+    if scheduled is not None and expected is not None and expected < scheduled:
         return None
 
     return late
@@ -436,6 +447,25 @@ def parse_hacon_datetime(val: str) -> Optional[datetime]:
     val = val.strip()
     if val.startswith("01/01/1900"):
         return None
+    if (
+        len(val) == 19
+        and val[2] == "/"
+        and val[5] == "/"
+        and val[10] == " "
+        and val[13] == ":"
+        and val[16] == ":"
+    ):
+        try:
+            return datetime(
+                int(val[6:10]),
+                int(val[3:5]),
+                int(val[0:2]),
+                int(val[11:13]),
+                int(val[14:16]),
+                int(val[17:19]),
+            )
+        except ValueError:
+            return None
     try:
         return datetime.strptime(val, "%d/%m/%Y %H:%M:%S")
     except ValueError:
@@ -863,12 +893,16 @@ class IrishRailDaemon:
             root = parse_xml(xml)
 
             trains_data = []
+            parsed_trains = []
             for train in root:
-                code = extract_text(train, "TrainCode")
-                if code:
-                    lat = extract_text(train, "TrainLatitude", "0")
-                    lon = extract_text(train, "TrainLongitude", "0")
-                    trains_data.append(f"{code}:{lat}:{lon}")
+                fields = _children_text(train)
+                code = fields.get("TrainCode", "")
+                if not code:
+                    continue
+                lat_str = fields.get("TrainLatitude") or "0"
+                lon_str = fields.get("TrainLongitude") or "0"
+                trains_data.append(f"{code}:{lat_str}:{lon_str}")
+                parsed_trains.append((code, lat_str, lon_str, fields))
 
             content_hash = stable_hash(*sorted(trains_data))
 
@@ -883,24 +917,18 @@ class IrishRailDaemon:
 
             count = 0
             async with self.pool.connection() as conn:
-                for train in root:
+                for code, lat_str, lon_str, fields in parsed_trains:
                     try:
-                        code = extract_text(train, "TrainCode")
-                        if not code:
-                            continue
-
-                        lat_str = extract_text(train, "TrainLatitude", "0")
-                        lon_str = extract_text(train, "TrainLongitude", "0")
                         lat, lon = to_irish_coordinate_pair(lat_str, lon_str)
 
                         values = (
                             code,
-                            extract_text(train, "TrainStatus"),
+                            fields.get("TrainStatus", ""),
                             lat,
                             lon,
-                            extract_text(train, "TrainDate"),
-                            extract_text(train, "Direction"),
-                            extract_text(train, "PublicMessage"),
+                            fields.get("TrainDate", ""),
+                            fields.get("Direction", ""),
+                            fields.get("PublicMessage", ""),
                             self._type_map.get(code),
                         )
                     except Exception as e:
@@ -951,9 +979,7 @@ class IrishRailDaemon:
             return
 
         try:
-            root = parse_xml(xml)
-
-            # whole-response dedup (cheap escape hatch — most polls hit this)
+            # whole-response dedup before XML parsing (cheap escape hatch — most polls hit this)
             content_hash = stable_hash(xml)
             if content_hash == self.prev_hacon_hash:
                 duration = int((datetime.now() - start).total_seconds() * 1000)
@@ -962,32 +988,38 @@ class IrishRailDaemon:
                 )
                 return
 
+            root = parse_xml(xml)
+
             pending_hashes: Dict[str, str] = {}
             inserted = 0
             unchanged = 0
             async with self.pool.connection() as conn:
                 for train in root:
-                    code = extract_text(train, "TrainCode").strip()
+                    fields = _children_text(train)
+                    code = fields.get("TrainCode", "")
                     if not code:
                         continue
 
                     try:
-                        lat, lon = to_irish_coordinate_pair(
-                            extract_text(train, "TrainLatitude", "0"),
-                            extract_text(train, "TrainLongitude", "0"),
-                        )
+                        train_status = fields.get("TrainStatus", "")
+                        lat_raw = fields.get("TrainLatitude", "")
+                        lon_raw = fields.get("TrainLongitude", "")
+                        last_location = fields.get("LastLocation", "")
+                        last_location_type = fields.get("LastLocationType", "")
+                        next_location = fields.get("NextLocation", "")
+                        diff_raw = fields.get("Difference", "")
 
                         # per-train fingerprint over fields that actually move.
                         # status/direction barely change; lat/lon/lastloc/nextloc/
                         # lasttype/diff are the moveable ones.
                         fp = stable_hash(
-                            extract_text(train, "TrainStatus"),
-                            extract_text(train, "TrainLatitude"),
-                            extract_text(train, "TrainLongitude"),
-                            extract_text(train, "LastLocation"),
-                            extract_text(train, "LastLocationType"),
-                            extract_text(train, "NextLocation"),
-                            extract_text(train, "Difference"),
+                            train_status,
+                            lat_raw,
+                            lon_raw,
+                            last_location,
+                            last_location_type,
+                            next_location,
+                            diff_raw,
                         )
 
                         previous = pending_hashes.get(
@@ -997,23 +1029,28 @@ class IrishRailDaemon:
                             unchanged += 1
                             continue
 
+                        lat, lon = to_irish_coordinate_pair(
+                            lat_raw or "0",
+                            lon_raw or "0",
+                        )
+
                         values = (
                             code,
-                            extract_text(train, "TrainStatus") or None,
+                            train_status or None,
                             lat,
                             lon,
-                            extract_text(train, "TrainDate") or None,
-                            extract_text(train, "Direction") or None,
-                            extract_text(train, "LastLocationType") or None,
-                            extract_text(train, "LastLocation") or None,
-                            extract_text(train, "NextLocation") or None,
-                            to_int_or_none(extract_text(train, "Difference")),
-                            extract_text(train, "TrainOrigin") or None,
-                            extract_text(train, "TrainDestination") or None,
-                            parse_hacon_datetime(extract_text(train, "TrainOriginTime")),
-                            parse_hacon_datetime(extract_text(train, "TrainDestinationTime")),
-                            parse_hacon_datetime(extract_text(train, "ScheduledDeparture")),
-                            parse_hacon_datetime(extract_text(train, "ScheduledArrival")),
+                            fields.get("TrainDate") or None,
+                            fields.get("Direction") or None,
+                            last_location_type or None,
+                            last_location or None,
+                            next_location or None,
+                            to_int_or_none(diff_raw),
+                            fields.get("TrainOrigin") or None,
+                            fields.get("TrainDestination") or None,
+                            parse_hacon_datetime(fields.get("TrainOriginTime", "")),
+                            parse_hacon_datetime(fields.get("TrainDestinationTime", "")),
+                            parse_hacon_datetime(fields.get("ScheduledDeparture", "")),
+                            parse_hacon_datetime(fields.get("ScheduledArrival", "")),
                         )
                     except Exception as e:
                         logger.debug(f"hacon parse error for {code}: {e}")
@@ -1155,37 +1192,31 @@ class IrishRailDaemon:
         async with self.pool.connection() as conn:
             for board in root:
                 try:
-                    train_code = extract_text(board, "Traincode")
+                    fields = _children_text(board)
+                    train_code = fields.get("Traincode", "")
                     if not train_code:
                         continue
 
-                    train_code = train_code.strip()
-                    train_date = extract_text(board, "Traindate")
-                    query_time = extract_text(board, "Querytime")
-                    scheduled_arrival = to_time_or_none(
-                        extract_text(board, "Scharrival")
-                    )
-                    scheduled_departure = to_time_or_none(
-                        extract_text(board, "Schdepart")
-                    )
-                    expected_arrival = to_time_or_none(
-                        extract_text(board, "Exparrival")
-                    )
-                    expected_departure = to_time_or_none(
-                        extract_text(board, "Expdepart")
-                    )
+                    train_date = fields.get("Traindate", "")
+                    query_time = fields.get("Querytime", "")
+                    scheduled_arrival = to_time_or_none(fields.get("Scharrival", ""))
+                    scheduled_departure = to_time_or_none(fields.get("Schdepart", ""))
+                    expected_arrival = to_time_or_none(fields.get("Exparrival", ""))
+                    expected_departure = to_time_or_none(fields.get("Expdepart", ""))
                     late_minutes = normalize_late_minutes(
-                        to_int_or_none(extract_text(board, "Late")),
+                        to_int_or_none(fields.get("Late", "")),
                         scheduled_arrival,
                         scheduled_departure,
                         expected_arrival,
                         expected_departure,
                     )
+                    status = fields.get("Status", "")
+                    last_location = fields.get("Lastlocation", "")
 
                     fingerprint = stable_hash(
-                        extract_text(board, "Status"),
+                        status,
                         late_minutes,
-                        extract_text(board, "Lastlocation"),
+                        last_location,
                         expected_arrival,
                         expected_departure,
                     )
@@ -1200,21 +1231,21 @@ class IrishRailDaemon:
                         train_code,
                         station_code,
                         train_date or None,
-                        extract_text(board, "Origin"),
-                        extract_text(board, "Destination"),
-                        extract_text(board, "Traintype"),
-                        extract_text(board, "Direction"),
-                        extract_text(board, "Status"),
+                        fields.get("Origin", ""),
+                        fields.get("Destination", ""),
+                        fields.get("Traintype", ""),
+                        fields.get("Direction", ""),
+                        status,
                         scheduled_arrival,
                         scheduled_departure,
                         expected_arrival,
                         expected_departure,
                         late_minutes,
-                        extract_text(board, "Lastlocation"),
-                        to_int_or_none(extract_text(board, "Duein")),
-                        extract_text(board, "Locationtype") or None,
-                        to_time_or_none(extract_text(board, "Origintime")),
-                        to_time_or_none(extract_text(board, "Destinationtime")),
+                        last_location,
+                        to_int_or_none(fields.get("Duein", "")),
+                        fields.get("Locationtype") or None,
+                        to_time_or_none(fields.get("Origintime", "")),
+                        to_time_or_none(fields.get("Destinationtime", "")),
                         to_time_or_none(query_time),
                     )
                 except Exception as e:

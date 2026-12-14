@@ -41,6 +41,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from types import FrameType
 from typing import Any, BinaryIO, cast
@@ -268,19 +269,29 @@ def parse_gtfs_time(value: str | None) -> int | None:
     return hours * 3_600 + minutes * 60 + seconds
 
 
-def _canonical_key(value: object) -> str:
-    return "".join(character for character in str(value).lower() if character.isalnum())
+@lru_cache(maxsize=512)
+def _canonical_key(value: str) -> str:
+    return "".join(character for character in value.lower() if character.isalnum())
 
 
 def _get(mapping: Mapping[str, Any] | None, *names: str) -> Any:
     """Read camelCase, PascalCase, or snake_case protobuf JSON fields."""
 
-    if not isinstance(mapping, Mapping):
+    if type(mapping) is not dict and not isinstance(mapping, Mapping):
         return None
+
+    if len(names) == 1:
+        name = names[0]
+        if name in mapping:
+            return mapping[name]
+    else:
+        for name in names:
+            if name in mapping:
+                return mapping[name]
 
     wanted = {_canonical_key(name) for name in names}
     for key, value in mapping.items():
-        if _canonical_key(key) in wanted:
+        if _canonical_key(key if type(key) is str else str(key)) in wanted:
             return value
     return None
 
@@ -288,13 +299,21 @@ def _get(mapping: Mapping[str, Any] | None, *names: str) -> Any:
 def _optional_text(value: object) -> str | None:
     if value is None:
         return None
-    cleaned = str(value).strip()
+    cleaned = value.strip() if type(value) is str else str(value).strip()
     return cleaned or None
 
 
 def _optional_int(value: object) -> int | None:
-    if value is None or value == "" or isinstance(value, bool):
+    if value is None or value == "" or type(value) is bool:
         return None
+    t = type(value)
+    if t is int:
+        return value
+    if t is str:
+        try:
+            return int(value)
+        except ValueError:
+            return None
     if not isinstance(value, (str, bytes, bytearray, int, float)):
         return None
     try:
@@ -304,8 +323,13 @@ def _optional_int(value: object) -> int | None:
 
 
 def _optional_float(value: object) -> float | None:
-    if value is None or value == "" or isinstance(value, bool):
+    if value is None or value == "" or type(value) is bool:
         return None
+    t = type(value)
+    if t is float:
+        return value
+    if t is int:
+        return float(value)
     if not isinstance(value, (str, bytes, bytearray, int, float)):
         return None
     try:
@@ -319,73 +343,80 @@ def _enum_text(value: object) -> str | None:
     return cleaned.upper() if cleaned is not None else None
 
 
+_TRIP_SCHEDULE_RELATIONSHIPS = {
+    "0": "SCHEDULED",
+    "1": "ADDED",
+    "2": "UNSCHEDULED",
+    "3": "CANCELED",
+    "5": "REPLACEMENT",
+    "6": "DUPLICATED",
+    "7": "DELETED",
+    "8": "NEW",
+}
+_STOP_SCHEDULE_RELATIONSHIPS = {
+    "0": "SCHEDULED",
+    "1": "SKIPPED",
+    "2": "NO_DATA",
+    "3": "UNSCHEDULED",
+}
+_VEHICLE_STOP_STATUSES = {
+    "0": "INCOMING_AT",
+    "1": "STOPPED_AT",
+    "2": "IN_TRANSIT_TO",
+}
+_CONGESTION_LEVELS = {
+    "0": "UNKNOWN_CONGESTION_LEVEL",
+    "1": "RUNNING_SMOOTHLY",
+    "2": "STOP_AND_GO",
+    "3": "CONGESTION",
+    "4": "SEVERE_CONGESTION",
+}
+_OCCUPANCY_STATUSES = {
+    "0": "EMPTY",
+    "1": "MANY_SEATS_AVAILABLE",
+    "2": "FEW_SEATS_AVAILABLE",
+    "3": "STANDING_ROOM_ONLY",
+    "4": "CRUSHED_STANDING_ROOM_ONLY",
+    "5": "FULL",
+    "6": "NOT_ACCEPTING_PASSENGERS",
+    "7": "NO_DATA_AVAILABLE",
+    "8": "NOT_BOARDABLE",
+}
+
+
 def _trip_schedule_relationship(value: object) -> str:
     relationship = _enum_text(value)
     if relationship is None:
         return "SCHEDULED"
-    return {
-        "0": "SCHEDULED",
-        "1": "ADDED",
-        "2": "UNSCHEDULED",
-        "3": "CANCELED",
-        "5": "REPLACEMENT",
-        "6": "DUPLICATED",
-        "7": "DELETED",
-        "8": "NEW",
-    }.get(relationship, relationship)
+    return _TRIP_SCHEDULE_RELATIONSHIPS.get(relationship, relationship)
 
 
 def _stop_schedule_relationship(value: object) -> str | None:
     relationship = _enum_text(value)
     if relationship is None:
         return None
-    return {
-        "0": "SCHEDULED",
-        "1": "SKIPPED",
-        "2": "NO_DATA",
-        "3": "UNSCHEDULED",
-    }.get(relationship, relationship)
+    return _STOP_SCHEDULE_RELATIONSHIPS.get(relationship, relationship)
 
 
 def _vehicle_stop_status(value: object) -> str | None:
     status = _enum_text(value)
     if status is None:
         return None
-    return {
-        "0": "INCOMING_AT",
-        "1": "STOPPED_AT",
-        "2": "IN_TRANSIT_TO",
-    }.get(status, status)
+    return _VEHICLE_STOP_STATUSES.get(status, status)
 
 
 def _congestion_level(value: object) -> str | None:
     level = _enum_text(value)
     if level is None:
         return None
-    return {
-        "0": "UNKNOWN_CONGESTION_LEVEL",
-        "1": "RUNNING_SMOOTHLY",
-        "2": "STOP_AND_GO",
-        "3": "CONGESTION",
-        "4": "SEVERE_CONGESTION",
-    }.get(level, level)
+    return _CONGESTION_LEVELS.get(level, level)
 
 
 def _occupancy_status(value: object) -> str | None:
     status = _enum_text(value)
     if status is None:
         return None
-    return {
-        "0": "EMPTY",
-        "1": "MANY_SEATS_AVAILABLE",
-        "2": "FEW_SEATS_AVAILABLE",
-        "3": "STANDING_ROOM_ONLY",
-        "4": "CRUSHED_STANDING_ROOM_ONLY",
-        "5": "FULL",
-        "6": "NOT_ACCEPTING_PASSENGERS",
-        "7": "NO_DATA_AVAILABLE",
-        "8": "NOT_BOARDABLE",
-    }.get(status, status)
+    return _OCCUPANCY_STATUSES.get(status, status)
 
 
 def _parse_timestamp(value: object) -> datetime | None:
@@ -424,36 +455,52 @@ def _parse_service_date(value: object) -> date | None:
 
 
 def _as_mapping(value: object) -> Mapping[str, Any] | None:
-    return value if isinstance(value, Mapping) else None
+    return value if type(value) is dict or isinstance(value, Mapping) else None
 
 
 def _as_items(value: object) -> Sequence[object]:
+    t = type(value)
+    if t is list or t is tuple:
+        return value
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return value
-    if isinstance(value, Mapping):
+    if t is dict or isinstance(value, Mapping):
         return [value]
     return []
 
 
 def _is_true(value: object) -> bool:
-    if isinstance(value, bool):
+    if value is None:
+        return False
+    t = type(value)
+    if t is bool:
         return value
-    if isinstance(value, (int, float)):
+    if t is int or t is float:
         return value != 0
     return str(value).strip().lower() in {"1", "true", "yes"}
 
 
-def _stable_payload_hash(fields: Mapping[str, object]) -> str:
-    canonical = json.dumps(
-        fields,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        default=lambda value: (
-            value.isoformat() if isinstance(value, (date, datetime)) else str(value)
-        ),
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+def _json_hash_default(value: object) -> str:
+    return value.isoformat() if isinstance(value, (date, datetime)) else str(value)
+
+
+_HASH_ENCODER_PRESORTED = json.JSONEncoder(
+    sort_keys=False,
+    separators=(",", ":"),
+    ensure_ascii=False,
+    default=_json_hash_default,
+)
+_HASH_ENCODER_SORTED = json.JSONEncoder(
+    sort_keys=True,
+    separators=(",", ":"),
+    ensure_ascii=False,
+    default=_json_hash_default,
+)
+
+
+def _stable_payload_hash(fields: Mapping[str, object], *, presorted: bool = False) -> str:
+    encoder = _HASH_ENCODER_PRESORTED if presorted else _HASH_ENCODER_SORTED
+    return hashlib.sha256(encoder.encode(fields).encode("utf-8")).hexdigest()
 
 
 # keep the archive hash conversion in sync with scripts/compact_bus_archive.py
@@ -648,48 +695,124 @@ class ActiveBusIds:
 
 # NTA renumbers entity ids each poll. Exclude them so unchanged rows keep the same hash
 # ADR-0004
-def _stop_update_state_hash(update: ParsedStopUpdate) -> str:
+def _stop_update_fields_hash(
+    trip_id: str | None,
+    route_id: str | None,
+    service_date: date | None,
+    vehicle_id: str | None,
+    trip_instance_key: str,
+    stop_id: str | None,
+    stop_sequence: int | None,
+    schedule_relationship: str | None,
+    arrival_time: datetime | None,
+    departure_time: datetime | None,
+    arrival_delay_seconds: int | None,
+    departure_delay_seconds: int | None,
+) -> str:
     return _stable_payload_hash(
         {
-            "trip_id": update.trip_id,
-            "route_id": update.route_id,
-            "service_date": update.service_date,
-            "vehicle_id": update.vehicle_id,
-            "trip_instance_key": update.trip_instance_key,
-            "stop_id": update.stop_id,
-            "stop_sequence": update.stop_sequence,
-            "schedule_relationship": update.schedule_relationship,
-            "arrival_time": update.arrival_time,
-            "departure_time": update.departure_time,
-            "arrival_delay_seconds": update.arrival_delay_seconds,
-            "departure_delay_seconds": update.departure_delay_seconds,
-        }
+            "arrival_delay_seconds": arrival_delay_seconds,
+            "arrival_time": arrival_time,
+            "departure_delay_seconds": departure_delay_seconds,
+            "departure_time": departure_time,
+            "route_id": route_id,
+            "schedule_relationship": schedule_relationship,
+            "service_date": service_date,
+            "stop_id": stop_id,
+            "stop_sequence": stop_sequence,
+            "trip_id": trip_id,
+            "trip_instance_key": trip_instance_key,
+            "vehicle_id": vehicle_id,
+        },
+        presorted=True,
+    )
+
+
+def _stop_update_state_hash(update: ParsedStopUpdate) -> str:
+    return _stop_update_fields_hash(
+        update.trip_id,
+        update.route_id,
+        update.service_date,
+        update.vehicle_id,
+        update.trip_instance_key,
+        update.stop_id,
+        update.stop_sequence,
+        update.schedule_relationship,
+        update.arrival_time,
+        update.departure_time,
+        update.arrival_delay_seconds,
+        update.departure_delay_seconds,
+    )
+
+
+def _vehicle_position_fields_hash(
+    vehicle_instance_key: str,
+    vehicle_id: str | None,
+    vehicle_label: str | None,
+    license_plate: str | None,
+    trip_instance_key: str,
+    trip_id: str | None,
+    route_id: str | None,
+    service_date: date | None,
+    schedule_relationship: str,
+    latitude: float | None,
+    longitude: float | None,
+    bearing: float | None,
+    speed: float | None,
+    current_stop_sequence: int | None,
+    stop_id: str | None,
+    current_status: str | None,
+    congestion_level: str | None,
+    occupancy_status: str | None,
+    occupancy_percentage: int | None,
+) -> str:
+    return _stable_payload_hash(
+        {
+            "bearing": bearing,
+            "congestion_level": congestion_level,
+            "current_status": current_status,
+            "current_stop_sequence": current_stop_sequence,
+            "latitude": latitude,
+            "license_plate": license_plate,
+            "longitude": longitude,
+            "occupancy_percentage": occupancy_percentage,
+            "occupancy_status": occupancy_status,
+            "route_id": route_id,
+            "schedule_relationship": schedule_relationship,
+            "service_date": service_date,
+            "speed": speed,
+            "stop_id": stop_id,
+            "trip_id": trip_id,
+            "trip_instance_key": trip_instance_key,
+            "vehicle_id": vehicle_id,
+            "vehicle_instance_key": vehicle_instance_key,
+            "vehicle_label": vehicle_label,
+        },
+        presorted=True,
     )
 
 
 def _vehicle_position_state_hash(position: ParsedVehiclePosition) -> str:
-    return _stable_payload_hash(
-        {
-            "vehicle_instance_key": position.vehicle_instance_key,
-            "vehicle_id": position.vehicle_id,
-            "vehicle_label": position.vehicle_label,
-            "license_plate": position.license_plate,
-            "trip_instance_key": position.trip_instance_key,
-            "trip_id": position.trip_id,
-            "route_id": position.route_id,
-            "service_date": position.service_date,
-            "schedule_relationship": position.schedule_relationship,
-            "latitude": position.latitude,
-            "longitude": position.longitude,
-            "bearing": position.bearing,
-            "speed": position.speed,
-            "current_stop_sequence": position.current_stop_sequence,
-            "stop_id": position.stop_id,
-            "current_status": position.current_status,
-            "congestion_level": position.congestion_level,
-            "occupancy_status": position.occupancy_status,
-            "occupancy_percentage": position.occupancy_percentage,
-        }
+    return _vehicle_position_fields_hash(
+        position.vehicle_instance_key,
+        position.vehicle_id,
+        position.vehicle_label,
+        position.license_plate,
+        position.trip_instance_key,
+        position.trip_id,
+        position.route_id,
+        position.service_date,
+        position.schedule_relationship,
+        position.latitude,
+        position.longitude,
+        position.bearing,
+        position.speed,
+        position.current_stop_sequence,
+        position.stop_id,
+        position.current_status,
+        position.congestion_level,
+        position.occupancy_status,
+        position.occupancy_percentage,
     )
 
 
@@ -706,9 +829,9 @@ def _trip_instance_key(
     # ADR-0004
     if trip_id is not None and (service_date is not None or start_time is not None):
         fields: dict[str, object] = {
-            "trip_id": trip_id,
             "service_date": service_date,
             "start_time": start_time,
+            "trip_id": trip_id,
         }
     elif entity_id is not None:
         fields = {
@@ -718,14 +841,14 @@ def _trip_instance_key(
         }
     elif any((trip_id, route_id, service_date, start_time)):
         fields = {
-            "trip_id": trip_id,
             "route_id": route_id,
             "service_date": service_date,
             "start_time": start_time,
+            "trip_id": trip_id,
         }
     else:
         fields = {"vehicle_id": vehicle_id}
-    return _stable_payload_hash(fields)
+    return _stable_payload_hash(fields, presorted=True)
 
 
 def _vehicle_instance_key(
@@ -742,7 +865,7 @@ def _vehicle_instance_key(
         fields = {"entity_id": entity_id}
     else:
         fields = {"trip_instance_key": trip_instance_key}
-    return _stable_payload_hash(fields)
+    return _stable_payload_hash(fields, presorted=True)
 
 
 def _parse_trip_update_entity(
@@ -796,27 +919,36 @@ def _parse_trip_update_entity(
         departure_time = _parse_timestamp(_get(departure, "time"))
         arrival_delay = _optional_int(_get(arrival, "delay"))
         departure_delay = _optional_int(_get(departure, "delay"))
-        parsed_update = ParsedStopUpdate(
-            entity_id=entity_id,
-            trip_id=trip_id,
-            route_id=route_id,
-            service_date=service_date,
-            vehicle_id=vehicle_id,
-            trip_instance_key=instance_key,
-            stop_id=stop_id,
-            stop_sequence=stop_sequence,
-            schedule_relationship=relationship,
-            arrival_time=arrival_time,
-            departure_time=departure_time,
-            arrival_delay_seconds=arrival_delay,
-            departure_delay_seconds=departure_delay,
-            update_hash="",
-            source_timestamp=source_timestamp,
-        )
         updates.append(
-            replace(
-                parsed_update,
-                update_hash=_stop_update_state_hash(parsed_update),
+            ParsedStopUpdate(
+                entity_id=entity_id,
+                trip_id=trip_id,
+                route_id=route_id,
+                service_date=service_date,
+                vehicle_id=vehicle_id,
+                trip_instance_key=instance_key,
+                stop_id=stop_id,
+                stop_sequence=stop_sequence,
+                schedule_relationship=relationship,
+                arrival_time=arrival_time,
+                departure_time=departure_time,
+                arrival_delay_seconds=arrival_delay,
+                departure_delay_seconds=departure_delay,
+                update_hash=_stop_update_fields_hash(
+                    trip_id,
+                    route_id,
+                    service_date,
+                    vehicle_id,
+                    instance_key,
+                    stop_id,
+                    stop_sequence,
+                    relationship,
+                    arrival_time,
+                    departure_time,
+                    arrival_delay,
+                    departure_delay,
+                ),
+                source_timestamp=source_timestamp,
             )
         )
 
@@ -868,7 +1000,7 @@ def _parse_vehicle_position_entity(
     congestion_level = _congestion_level(_get(vehicle_position, "congestionLevel"))
     occupancy_status = _occupancy_status(_get(vehicle_position, "occupancyStatus"))
     occupancy_percentage = _optional_int(_get(vehicle_position, "occupancyPercentage"))
-    parsed_position = ParsedVehiclePosition(
+    return ParsedVehiclePosition(
         entity_id=entity_id,
         vehicle_instance_key=vehicle_key,
         vehicle_id=vehicle_id,
@@ -889,12 +1021,28 @@ def _parse_vehicle_position_entity(
         congestion_level=congestion_level,
         occupancy_status=occupancy_status,
         occupancy_percentage=occupancy_percentage,
-        update_hash="",
+        update_hash=_vehicle_position_fields_hash(
+            vehicle_key,
+            vehicle_id,
+            vehicle_label,
+            license_plate,
+            trip_key,
+            trip_id,
+            route_id,
+            service_date,
+            schedule_relationship,
+            latitude,
+            longitude,
+            bearing,
+            speed,
+            current_stop_sequence,
+            stop_id,
+            current_status,
+            congestion_level,
+            occupancy_status,
+            occupancy_percentage,
+        ),
         source_timestamp=source_timestamp,
-    )
-    return replace(
-        parsed_position,
-        update_hash=_vehicle_position_state_hash(parsed_position),
     )
 
 
@@ -1192,16 +1340,35 @@ def filter_bus_realtime_feed(
         if route_id is None:
             continue
         accepted_trip_keys[trip.trip_instance_key] = route_id
-        freshness.append(replace(trip, route_id=route_id))
+        freshness.append(trip if trip.route_id == route_id else replace(trip, route_id=route_id))
 
     stop_updates: list[ParsedStopUpdate] = []
     for update in feed.stop_updates:
         route_id = accepted_trip_keys.get(update.trip_instance_key)
         if route_id is None:
             continue
-        normalized = replace(update, route_id=route_id)
+        if update.route_id == route_id:
+            stop_updates.append(update)
+            continue
         stop_updates.append(
-            replace(normalized, update_hash=_stop_update_state_hash(normalized))
+            replace(
+                update,
+                route_id=route_id,
+                update_hash=_stop_update_fields_hash(
+                    update.trip_id,
+                    route_id,
+                    update.service_date,
+                    update.vehicle_id,
+                    update.trip_instance_key,
+                    update.stop_id,
+                    update.stop_sequence,
+                    update.schedule_relationship,
+                    update.arrival_time,
+                    update.departure_time,
+                    update.arrival_delay_seconds,
+                    update.departure_delay_seconds,
+                ),
+            )
         )
     vehicle_positions: list[ParsedVehiclePosition] = []
     for position in feed.vehicle_positions:
@@ -1211,14 +1378,38 @@ def filter_bus_realtime_feed(
             position.schedule_relationship,
             bus_ids,
         )
-        if route_id is not None:
-            normalized_position = replace(position, route_id=route_id)
-            vehicle_positions.append(
-                replace(
-                    normalized_position,
-                    update_hash=_vehicle_position_state_hash(normalized_position),
-                )
+        if route_id is None:
+            continue
+        if position.route_id == route_id:
+            vehicle_positions.append(position)
+            continue
+        vehicle_positions.append(
+            replace(
+                position,
+                route_id=route_id,
+                update_hash=_vehicle_position_fields_hash(
+                    position.vehicle_instance_key,
+                    position.vehicle_id,
+                    position.vehicle_label,
+                    position.license_plate,
+                    position.trip_instance_key,
+                    position.trip_id,
+                    route_id,
+                    position.service_date,
+                    position.schedule_relationship,
+                    position.latitude,
+                    position.longitude,
+                    position.bearing,
+                    position.speed,
+                    position.current_stop_sequence,
+                    position.stop_id,
+                    position.current_status,
+                    position.congestion_level,
+                    position.occupancy_status,
+                    position.occupancy_percentage,
+                ),
             )
+        )
 
     return ParsedRealtimeFeed(
         incrementality=feed.incrementality,

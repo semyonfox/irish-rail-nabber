@@ -4,14 +4,16 @@ const EARTH_RADIUS_M: f64 = 6_371_008.8;
 
 pub type LatLon = (f64, f64);
 
-fn to_metres(origin: LatLon, point: LatLon) -> (f64, f64) {
-    let x = (point.1 - origin.1).to_radians() * origin.0.to_radians().cos() * EARTH_RADIUS_M;
+#[inline]
+fn to_metres_scaled(origin: LatLon, cos_origin_lat: f64, point: LatLon) -> (f64, f64) {
+    let x = (point.1 - origin.1).to_radians() * cos_origin_lat * EARTH_RADIUS_M;
     let y = (point.0 - origin.0).to_radians() * EARTH_RADIUS_M;
     (x, y)
 }
 
-fn segment_distance(point: (f64, f64), start: (f64, f64), end: (f64, f64)) -> (f64, f64) {
-    // returns (distance to the segment, fraction along it)
+#[inline]
+fn segment_distance_sq(point: (f64, f64), start: (f64, f64), end: (f64, f64)) -> (f64, f64) {
+    // returns (squared distance to the segment, fraction along it)
     let (dx, dy) = (end.0 - start.0, end.1 - start.1);
     let length_sq = dx * dx + dy * dy;
     let t = if length_sq == 0.0 {
@@ -19,8 +21,9 @@ fn segment_distance(point: (f64, f64), start: (f64, f64), end: (f64, f64)) -> (f
     } else {
         (((point.0 - start.0) * dx + (point.1 - start.1) * dy) / length_sq).clamp(0.0, 1.0)
     };
-    let (px, py) = (start.0 + t * dx, start.1 + t * dy);
-    (((point.0 - px).powi(2) + (point.1 - py).powi(2)).sqrt(), t)
+    let ex = point.0 - (start.0 + t * dx);
+    let ey = point.1 - (start.1 + t * dy);
+    (ex * ex + ey * ey, t)
 }
 
 /// Douglas-Peucker with an explicit stack, so long shapes can't overflow it
@@ -29,21 +32,27 @@ pub fn simplify(points: &[LatLon], tolerance_m: f64) -> Vec<LatLon> {
         return points.to_vec();
     }
     let origin = points[0];
-    let projected: Vec<(f64, f64)> = points.iter().map(|&p| to_metres(origin, p)).collect();
+    let cos_origin_lat = origin.0.to_radians().cos();
+    let tolerance_sq = tolerance_m * tolerance_m;
+    let projected: Vec<(f64, f64)> = points
+        .iter()
+        .map(|&p| to_metres_scaled(origin, cos_origin_lat, p))
+        .collect();
     let mut keep = vec![false; points.len()];
     keep[0] = true;
     keep[points.len() - 1] = true;
     let mut stack = vec![(0, points.len() - 1)];
     while let Some((first, last)) = stack.pop() {
         let mut furthest = (0.0, first);
+        let start = projected[first];
+        let end = projected[last];
         for index in first + 1..last {
-            let (distance, _) =
-                segment_distance(projected[index], projected[first], projected[last]);
-            if distance > furthest.0 {
-                furthest = (distance, index);
+            let (dist_sq, _) = segment_distance_sq(projected[index], start, end);
+            if dist_sq > furthest.0 {
+                furthest = (dist_sq, index);
             }
         }
-        if furthest.0 > tolerance_m {
+        if furthest.0 > tolerance_sq {
             keep[furthest.1] = true;
             stack.push((first, furthest.1));
             stack.push((furthest.1, last));
@@ -81,9 +90,18 @@ pub fn encode_polyline(points: &[LatLon]) -> String {
     output
 }
 
+struct ProjectedSegment {
+    sx: f64,
+    sy: f64,
+    dx: f64,
+    dy: f64,
+    inv_len_sq: f64,
+}
+
 pub struct RouteLine {
     origin: LatLon,
-    projected: Vec<(f64, f64)>,
+    cos_origin_lat: f64,
+    segments: Vec<ProjectedSegment>,
     cumulative: Vec<f64>,
 }
 
@@ -98,17 +116,33 @@ impl RouteLine {
             return None;
         }
         let origin = points[0];
-        let projected: Vec<(f64, f64)> = points.iter().map(|&p| to_metres(origin, p)).collect();
+        let cos_origin_lat = origin.0.to_radians().cos();
+        let projected: Vec<(f64, f64)> = points
+            .iter()
+            .map(|&p| to_metres_scaled(origin, cos_origin_lat, p))
+            .collect();
+        let mut segments = Vec::with_capacity(projected.len() - 1);
         let mut cumulative = Vec::with_capacity(projected.len());
         let mut total = 0.0;
         cumulative.push(0.0);
         for pair in projected.windows(2) {
-            total += ((pair[1].0 - pair[0].0).powi(2) + (pair[1].1 - pair[0].1).powi(2)).sqrt();
+            let dx = pair[1].0 - pair[0].0;
+            let dy = pair[1].1 - pair[0].1;
+            let len_sq = dx * dx + dy * dy;
+            total += len_sq.sqrt();
             cumulative.push(total);
+            segments.push(ProjectedSegment {
+                sx: pair[0].0,
+                sy: pair[0].1,
+                dx,
+                dy,
+                inv_len_sq: if len_sq == 0.0 { 0.0 } else { 1.0 / len_sq },
+            });
         }
         Some(Self {
             origin,
-            projected,
+            cos_origin_lat,
+            segments,
             cumulative,
         })
     }
@@ -120,22 +154,28 @@ impl RouteLine {
     /// nearest point on the line. a route that doubles back can match the
     /// wrong leg, so callers should only compare vehicles near each other
     pub fn project(&self, point: LatLon) -> Projection {
-        let point = to_metres(self.origin, point);
-        let mut best = Projection {
-            along_m: 0.0,
-            offset_m: f64::INFINITY,
-        };
-        for (index, pair) in self.projected.windows(2).enumerate() {
-            let (distance, t) = segment_distance(point, pair[0], pair[1]);
-            if distance < best.offset_m {
-                let segment = self.cumulative[index + 1] - self.cumulative[index];
-                best = Projection {
-                    along_m: self.cumulative[index] + t * segment,
-                    offset_m: distance,
-                };
+        let (px, py) = to_metres_scaled(self.origin, self.cos_origin_lat, point);
+        let mut best_dist_sq = f64::INFINITY;
+        let mut best_index = 0usize;
+        let mut best_t = 0.0f64;
+        for (index, seg) in self.segments.iter().enumerate() {
+            let rx = px - seg.sx;
+            let ry = py - seg.sy;
+            let t = ((rx * seg.dx + ry * seg.dy) * seg.inv_len_sq).clamp(0.0, 1.0);
+            let ex = rx - t * seg.dx;
+            let ey = ry - t * seg.dy;
+            let dist_sq = ex * ex + ey * ey;
+            if dist_sq < best_dist_sq {
+                best_dist_sq = dist_sq;
+                best_index = index;
+                best_t = t;
             }
         }
-        best
+        let segment = self.cumulative[best_index + 1] - self.cumulative[best_index];
+        Projection {
+            along_m: self.cumulative[best_index] + best_t * segment,
+            offset_m: best_dist_sq.sqrt(),
+        }
     }
 }
 
