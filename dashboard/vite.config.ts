@@ -27,12 +27,6 @@ export default defineConfig({
           if (id.includes("node_modules/maplibre-gl")) {
             return "vendor-map";
           }
-          if (id.includes("node_modules/recharts")) {
-            return "vendor-charts";
-          }
-          if (id.includes("node_modules/@tanstack/react-table")) {
-            return "vendor-table";
-          }
         },
       },
     },

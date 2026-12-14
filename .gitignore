@@ -70,3 +70,5 @@ output.txt
 
 # Private local-only work
 private/
+tools/bench/results/
+tools/bench/__pycache__/

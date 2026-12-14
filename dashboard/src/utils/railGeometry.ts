@@ -104,29 +104,6 @@ function distanceMeters(from: RailCoordinate, to: RailCoordinate) {
   return Math.hypot(east, north);
 }
 
-function closestPointOnSegment(point: RailCoordinate, from: RailCoordinate, to: RailCoordinate) {
-  const latitude = ((point[1] + from[1] + to[1]) / 3) * (Math.PI / 180);
-  const longitudeScale = METERS_PER_DEGREE * Math.cos(latitude);
-  const east = (to[0] - from[0]) * longitudeScale;
-  const north = (to[1] - from[1]) * METERS_PER_DEGREE;
-  const pointEast = (point[0] - from[0]) * longitudeScale;
-  const pointNorth = (point[1] - from[1]) * METERS_PER_DEGREE;
-  const lengthSquared = east * east + north * north;
-  const fraction = lengthSquared
-    ? Math.max(0, Math.min(1, (pointEast * east + pointNorth * north) / lengthSquared))
-    : 0;
-  const coordinate: RailCoordinate = [
-    from[0] + fraction * (to[0] - from[0]),
-    from[1] + fraction * (to[1] - from[1]),
-  ];
-
-  return {
-    fraction,
-    coordinate,
-    distance: Math.hypot(pointEast - fraction * east, pointNorth - fraction * north),
-  };
-}
-
 function buildRailGraph(lines: RailCoordinate[][]): RailGraph {
   const cached = railGraphCache.get(lines);
   if (cached) return cached;
@@ -135,7 +112,7 @@ function buildRailGraph(lines: RailCoordinate[][]): RailGraph {
   const edges: RailEdge[][] = [];
   const segments: RailSegment[] = [];
   const nodeByCoordinate = new Map<string, number>();
-  const edgeKeys = new Set<string>();
+  const edgeKeys = new Set<number>();
 
   const nodeFor = (coordinate: RailCoordinate) => {
     const key = coordinateKey(coordinate);
@@ -154,7 +131,7 @@ function buildRailGraph(lines: RailCoordinate[][]): RailGraph {
       const from = nodeFor(line[index - 1]);
       const to = nodeFor(line[index]);
       if (from === to) continue;
-      const key = from < to ? `${from}:${to}` : `${to}:${from}`;
+      const key = from < to ? from * 1_048_576 + to : to * 1_048_576 + from;
       if (edgeKeys.has(key)) continue;
       edgeKeys.add(key);
 
@@ -171,26 +148,71 @@ function buildRailGraph(lines: RailCoordinate[][]): RailGraph {
 }
 
 function closestSegment(graph: RailGraph, point: RailCoordinate): SegmentMatch | null {
-  let closest: SegmentMatch | null = null;
+  const segments = graph.segments;
+  const coordinates = graph.coordinates;
+  if (segments.length === 0) return null;
 
-  for (let segment = 0; segment < graph.segments.length; segment += 1) {
-    const edge = graph.segments[segment];
-    const match = closestPointOnSegment(
-      point,
-      graph.coordinates[edge.from],
-      graph.coordinates[edge.to],
-    );
-    if (closest && closest.snapDistance <= match.distance) continue;
-    closest = {
-      ...edge,
-      segment,
-      fraction: match.fraction,
-      coordinate: match.coordinate,
-      snapDistance: match.distance,
-    };
+  const px = point[0];
+  const py = point[1];
+  const lonScale = METERS_PER_DEGREE * Math.cos(py * (Math.PI / 180));
+  let bestDistSq = Number.POSITIVE_INFINITY;
+  let bestSegment = -1;
+  let bestFraction = 0;
+
+  for (let segment = 0; segment < segments.length; segment += 1) {
+    const edge = segments[segment];
+    const from = coordinates[edge.from];
+    const to = coordinates[edge.to];
+    const fx = from[0];
+    const fy = from[1];
+    const tx = to[0];
+    const ty = to[1];
+
+    if (bestDistSq < Number.POSITIVE_INFINITY) {
+      const minY = fy < ty ? fy : ty;
+      const maxY = fy > ty ? fy : ty;
+      const dLat = py < minY ? minY - py : py > maxY ? py - maxY : 0;
+      const dyM = dLat * METERS_PER_DEGREE;
+      if (dyM * dyM >= bestDistSq) continue;
+      const minX = fx < tx ? fx : tx;
+      const maxX = fx > tx ? fx : tx;
+      const dLon = px < minX ? minX - px : px > maxX ? px - maxX : 0;
+      const dxM = dLon * lonScale;
+      if (dxM * dxM + dyM * dyM >= bestDistSq) continue;
+    }
+
+    const east = (tx - fx) * lonScale;
+    const north = (ty - fy) * METERS_PER_DEGREE;
+    const pointEast = (px - fx) * lonScale;
+    const pointNorth = (py - fy) * METERS_PER_DEGREE;
+    const lengthSquared = east * east + north * north;
+    let fraction = lengthSquared ? (pointEast * east + pointNorth * north) / lengthSquared : 0;
+    if (fraction < 0) fraction = 0;
+    else if (fraction > 1) fraction = 1;
+    const ex = pointEast - fraction * east;
+    const ey = pointNorth - fraction * north;
+    const distSq = ex * ex + ey * ey;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestSegment = segment;
+      bestFraction = fraction;
+    }
   }
 
-  return closest;
+  if (bestSegment === -1) return null;
+  const edge = segments[bestSegment];
+  const from = coordinates[edge.from];
+  const to = coordinates[edge.to];
+  return {
+    ...edge,
+    segment: bestSegment,
+    fraction: bestFraction,
+    coordinate: [
+      from[0] + bestFraction * (to[0] - from[0]),
+      from[1] + bestFraction * (to[1] - from[1]),
+    ],
+    snapDistance: Math.sqrt(bestDistSq),
+  };
 }
 
 function deduplicatePath(path: RailCoordinate[]) {

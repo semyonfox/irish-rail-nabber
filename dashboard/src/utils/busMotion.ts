@@ -8,30 +8,46 @@ function distance(a: Coordinate, b: Coordinate) {
 }
 
 function project(point: Coordinate, line: Coordinate[]) {
-  let closest = { distance: Infinity, progress: 0, index: 0, coordinate: point };
+  const scale = Math.cos((point[1] * Math.PI) / 180);
+  const px = point[0];
+  const py = point[1];
+  let bestDistSq = Infinity;
+  let bestProgress = 0;
+  let bestIndex = 0;
+  let bestLon = px;
+  let bestLat = py;
   let progress = 0;
   for (let index = 0; index < line.length - 1; index++) {
     const a = line[index];
     const b = line[index + 1];
-    const scale = Math.cos((point[1] * Math.PI) / 180);
-    const dx = (b[0] - a[0]) * scale;
-    const dy = b[1] - a[1];
-    const length = distance(a, b);
-    const fraction = Math.max(
-      0,
-      Math.min(
-        1,
-        ((point[0] - a[0]) * scale * dx + (point[1] - a[1]) * dy) / (dx * dx + dy * dy) || 0,
-      ),
-    );
-    const coordinate: Coordinate = [a[0] + (b[0] - a[0]) * fraction, a[1] + dy * fraction];
-    const offset = distance(point, coordinate);
-    if (offset < closest.distance) {
-      closest = { distance: offset, progress: progress + length * fraction, index, coordinate };
+    const dLon = b[0] - a[0];
+    const dLat = b[1] - a[1];
+    const dx = dLon * scale;
+    const lenSq = dx * dx + dLat * dLat;
+    const length = Math.sqrt(lenSq) * 111_195;
+    let fraction = lenSq === 0 ? 0 : ((px - a[0]) * scale * dx + (py - a[1]) * dLat) / lenSq;
+    if (fraction < 0) fraction = 0;
+    else if (fraction > 1) fraction = 1;
+    const cx = a[0] + dLon * fraction;
+    const cy = a[1] + dLat * fraction;
+    const ex = (px - cx) * scale;
+    const ey = py - cy;
+    const distSq = ex * ex + ey * ey;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestProgress = progress + length * fraction;
+      bestIndex = index;
+      bestLon = cx;
+      bestLat = cy;
     }
     progress += length;
   }
-  return closest;
+  return {
+    distance: Math.sqrt(bestDistSq) * 111_195,
+    progress: bestProgress,
+    index: bestIndex,
+    coordinate: [bestLon, bestLat] as Coordinate,
+  };
 }
 
 // Animate only between two reports on the same trip's exact shape. Never predict
@@ -85,17 +101,19 @@ export function busMotionPath(
 export function busMotionPosition(path: Coordinate[], fraction: number): Coordinate {
   if (fraction <= 0) return path[0];
   if (fraction >= 1) return path[path.length - 1];
-  const lengths = path.slice(1).map((point, index) => distance(path[index], point));
-  let remaining = lengths.reduce((sum, length) => sum + length, 0) * fraction;
-  for (let index = 0; index < lengths.length; index++) {
-    const length = lengths[index];
+  const segmentCount = path.length - 1;
+  let total = 0;
+  for (let index = 0; index < segmentCount; index++) {
+    total += distance(path[index], path[index + 1]);
+  }
+  let remaining = total * fraction;
+  for (let index = 0; index < segmentCount; index++) {
+    const a = path[index];
+    const b = path[index + 1];
+    const length = distance(a, b);
     if (length > 0 && remaining <= length) {
-      const a = path[index];
-      const b = path[index + 1];
-      return [
-        a[0] + ((b[0] - a[0]) * remaining) / length,
-        a[1] + ((b[1] - a[1]) * remaining) / length,
-      ];
+      const ratio = remaining / length;
+      return [a[0] + (b[0] - a[0]) * ratio, a[1] + (b[1] - a[1]) * ratio];
     }
     remaining -= length;
   }
