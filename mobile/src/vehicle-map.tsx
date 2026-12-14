@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useMemo,
   useRef,
@@ -22,7 +23,7 @@ function StillMarker(props: ComponentProps<typeof Marker>) {
   return <Marker {...props} tracksViewChanges={tracking} />;
 }
 
-export default function VehicleMap({
+export default memo(function VehicleMap({
   points,
   mode,
   onSelect,
@@ -76,9 +77,7 @@ export default function VehicleMap({
               ]}
             >
               {count > 1 ? (
-                <Text
-                  style={{ color: ink, fontFamily: fonts.mono, fontSize: 12 }}
-                >
+                <Text style={[styles.clusterText, { color: ink }]}>
                   {count}
                 </Text>
               ) : null}
@@ -88,7 +87,7 @@ export default function VehicleMap({
       ))}
     </MapView>
   );
-}
+});
 
 const styles = StyleSheet.create({
   hit: {
@@ -105,4 +104,5 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  clusterText: { fontFamily: fonts.mono, fontSize: 12 },
 });

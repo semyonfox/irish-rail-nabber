@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   Animated,
+  AppState,
   BackHandler,
   Easing,
+  FlatList,
   Platform,
   Pressable,
   RefreshControl,
@@ -12,13 +14,16 @@ import {
   Text,
   TextInput,
   View,
+  type AppStateStatus,
   type PressableProps,
   type TextInputProps,
   type TextProps,
+  type ViewStyle,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { pollingPaused, readAppPhase } from "./app-phase";
 import { Icon } from "./icons";
 import { fonts, usePalette } from "./theme";
 
@@ -33,6 +38,10 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
     gap: 20,
   },
+  listContent: { gap: 0 },
+  listHeader: { gap: 20 },
+  listHeaderSpaced: { gap: 20, marginBottom: 20 },
+  listFooter: { marginTop: 20 },
   heading: {
     flexDirection: "row",
     alignItems: "center",
@@ -170,6 +179,71 @@ export function Button({
   );
 }
 
+const scrollExtras = {
+  keyboardShouldPersistTaps: "handled" as const,
+  keyboardDismissMode: "on-drag" as const,
+  automaticallyAdjustKeyboardInsets: true,
+};
+
+function useRefreshControl(
+  refresh: (() => Promise<void>) | undefined,
+  refreshing: boolean,
+) {
+  const colours = usePalette();
+  if (!refresh || Platform.OS === "web") return undefined;
+  return (
+    <RefreshControl
+      refreshing={refreshing}
+      onRefresh={() => void refresh()}
+      tintColor={colours.brand}
+      colors={[colours.brand]}
+    />
+  );
+}
+
+export function ScreenFrame({ children }: { children: ReactNode }) {
+  const colours = usePalette();
+  return (
+    <SafeAreaView
+      edges={["top", "left", "right"]}
+      style={[styles.scroll, { backgroundColor: colours.paper }]}
+    >
+      {children}
+    </SafeAreaView>
+  );
+}
+
+export function ScreenHeading({
+  title,
+  refresh,
+  refreshing = false,
+}: {
+  title: string;
+  refresh?: () => Promise<void>;
+  refreshing?: boolean;
+}) {
+  return (
+    <View style={styles.heading}>
+      <View style={styles.headingCopy}>
+        <Copy variant="label" tone={title === "Buses" ? "busDeep" : "brand"}>
+          Traein
+        </Copy>
+        <Copy variant="title" accessibilityRole="header">
+          {title}
+        </Copy>
+      </View>
+      {refresh ? (
+        <Button
+          label="Refresh"
+          icon="refresh"
+          onPress={refresh}
+          busy={refreshing}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 export function Screen({
   title,
   refresh,
@@ -181,51 +255,85 @@ export function Screen({
   refreshing?: boolean;
   children: ReactNode;
 }) {
-  const colours = usePalette();
   return (
-    <SafeAreaView
-      edges={["top", "left", "right"]}
-      style={[styles.scroll, { backgroundColor: colours.paper }]}
-    >
+    <ScreenFrame>
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-        refreshControl={
-          refresh && Platform.OS !== "web" ? (
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={refresh}
-              tintColor={colours.brand}
-              colors={[colours.brand]}
-            />
-          ) : undefined
-        }
+        refreshControl={useRefreshControl(refresh, refreshing)}
+        {...scrollExtras}
       >
-        <View style={styles.heading}>
-          <View style={styles.headingCopy}>
-            <Copy
-              variant="label"
-              tone={title === "Buses" ? "busDeep" : "brand"}
-            >
-              Traein
-            </Copy>
-            <Copy variant="title" accessibilityRole="header">
-              {title}
-            </Copy>
-          </View>
-          {refresh ? (
-            <Button
-              label="Refresh"
-              icon="refresh"
-              onPress={refresh}
-              busy={refreshing}
-            />
-          ) : null}
-        </View>
+        <ScreenHeading
+          title={title}
+          refresh={refresh}
+          refreshing={refreshing}
+        />
         {children}
       </ScrollView>
-    </SafeAreaView>
+    </ScreenFrame>
+  );
+}
+
+export function PagedList<T>({
+  title,
+  refresh,
+  refreshing = false,
+  data,
+  keyExtractor,
+  renderItem,
+  extraData,
+  header,
+  footer,
+}: {
+  title: string;
+  refresh?: () => Promise<void>;
+  refreshing?: boolean;
+  data: readonly T[];
+  keyExtractor: (item: T, index: number) => string;
+  renderItem: (item: T, index: number) => ReactNode;
+  extraData?: unknown;
+  header?: ReactNode;
+  footer?: ReactNode;
+}) {
+  const renderRow = useCallback(
+    ({ item, index }: { item: T; index: number }) => renderItem(item, index),
+    [renderItem],
+  );
+  return (
+    <ScreenFrame>
+      <FlatList
+        style={styles.scroll}
+        data={data}
+        keyExtractor={keyExtractor}
+        extraData={extraData}
+        renderItem={renderRow}
+        initialNumToRender={10}
+        maxToRenderPerBatch={8}
+        updateCellsBatchingPeriod={50}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === "android"}
+        contentContainerStyle={[styles.content, styles.listContent]}
+        refreshControl={useRefreshControl(refresh, refreshing)}
+        ListHeaderComponent={
+          <View
+            style={
+              data.length > 0 ? styles.listHeaderSpaced : styles.listHeader
+            }
+          >
+            <ScreenHeading
+              title={title}
+              refresh={refresh}
+              refreshing={refreshing}
+            />
+            {header}
+          </View>
+        }
+        ListFooterComponent={
+          footer ? <View style={styles.listFooter}>{footer}</View> : undefined
+        }
+        {...scrollExtras}
+      />
+    </ScreenFrame>
   );
 }
 
@@ -273,14 +381,56 @@ export function Card({ children }: { children: ReactNode }) {
   );
 }
 
+export function failureTitle(
+  offline: boolean,
+  hasData: boolean,
+  cached: string,
+  unavailable: string,
+) {
+  if (!offline) return hasData ? cached : unavailable;
+  return hasData ? `You are offline. ${cached}` : "You are offline";
+}
+
+export function frameStyle(
+  first: boolean,
+  last: boolean,
+  colours: { card: string; line: string },
+): ViewStyle {
+  return {
+    backgroundColor: colours.card,
+    borderColor: colours.line,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderTopWidth: first ? 1 : 0,
+    borderBottomWidth: last ? 1 : 0,
+    borderTopLeftRadius: first ? 14 : 0,
+    borderTopRightRadius: first ? 14 : 0,
+    borderBottomLeftRadius: last ? 14 : 0,
+    borderBottomRightRadius: last ? 14 : 0,
+    overflow: "hidden",
+  };
+}
+
+export function uniqueKeys<T>(items: readonly T[], id: (item: T) => string) {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const base = id(item);
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return { item, key: count === 0 ? base : `${base}#${count}` };
+  });
+}
+
 export function Row({
   children,
   onPress,
   first = false,
+  label,
 }: {
   children: ReactNode;
   onPress?: () => void;
   first?: boolean;
+  label?: string;
 }) {
   const colours = usePalette();
   const [focused, setFocused] = useState(false);
@@ -293,6 +443,7 @@ export function Row({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       onPress={onPress}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
@@ -326,6 +477,7 @@ export function Notice({
   useAnnounce(title);
   return (
     <View
+      accessibilityRole={darken ? "alert" : undefined}
       style={[
         styles.notice,
         {
@@ -337,7 +489,7 @@ export function Notice({
       <Copy
         variant="label"
         tone={darken ? "bad" : "ink"}
-        accessibilityLiveRegion="polite"
+        accessibilityLiveRegion={darken ? "assertive" : "polite"}
       >
         {title}
       </Copy>
@@ -497,12 +649,33 @@ export function Skeleton({
   );
 }
 
-export function useNow(interval = 30_000) {
-  const [now, setNow] = useState(Date.now);
+function useAppState() {
+  const [state, setState] = useState<AppStateStatus>(readAppPhase);
   useEffect(() => {
+    const subscription = AppState.addEventListener("change", setState);
+    return () => subscription.remove();
+  }, []);
+  return state;
+}
+
+export function useNow(interval = 30_000) {
+  const state = useAppState();
+  const [now, setNow] = useState(Date.now);
+  const wasPaused = useRef(pollingPaused(state));
+  useEffect(() => {
+    if (pollingPaused(state)) {
+      wasPaused.current = true;
+      return;
+    }
+    const resumed = wasPaused.current;
+    wasPaused.current = false;
+    const kick = resumed ? setTimeout(() => setNow(Date.now()), 0) : undefined;
     const timer = setInterval(() => setNow(Date.now()), interval);
-    return () => clearInterval(timer);
-  }, [interval]);
+    return () => {
+      if (kick !== undefined) clearTimeout(kick);
+      clearInterval(timer);
+    };
+  }, [interval, state]);
   return now;
 }
 

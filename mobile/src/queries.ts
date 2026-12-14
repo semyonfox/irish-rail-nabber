@@ -1,12 +1,8 @@
 export const STATIONS = `
-  query Stations($stationType: String, $isDart: Boolean) {
-    stations(stationType: $stationType, isDart: $isDart) {
+  query Stations {
+    stations {
       stationCode
       stationDesc
-      stationType
-      isDart
-      latitude
-      longitude
     }
   }
 `;
@@ -18,15 +14,17 @@ export const STATION_BOARD = `
       origin
       destination
       trainType
-      direction
       status
       scheduledArrival
       scheduledDeparture
       expectedArrival
       expectedDeparture
       lateMinutes
-      dueIn
-      lastLocation
+    }
+    railFeedStatus {
+      endpoint
+      lastSuccessAt
+      stale
     }
   }
 `;
@@ -37,8 +35,6 @@ export const BUS_STOPS = `
       stopId
       stopCode
       stopName
-      latitude
-      longitude
     }
   }
 `;
@@ -53,7 +49,11 @@ export const LIVE_TRAINS = `
       trainStatus
       direction
       trainType
-      fetchedAt
+    }
+    railFeedStatus {
+      endpoint
+      lastSuccessAt
+      stale
     }
   }
 `;
