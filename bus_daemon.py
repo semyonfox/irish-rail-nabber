@@ -42,6 +42,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 from types import FrameType
 from typing import Any, BinaryIO, cast
@@ -1866,28 +1867,39 @@ async def _copy_rows(
     columns: Sequence[str],
     rows: Iterable[DatabaseRow],
 ) -> int:
-    """COPY rows in bounded CSV chunks without buffering the full feed."""
+    """COPY rows in bounded CSV chunks without buffering the full feed.
+
+    Chunks are built in a thread because stop_times has millions of rows and
+    psycopg's copy.write gives the loop only one turn per chunk, which stalls
+    the realtime polls for the whole import.
+    """
 
     statement = (
         f"COPY {table} ({', '.join(columns)}) FROM STDIN WITH (FORMAT CSV, NULL '')"
     )
-    buffer = io.StringIO(newline="")
-    writer = csv.writer(buffer, lineterminator="\n")
+    pending = iter(rows)
     count = 0
 
     async with connection.cursor() as cursor:
         async with cursor.copy(statement) as copy:
-            for row in rows:
-                writer.writerow(row)
-                count += 1
-                if count % COPY_BATCH_ROWS == 0:
-                    await copy.write(buffer.getvalue())
-                    buffer.seek(0)
-                    buffer.truncate(0)
-            if buffer.tell():
-                await copy.write(buffer.getvalue())
+            while True:
+                data, written = await asyncio.to_thread(_csv_batch, pending)
+                if not written:
+                    break
+                count += written
+                await copy.write(data)
 
     return count
+
+
+def _csv_batch(rows: Iterator[DatabaseRow]) -> tuple[str, int]:
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\n")
+    written = 0
+    for row in islice(rows, COPY_BATCH_ROWS):
+        writer.writerow(row)
+        written += 1
+    return buffer.getvalue(), written
 
 
 def _chunks(rows: Sequence[DatabaseRow], size: int) -> Iterator[Sequence[DatabaseRow]]:
