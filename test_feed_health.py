@@ -75,6 +75,21 @@ class OvernightFetchTest(unittest.IsolatedAsyncioTestCase):
         await daemon.fetch_all_station_boards()
         self.assertEqual(daemon.pool.rows[-1][:3], ("getStationDataByCodeXML", 0, "failed"))
 
+    async def test_movements_fail_when_every_train_fetch_fails(self):
+        daemon = IrishRailDaemon("unused")
+        daemon.pool = RecordingPool()
+        trains = (
+            "<trains><t><TrainCode>A1</TrainCode><TrainDate>14 Sep 2026</TrainDate></t>"
+            "<t><TrainCode>A2</TrainCode><TrainDate>14 Sep 2026</TrainDate></t></trains>"
+        )
+        daemon.fetch_api = AsyncMock(side_effect=lambda name, *_: trains if name == "getCurrentTrainsXML" else None)
+
+        await daemon.fetch_all_train_movements()
+
+        self.assertEqual(
+            daemon.pool.rows[-1][:4], ("getTrainMovementsXML", 0, "failed", "2 of 2 trains failed")
+        )
+
 
 class AgesPool:
     """answers the feed-health query with a fixed age per endpoint"""

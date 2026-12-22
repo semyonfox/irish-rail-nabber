@@ -718,12 +718,13 @@ class IrishRailDaemon:
             )
 
             new_map = {}
-            for code in dart_codes:
-                new_map[code] = "DART"
-            for code in mainline_codes:
-                new_map[code] = "Mainline"
-            for code in suburban_codes:
-                new_map[code] = "Suburban"
+            for codes, label in (
+                (dart_codes, "DART"), (mainline_codes, "Mainline"), (suburban_codes, "Suburban"),
+            ):
+                if codes is None:
+                    codes = {code for code, kind in self._type_map.items() if kind == label}
+                for code in codes:
+                    new_map[code] = label
 
             self._type_map = new_map
             self._type_map_updated = now
@@ -731,13 +732,13 @@ class IrishRailDaemon:
         except Exception as e:
             logger.warning(f"type map refresh failed: {e}")
 
-    async def _fetch_train_codes_by_type(self, train_type: str) -> set:
-        """fetch set of train codes for a specific type (D/M/S)"""
+    async def _fetch_train_codes_by_type(self, train_type: str) -> Optional[set]:
+        """fetch set of train codes for a specific type (D/M/S), None when the call failed"""
         xml = await self.fetch_api(
             "getCurrentTrainsXML_WithTrainType", {"TrainType": train_type}
         )
         if not xml:
-            return set()
+            return None
 
         try:
             root = parse_xml(xml)
@@ -748,7 +749,7 @@ class IrishRailDaemon:
             }
         except Exception as e:
             logger.debug(f"error fetching {train_type} trains: {e}")
-            return set()
+            return None
 
 
     async def fetch_stations(self):
@@ -1286,6 +1287,8 @@ class IrishRailDaemon:
             root = parse_xml(xml)
             total = 0
             skipped = 0
+            attempted = 0
+            failed = 0
 
             for train in root:
                 if self._shutdown.is_set():
@@ -1295,17 +1298,23 @@ class IrishRailDaemon:
                     code = extract_text(train, "TrainCode")
                     date = extract_text(train, "TrainDate")
                     if code and date:
+                        attempted += 1
                         count = await self._fetch_train_movements(code, date)
                         if count == -1:
                             skipped += 1
                         elif count > 0:
                             total += count
+                        else:
+                            failed += 1
                 except Exception as e:
                     logger.debug(f"movement fetch error: {e}")
 
             duration = int((datetime.now() - start).total_seconds() * 1000)
+            status = "failed" if failed and failed == attempted else "success"
             await self.record_fetch(
-                "getTrainMovementsXML", total, "success", duration_ms=duration
+                "getTrainMovementsXML", total, status,
+                f"{failed} of {attempted} trains failed" if failed else None,
+                duration_ms=duration,
             )
             logger.info(
                 f"train movements: {total} stops inserted, {skipped} trains unchanged"

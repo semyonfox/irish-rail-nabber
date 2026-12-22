@@ -104,6 +104,23 @@ class MovementDedupTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(key[0] == "A1" for key in self.daemon.prev_movement_hashes))
 
 
+class TypeMapTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_failed_type_fetch_keeps_the_last_known_codes(self):
+        daemon = IrishRailDaemon("unused")
+        lists = {"D": "<t><x><TrainCode>E101</TrainCode></x></t>",
+                 "M": "<t><x><TrainCode>A100</TrainCode></x></t>",
+                 "S": "<t />"}
+        daemon.fetch_api = AsyncMock(side_effect=lambda _name, params: lists[params["TrainType"]])
+        await daemon._refresh_type_map()
+
+        lists["D"] = None
+        lists["M"] = "<t />"
+        daemon._type_map_updated = None
+        await daemon._refresh_type_map()
+
+        self.assertEqual(daemon._type_map, {"E101": "DART"})
+
+
 class ServiceAlertParsingTest(unittest.TestCase):
     RAW = {
         "head": "Delays of up to +10/15minutes",
