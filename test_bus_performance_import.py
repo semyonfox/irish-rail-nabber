@@ -42,12 +42,25 @@ class PublishedImportTests(unittest.TestCase):
         data["results"][0]["result"]["data"]["dsr"]["DS"][0]["PH"][0]["DM0"][0]["C"] = [0]
         with self.assertRaisesRegex(ValueError, "missing values"):
             decode_rows(data, ["route", "delay"])
+        schema = [{"N": "G0", "DN": "D0"}, {"N": "M0"}]
+        first = {"S": schema, "C": [0, 1]}
+        for rows in [
+            [{"S": schema, "C": [1], "R": 1}],
+            [first, {"C": [0], "R": 2, "Ø": 2}],
+            [{**first, "Ø": 4}],
+            [{"S": schema, "C": [-1, 1]}],
+            [{"S": schema, "C": [1, 1]}],
+            [{"S": schema, "C": [0, 1, 2]}],
+            [first, {"S": [{"N": "G0"}, {"N": "M0"}], "C": ["X9", 1]}],
+        ]:
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                decode_rows(payload(rows), ["route", "delay"])
 
     def test_merges_contract_aliases_and_keeps_missing_distinct_from_zero(self):
         base = {"Operator": "Bus Éireann DAC", "Line": "409", "Year": 2025, "Period": "Period 1"}
         records = normalize({
             "lf": [{**base, "on_time_pct": 0, "early_pct": 0, "late_pct": 0, "actual_departures": 0}],
-            "ewt": [{**base, "Operator": "Bus Éireann", "Period": "P01", "excess_wait_minutes": 0}],
+            "ewt": [{**base, "Operator": " Bus Éireann ", "Period": "P01", "excess_wait_minutes": 0}],
             "lost": [{**base, "planned_km": 100, "lost_km": 0}],
         })
         self.assertEqual(len(records), 1)
