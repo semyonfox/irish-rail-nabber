@@ -3,7 +3,13 @@ import unittest
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
-from daemon import IrishRailDaemon, classify_service_alert, parse_service_alert
+from daemon import (
+    TYPE_MAP_REFRESH_INTERVAL,
+    TYPE_MAP_RETRY_SECONDS,
+    IrishRailDaemon,
+    classify_service_alert,
+    parse_service_alert,
+)
 
 
 def movement(location, order, arrival="12:00", date="14 Sep 2026"):
@@ -102,6 +108,48 @@ class MovementDedupTests(unittest.IsolatedAsyncioTestCase):
         await self.daemon.cleanup_stale_hashes()
         self.assertEqual(len(self.daemon.prev_movement_hashes), 2)
         self.assertTrue(all(key[0] == "A1" for key in self.daemon.prev_movement_hashes))
+
+    async def test_a_pass_where_every_train_failed_is_recorded_as_failed(self):
+        trains = (
+            "<trains><train><TrainCode>A1</TrainCode><TrainDate>14 Sep 2026</TrainDate></train>"
+            "<train><TrainCode>A2</TrainCode><TrainDate>14 Sep 2026</TrainDate></train></trains>"
+        )
+        self.daemon.fetch_api = AsyncMock(
+            side_effect=lambda endpoint, *_: trains if endpoint == "getCurrentTrainsXML" else None
+        )
+        await self.daemon.fetch_all_train_movements()
+        self.assertEqual(self.pool.rows[-1][:4], ("getTrainMovementsXML", 0, "failed", "2/2 trains failed"))
+
+        self.daemon.fetch_api = AsyncMock(side_effect=lambda endpoint, params=None: (
+            trains if endpoint == "getCurrentTrainsXML"
+            else feed(movement("cnlly", 1)) if params["TrainId"] == "A1" else None
+        ))
+        await self.daemon.fetch_all_train_movements()
+        self.assertEqual(self.pool.rows[-1][:4], ("getTrainMovementsXML", 1, "success", "1/2 trains failed"))
+
+
+class TypeMapTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_failed_type_keeps_its_codes_and_retries_soon(self):
+        daemon = IrishRailDaemon("unused")
+        codes = {"D": {"E101"}, "M": {"A1"}, "S": {"P1"}}
+        daemon._fetch_train_codes_by_type = AsyncMock(side_effect=lambda t: codes[t])
+        await daemon._refresh_type_map()
+        self.assertEqual(daemon._type_map, {"E101": "DART", "A1": "Mainline", "P1": "Suburban"})
+
+        codes["D"] = None
+        codes["M"] = {"A2"}
+        daemon._type_map_attempted_at -= TYPE_MAP_REFRESH_INTERVAL
+        await daemon._refresh_type_map()
+        self.assertEqual(daemon._type_map, {"E101": "DART", "A2": "Mainline", "P1": "Suburban"})
+
+        calls = daemon._fetch_train_codes_by_type.await_count
+        await daemon._refresh_type_map()
+        self.assertEqual(daemon._fetch_train_codes_by_type.await_count, calls)
+        daemon._type_map_attempted_at -= TYPE_MAP_RETRY_SECONDS
+        codes["D"] = {"E102"}
+        await daemon._refresh_type_map()
+        self.assertEqual(daemon._type_map["E102"], "DART")
+        self.assertNotIn("E101", daemon._type_map)
 
 
 class ServiceAlertParsingTest(unittest.TestCase):

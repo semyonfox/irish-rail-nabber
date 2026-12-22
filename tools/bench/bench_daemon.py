@@ -283,12 +283,11 @@ def run_daemon_suite(
     pool = _NullAsyncPool()
     rail_daemon.pool = pool
     rail_daemon._type_map = {f"E{100 + i}": "D" for i in range(80)}
-    rail_daemon._type_map_updated = time.monotonic() + 3600
 
     async def _noop_record_fetch(*args: Any, **kwargs: Any) -> None:
         return None
 
-    async def _noop_refresh_type_map() -> None:
+    async def _noop_refresh_type_map(force: bool = False) -> None:
         return None
 
     rail_daemon.record_fetch = _noop_record_fetch  # type: ignore[method-assign]

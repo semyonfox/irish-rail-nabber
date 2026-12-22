@@ -191,6 +191,7 @@ def normalize(families: dict[str, list[dict]]) -> list[dict]:
             # reject missing dimensions so an incomplete import cannot appear complete
             if not isinstance(operator, str) or not operator.strip() or not isinstance(route, str) or not route.strip():
                 raise ValueError("Missing published route/operator identity")
+            operator, route = operator.strip(), route.strip()
             if year is None or not year.is_integer() or not 2000 <= year <= datetime.now(timezone.utc).year:
                 raise ValueError("Invalid published year")
             match = re.fullmatch(r"(?:Period |P)(\d{1,2})", period or "")
@@ -200,7 +201,7 @@ def normalize(families: dict[str, list[dict]]) -> list[dict]:
             # Its source entity is EWT BE DAC; ECCC/Waterford are separate LF contracts.
             if family == "ewt" and operator == "Bus Éireann":
                 operator = "Bus Éireann DAC"
-            key = operator.strip(), route.strip(), int(year), int(match[1])
+            key = operator, route, int(year), int(match[1])
             if key in seen:
                 raise ValueError(f"Duplicate route-period in {family}: {key!r}")
             seen.add(key)
