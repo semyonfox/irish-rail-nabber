@@ -775,6 +775,22 @@ class StopUpdatePersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(freshness_calls[0][1][0]), 5)
         self.assertEqual(len(daemon._previous_update_hashes), 1)
 
+    async def test_unchanged_poll_after_a_feed_gap_rewrites_rolled_up_live_rows(self) -> None:
+        daemon = NtaBusDaemon("unused", write_legacy_stop_updates=False)
+        pool = _RecordingPool()
+        daemon.pool = pool
+        feed = self._feed(10)
+        fetched_at = datetime(2026, 9, 13, tzinfo=timezone.utc)
+
+        await daemon._insert_trip_updates(1, feed.stop_updates, feed.trip_freshness, fetched_at)
+        after_gap = await daemon._insert_trip_updates(
+            1, feed.stop_updates, feed.trip_freshness, fetched_at + timedelta(minutes=31)
+        )
+
+        live_calls = [call for call in pool.calls if "INSERT INTO bus_stop_live" in call[0]]
+        self.assertEqual(after_gap, 1)
+        self.assertEqual(len(live_calls), 2)
+
     async def test_delay_sample_without_a_route_still_reads_the_timetable(self) -> None:
         daemon = NtaBusDaemon("unused", write_legacy_stop_updates=False)
         pool = _RecordingPool()

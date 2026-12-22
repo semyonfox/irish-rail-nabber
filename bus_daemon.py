@@ -40,7 +40,7 @@ import zipfile
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from types import FrameType
@@ -118,6 +118,8 @@ RETIRED_TIMETABLES_SQL = """SELECT version.id FROM transit_feed_versions version
 
 # ADR-0004
 BUS_GAIN_BUCKET_EDGES = [-300, -120, -60, -30, 0, 30, 60, 120, 300]
+
+UPDATE_HASH_CACHE_MAX_AGE = timedelta(minutes=15)
 
 # fold finished trips into stop-to-stop totals in the same statement that deletes
 # them from the live table so a failed rollup preserves the source rows
@@ -1932,6 +1934,7 @@ class NtaBusDaemon:
         self._realtime_lock = asyncio.Lock()
         self._previous_update_hashes: dict[tuple[object, ...], str] = {}
         self._previous_update_feed: int | None = None
+        self._previous_update_at: datetime | None = None
         self._previous_vehicle_hashes: dict[tuple[int, str], str] = {}
         self._active_bus_ids_cache: ActiveBusIds | None = None
 
@@ -2691,7 +2694,11 @@ class NtaBusDaemon:
         trip_freshness: Sequence[ParsedTripFreshness],
         fetched_at: datetime,
     ) -> int:
-        if self._previous_update_feed != feed_version_id:
+        if (
+            self._previous_update_feed != feed_version_id
+            or self._previous_update_at is None
+            or fetched_at - self._previous_update_at >= UPDATE_HASH_CACHE_MAX_AGE
+        ):
             async with self.pool.connection() as connection:
                 cursor = await connection.execute(
                     """SELECT live.trip_instance_key, live.stop_key,
@@ -2964,6 +2971,7 @@ class NtaBusDaemon:
         self._previous_update_hashes = {
             key: update.update_hash for key, update in current.items()
         }
+        self._previous_update_at = fetched_at
         return len(changed)
 
     async def _upsert_vehicle_positions(
