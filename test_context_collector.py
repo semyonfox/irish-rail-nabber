@@ -1,8 +1,12 @@
+import asyncio
 import json
 import unittest
 from datetime import date, datetime, timezone
 
+
 from context_collector import (
+    WEATHER_STATIONS,
+    ContextCollector,
     parse_archive_header,
     parse_archive_row,
     parse_live_observations,
@@ -82,6 +86,77 @@ class TrafficParsingTests(unittest.TestCase):
         # a damaged row must fail the whole file, not quietly shrink the day
         with self.assertRaises(ValueError):
             parse_tii_daily_class(header + '"000000001012","x","2019","6","2","236"\n')
+
+
+class _Conn:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def cursor(self):
+        return self
+
+    async def execute(self, *args):
+        return self
+
+    async def executemany(self, *args):
+        return None
+
+    async def fetchall(self):
+        return [("a",), ("b",)]
+
+    async def commit(self):
+        return None
+
+
+class _Pool:
+    def connection(self):
+        return _Conn()
+
+
+class FetchHistoryTests(unittest.TestCase):
+    def _collector(self):
+        fetches = []
+
+        async def record_fetch(*args):
+            fetches.append(args)
+
+        collector = ContextCollector(_Pool(), record_fetch)
+        collector._stations_ready = True
+        return collector, fetches
+
+    def test_tii_site_failures_are_not_recorded_as_success(self) -> None:
+        collector, fetches = self._collector()
+
+        async def html_challenge(*args):
+            raise ValueError("not json")
+
+        collector._tii = html_challenge
+        asyncio.run(collector.refresh_tii_weekly())
+        asyncio.run(collector.refresh_tii_yearly())
+
+        self.assertEqual(
+            [(f[0], f[2], f[3]) for f in fetches],
+            [("tii/latestSpeed", "failed", "2 of 2 sites failed"),
+             ("tii/yearly", "failed", "2 of 2 sites failed")],
+        )
+
+    def test_a_station_with_no_rows_marks_live_weather_partial(self) -> None:
+        collector, fetches = self._collector()
+        quiet = WEATHER_STATIONS[0].slug
+        report = [{"date": "24-07-2026", "reportTime": "19:00", "temperature": "4"}]
+
+        async def live(url):
+            return [] if f"/{quiet}/" in url else report
+
+        collector._get_json = live
+        asyncio.run(collector.fetch_live_weather())
+
+        (fetch,) = fetches
+        self.assertEqual((fetch[0], fetch[2], fetch[3]),
+                         ("met/observations", "partial", "1 stations returned no rows"))
 
 
 if __name__ == "__main__":

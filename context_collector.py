@@ -346,6 +346,15 @@ WHERE weather_hourly.source = 'live' OR EXCLUDED.source = 'archive'
 """
 
 
+def _tii_pass_status(error: Optional[str], site_failures: int, sites: int) -> tuple[str, Optional[str]]:
+    if error:
+        return "failed", error
+    if site_failures:
+        message = f"{site_failures} of {sites} sites failed"
+        return ("failed" if site_failures == sites else "partial"), message
+    return "success", None
+
+
 class TiiUnavailable(Exception):
     """TII refused or failed. the current pass stops and the next run retries.
     site_failed is false when no request was made because of a cooldown"""
@@ -439,22 +448,35 @@ class ContextCollector:
         await self.ensure_weather_stations()
         rows: list[tuple] = []
         failed = 0
+        empty = 0
         for station in WEATHER_STATIONS:
+            station_rows = 0
+            fetched = 0
             for day in ("today", "yesterday"):
                 try:
                     payload = await self._get_json(MET_LIVE_URL.format(slug=station.slug, day=day))
                 except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
                     failed += 1
                     continue
-                rows.extend(parse_live_observations(station.station_id, payload))
+                fetched += 1
+                parsed = parse_live_observations(station.station_id, payload)
+                station_rows += len(parsed)
+                rows.extend(parsed)
+            if fetched == 2 and not station_rows:
+                empty += 1
         if rows:
             async with self.pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.executemany(WEATHER_UPSERT, rows)
                 await conn.commit()
+        problems = [
+            f"{failed} station-days failed" if failed else "",
+            f"{empty} stations returned no rows" if empty else "",
+        ]
         await self.record_fetch(
-            "met/observations", len(rows), "success" if not failed else "partial",
-            f"{failed} station-days failed" if failed else None,
+            "met/observations", len(rows),
+            "partial" if failed or empty else "success",
+            ", ".join(p for p in problems if p) or None,
         )
 
     async def import_weather_archive(self) -> None:
@@ -629,6 +651,7 @@ class ContextCollector:
             (today,),
         )
         written = 0
+        site_failures = 0
         error = None
         for site_id in site_ids:
             try:
@@ -646,6 +669,7 @@ class ContextCollector:
                 break
             except (aiohttp.ClientError, ValueError):
                 payload = None
+                site_failures += 1
             row = parse_tii_week(site_id, today, payload)
             async with self.pool.connection() as conn:
                 if row:
@@ -666,7 +690,7 @@ class ContextCollector:
                 await conn.commit()
         if site_ids:
             await self.record_fetch(
-                "tii/latestSpeed", written, "failed" if error else "success", error
+                "tii/latestSpeed", written, *_tii_pass_status(error, site_failures, len(site_ids))
             )
 
     async def refresh_tii_yearly(self) -> None:
@@ -679,6 +703,7 @@ class ContextCollector:
                LIMIT 60"""
         )
         written = 0
+        site_failures = 0
         error = None
         for site_id in site_ids:
             try:
@@ -697,6 +722,7 @@ class ContextCollector:
                 break
             except (aiohttp.ClientError, ValueError):
                 rows = None
+                site_failures += 1
             async with self.pool.connection() as conn:
                 if rows:
                     async with conn.cursor() as cur:
@@ -721,7 +747,9 @@ class ContextCollector:
                 )
                 await conn.commit()
         if site_ids:
-            await self.record_fetch("tii/yearly", written, "failed" if error else "success", error)
+            await self.record_fetch(
+                "tii/yearly", written, *_tii_pass_status(error, site_failures, len(site_ids))
+            )
 
     async def _fetch_tii_day(self, day: date) -> Optional[list[tuple]]:
         """rows for one bulk day, None when the bucket answers 403 or 404.
