@@ -1325,18 +1325,13 @@ class IrishRailDaemon:
                     logger.debug(f"movement fetch error: {e}")
 
             duration = int((datetime.now() - start).total_seconds() * 1000)
-            if attempted and failed == attempted:
-                await self.record_fetch(
-                    "getTrainMovementsXML",
-                    0,
-                    "failed",
-                    f"{failed}/{attempted} trains failed",
-                    duration_ms=duration,
-                )
-            else:
-                await self.record_fetch(
-                    "getTrainMovementsXML", total, "success", duration_ms=duration
-                )
+            await self.record_fetch(
+                "getTrainMovementsXML",
+                total,
+                "failed" if attempted and failed == attempted else "success",
+                f"{failed}/{attempted} trains failed" if failed else None,
+                duration_ms=duration,
+            )
             logger.info(
                 f"train movements: {total} stops inserted, {skipped} trains unchanged"
             )

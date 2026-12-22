@@ -125,7 +125,7 @@ class MovementDedupTests(unittest.IsolatedAsyncioTestCase):
             else feed(movement("cnlly", 1)) if params["TrainId"] == "A1" else None
         ))
         await self.daemon.fetch_all_train_movements()
-        self.assertEqual(self.pool.rows[-1][:3], ("getTrainMovementsXML", 1, "success"))
+        self.assertEqual(self.pool.rows[-1][:4], ("getTrainMovementsXML", 1, "success", "1/2 trains failed"))
 
 
 class TypeMapTests(unittest.IsolatedAsyncioTestCase):
