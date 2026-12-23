@@ -1,6 +1,6 @@
 import LiveMapShell from "../components/LiveMapShell";
-import { useState } from "react";
-import TrainMap, { type MapRouteSelection, type MapStationSelection } from "../components/TrainMap";
+import { lazy, Suspense, useState } from "react";
+import type { MapRouteSelection, MapStationSelection } from "../components/TrainMap";
 import NetworkStats from "../components/NetworkStats";
 import TrainDetail from "../components/TrainDetail";
 import StationDetail from "../components/StationDetail";
@@ -12,6 +12,8 @@ import { usePollingQuery } from "../utils/usePollingQuery";
 import type { RailStation } from "../components/TrainMap";
 import RequestError from "../components/RequestError";
 import { Empty, SearchInput, Segmented } from "../components/ui";
+
+const TrainMap = lazy(() => import("../components/TrainMap"));
 
 interface StationsData {
   stations: RailStation[];
@@ -90,16 +92,26 @@ export default function LiveMap() {
       title="Live rail services"
       hasSheet={hasSheet}
       map={
-        <TrainMap
-          trains={trains}
-          stations={stations}
-          selectedTrainCode={selectedTrain?.trainCode}
-          selectedTrainDate={selectedTrain?.trainDate}
-          selectedStationCode={selectedStation?.stationCode}
-          onTrainClick={selectTrain}
-          onStationClick={selectStation}
-          onRouteClick={selectRoute}
-        />
+        <Suspense
+          fallback={
+            <div
+              className="train-map relative h-full w-full"
+              role="status"
+              aria-label="Loading the rail map"
+            />
+          }
+        >
+          <TrainMap
+            trains={trains}
+            stations={stations}
+            selectedTrainCode={selectedTrain?.trainCode}
+            selectedTrainDate={selectedTrain?.trainDate}
+            selectedStationCode={selectedStation?.stationCode}
+            onTrainClick={selectTrain}
+            onStationClick={selectStation}
+            onRouteClick={selectRoute}
+          />
+        </Suspense>
       }
       summary={
         <NetworkStats
