@@ -37,7 +37,7 @@
   "bus/trip_updates.py": 2,
   "bus_daemon.py": 2,
   "context_collector.py": 16,
-  "daemon.py": 14,
+  "daemon.py": 11,
   "dashboard/.prettierignore": 1,
   "dashboard/nginx.conf": 2,
   "dashboard/scripts/build-rail-network.mjs": 1,

@@ -153,7 +153,7 @@ SELECT (SELECT count(*) FROM finished), (SELECT count(*) FROM rolled)
 
 
 async def prune_working_tables(pool: Any) -> None:
-    """Expire API projections only after the legacy source has been retired."""
+    """Roll up and expire working rows, once migration 016 has dropped the old table."""
 
     async with pool.connection() as connection:
         async with connection.transaction():

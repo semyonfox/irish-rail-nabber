@@ -14,7 +14,6 @@ CANONICAL_STATIONS_FILE = PROJECT_ROOT / "network_graphs" / "irish_rail_stations
 
 
 def load_canonical_station_coords() -> Dict[str, tuple[float, float]]:
-    """Load local station coordinates as a fallback for broken upstream rows."""
     if not CANONICAL_STATIONS_FILE.exists():
         return {}
 

@@ -1,22 +1,9 @@
 #!/usr/bin/env python3
-"""irish rail data collection daemon.
+"""Collect Irish Rail train positions, station boards and journeys.
 
-polls the Irish Rail realtime API and stores train positions, station boards,
-and full journey movements in TimescaleDB for research purposes.
-
-bug fixes over the original version:
-- empty TIME strings (e.g. <Arrival />) now stored as NULL instead of crashing
-- negative late_minutes (early trains) no longer silently discarded
-- AutoArrival/AutoDepart "1"/"0" parsed correctly (was checking == "true")
-- train_date added to station_events for journey disambiguation
-- query_time populated in station_events
-- train type map cached (was 115k unnecessary API calls/day)
-- movement dedup via content hash (was re-inserting every 60s)
-- station board fetches throttled with semaphore (was 171 concurrent)
-- stable MD5 hash for dedup (Python hash() varies across restarts)
-- proper signal handling for graceful shutdown
-- aiohttp.ClientTimeout object (was passing raw int, deprecated)
-- connection pool sized for actual workload (was min=5 max=50)
+This file holds the polling, the dedup state and the schedule. The rules live in
+rail/: parsing and rows, feed health, service notices and rollups. Weather and road
+traffic come from context_collector.py and run on the same schedule.
 """
 
 import asyncio
@@ -79,7 +66,7 @@ TYPE_MAP_REFRESH_INTERVAL = 300
 TYPE_MAP_RETRY_SECONDS = 30
 TRAIN_TYPE_LABELS = {"D": "DART", "M": "Mainline", "S": "Suburban"}
 
-# max concurrent station board fetches (171 stations, pool max 20)
+# the 171 boards go through this many at a time, not all at once
 STATION_FETCH_CONCURRENCY = 30
 
 HASH_CLEANUP_INTERVAL = 3600
@@ -89,8 +76,7 @@ HASH_CLEANUP_INTERVAL = 3600
 FETCH_HISTORY_RETENTION_DAYS = 30
 FETCH_HISTORY_DELETE_BATCH = 50_000
 
-# server injects Servertime and Querytime into station board responses every request.
-# these change every second and are not real data — strip before hashing for dedup.
+# boards carry the time of the request, which would make every poll look changed
 _TIMESTAMP_RE = re.compile(
     r"<(?:Servertime|Querytime)>[^<]*</(?:Servertime|Querytime)>"
 )
@@ -115,8 +101,6 @@ class IrishRailDaemon:
         self._type_map_attempted_at: Optional[float] = None
         self._type_map_complete = False
 
-        # local station coordinates are only used when upstream sends invalid
-        # coordinates, e.g. the known 0,0 sentinel stations.
         self.canonical_station_coords = load_canonical_station_coords()
 
         self._shutdown = asyncio.Event()
@@ -136,7 +120,6 @@ class IrishRailDaemon:
         self.context: Optional[ContextCollector] = None
 
     async def init(self):
-        """set up database pool and HTTP session"""
         self.pool = AsyncConnectionPool(
             self.db_url, min_size=2, max_size=20, timeout=30
         )
@@ -152,7 +135,6 @@ class IrishRailDaemon:
         logger.info("daemon initialized (pool: 2-20, timeout: 20s)")
 
     async def close(self):
-        """clean up connections"""
         if self.context:
             await self.context.close()
         if self.session:
@@ -162,7 +144,6 @@ class IrishRailDaemon:
         logger.info("daemon shutdown complete")
 
     def _install_signal_handlers(self, loop):
-        """register SIGTERM and SIGINT for graceful shutdown"""
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, self._handle_signal, sig)
 
@@ -171,7 +152,7 @@ class IrishRailDaemon:
         self._shutdown.set()
 
     async def fetch_api(self, endpoint: str, params: Dict = None) -> Optional[str]:
-        """hit Irish Rail API with retry backoff (3 attempts)"""
+        """the response body, or None after three attempts"""
         url = f"{BASE_URL}/{endpoint}"
 
         for attempt in range(3):
@@ -201,7 +182,7 @@ class IrishRailDaemon:
         error: str = None,
         duration_ms: int = 0,
     ):
-        """log fetch attempt to database for monitoring"""
+        """feed health reads these rows, so every poll writes one even with no changes"""
         try:
             async with self.pool.connection() as conn:
                 await conn.execute(
@@ -272,7 +253,6 @@ class IrishRailDaemon:
             return None
 
     async def fetch_stations(self):
-        """load all Irish Rail stations into database (once daily)"""
         start = datetime.now()
         xml = await self.fetch_api("getAllStationsXML")
 
@@ -337,7 +317,7 @@ class IrishRailDaemon:
             self.station_codes = [row[0] async for row in rows]
 
     async def _fetch_stations_of_type(self, station_type: str) -> set:
-        """fetch set of station codes for a specific type (D/M/S/A)"""
+        """station codes for one type (D/M/S), empty when the fetch failed"""
         xml = await self.fetch_api(
             "getAllStationsXML_WithStationType", {"StationType": station_type}
         )
@@ -356,7 +336,7 @@ class IrishRailDaemon:
             return set()
 
     async def fetch_trains(self):
-        """capture live train positions (deduplicated)"""
+        """store every train when any train has moved, appeared or gone"""
         start = datetime.now()
         xml = await self.fetch_api("getCurrentTrainsXML")
 
@@ -429,17 +409,11 @@ class IrishRailDaemon:
             await self.record_fetch("getCurrentTrainsXML", 0, "failed", str(e))
 
     async def fetch_hacon(self):
-        """capture HACON enriched train data with per-train dedup.
+        """store the trains whose HACON fields changed.
 
-        same trains as getCurrentTrainsXML but with structured fields the public
-        feed lacks: NextLocation, LastLocationType (A/D/E/T), Difference in
-        seconds, station codes instead of prose names, full datetimes.
-
-        two layers of dedup:
-        1. whole-response hash — skip everything if no train moved at all
-        2. per-train hash — when something moved, only insert the trains that changed
-           (benchmark shows only ~1 of 75 trains changes per poll, so per-train
-            dedup eliminates 98.6% of would-be inserts)
+        same trains as getCurrentTrainsXML, with fields it lacks: next location,
+        delay in seconds, station codes and full datetimes. in the April 2026
+        benchmark about 1 train in 75 changed per poll, so each has its own hash
         """
         start = datetime.now()
         xml = await self.fetch_api("getHaconTrainsXML")
@@ -449,7 +423,7 @@ class IrishRailDaemon:
             return
 
         try:
-            # whole-response dedup before XML parsing (cheap escape hatch — most polls hit this)
+            # most polls repeat the last response, so skip parsing those
             content_hash = stable_hash(xml)
             if content_hash == self.prev_hacon_hash:
                 duration = elapsed_ms(start)
@@ -508,7 +482,7 @@ class IrishRailDaemon:
             await self.record_fetch("getHaconTrainsXML", 0, "failed", str(e))
 
     async def fetch_all_station_boards(self):
-        """poll all stations for arrivals/departures (per-station dedup)"""
+        """fetch every board at once, then store the changed ones one by one"""
         start = datetime.now()
 
         if not self.station_codes:
@@ -577,25 +551,14 @@ class IrishRailDaemon:
             )
 
     async def _fetch_board_xml(self, station_code: str) -> tuple:
-        """fetch station board XML, return (station_code, xml) tuple"""
         xml = await self.fetch_api(
             "getStationDataByCodeXML", {"StationCode": station_code}
         )
         return (station_code, xml)
 
     async def _insert_station_events(self, station_code: str, xml: str) -> int:
-        """parse and insert station events for one station.
-
-        return the committed row count. XML and storage errors reach the batch caller.
-
-        fixes applied:
-        - train_date extracted and stored (was missing entirely)
-        - query_time extracted and stored (column existed but was never populated)
-        - late_minutes handles negatives via to_int_or_none (was using isdigit())
-        - due_in handles negatives via to_int_or_none
-        - time columns use to_time_or_none (empty -> NULL, not "00:00")
-        - row-level dedup: only insert if status/late/location/due_in/expected_times changed
-        """
+        """store the trains whose board entry changed and return how many.
+        XML and storage errors reach the caller, which keeps the old board hash"""
         if not xml:
             return 0
 
@@ -630,7 +593,7 @@ class IrishRailDaemon:
         return count
 
     async def fetch_all_train_movements(self):
-        """track full journey paths for all live trains (with dedup)"""
+        """fetch the full journey of every live train, one after another"""
         start = datetime.now()
 
         xml = await self.fetch_api("getCurrentTrainsXML")
@@ -682,17 +645,10 @@ class IrishRailDaemon:
             await self.record_fetch("getTrainMovementsXML", 0, "failed", str(e))
 
     async def _fetch_train_movements(self, train_code: str, train_date: str) -> int:
-        """get all stops for a single train's complete journey.
+        """store the changed stops of one journey.
 
-        returns -1 if skipped (unchanged), 0 on error, >0 for records inserted.
-
-        fixes applied:
-        - empty Arrival/Departure strings -> NULL via to_time_or_none
-          (was crashing: PostgreSQL rejects ''::TIME)
-        - AutoArrival/AutoDepart "1"/"0" -> True/False via to_bool
-          (was checking == "true", always False)
-        - per-stop content hash dedup, published only after a successful commit
-        - train_code stripped of trailing whitespace (API quirk)
+        returns the number stored, -1 when nothing changed and 0 on failure.
+        hashes are kept only after the commit, so a failed write is retried
         """
         xml = await self.fetch_api(
             "getTrainMovementsXML", {"TrainId": train_code, "TrainDate": train_date}
@@ -739,8 +695,7 @@ class IrishRailDaemon:
             return 0
 
     async def cleanup_stale_hashes(self):
-        """remove movement hashes for trains that are no longer running.
-        prevents unbounded memory growth over days of operation."""
+        """forget trains that have finished, or the dedup hashes grow without limit"""
         xml = await self.fetch_api("getCurrentTrainsXML")
         if not xml:
             return
@@ -872,7 +827,7 @@ class IrishRailDaemon:
             logger.info(f"pruned {deleted} fetch_history rows")
 
     async def schedule_task(self, name: str, func, interval_seconds: int):
-        """repeatedly call a function at fixed intervals, respecting shutdown"""
+        """run a function, wait the interval, repeat. an error only skips that run"""
         logger.info(f"starting task '{name}' every {interval_seconds}s")
 
         while not self._shutdown.is_set():
@@ -890,7 +845,6 @@ class IrishRailDaemon:
         logger.info(f"task '{name}' stopped")
 
     async def run(self):
-        """start the daemon: init stations, then spawn background tasks"""
         await self.init()
 
         loop = asyncio.get_running_loop()

@@ -100,7 +100,7 @@ GTFS schedule times use integer seconds since the start of the service day. This
 
 ## Runtime
 
-`bus_daemon.py` performs two independent jobs:
+`bus_daemon.py` schedules two independent jobs, with the parsing and SQL in `bus/`:
 
 1. Download and import the matching static feed when its SHA-256 changes.
 2. Reserve one shared realtime request slot, then alternate TripUpdates and Vehicles. TripUpdates appends changed stop states and records trip presence. Vehicles replaces the current vehicle snapshot and archives every vehicle seen in each poll.
@@ -199,7 +199,7 @@ predict movement between upstream polls.
 
 ```bash
 python -m unittest test_bus_daemon.py
-python -m py_compile bus_daemon.py
+python -m compileall -q bus bus_daemon.py
 
 cd api
 cargo test --all-targets

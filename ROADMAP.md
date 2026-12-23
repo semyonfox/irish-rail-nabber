@@ -83,8 +83,8 @@ Target users: indie devs, proptech, researchers, newsrooms.
 ```
 docker compose
 ├── db          timescaledb 2.25 / pg 18
-├── daemon      python 3.14 + asyncio
-├── bus-daemon  python 3.14 + NTA GTFS
+├── daemon      python 3.15 + asyncio
+├── bus-daemon  python 3.15 + NTA GTFS
 ├── api         rust + axum + async-graphql
 ├── dashboard   react 19 + vite+ + tailwind
 └── cloudflared edge tunnel

@@ -12,13 +12,12 @@ IE_LON_MAX = -5.0
 
 
 def parse_xml(xml_str: str) -> ET.Element:
-    """strip namespaces and parse XML"""
+    """hide the default namespace, so tags can be looked up by plain name"""
     xml_content = xml_str.replace("xmlns=", "xmlnamespace=")
     return ET.fromstring(xml_content)
 
 
 def children_text(element: ET.Element) -> Dict[str, str]:
-    """Index direct child tag texts in a single pass."""
     return {
         child.tag: child.text.strip() if child.text else ""
         for child in element
@@ -26,7 +25,6 @@ def children_text(element: ET.Element) -> Dict[str, str]:
 
 
 def extract_text(element: Optional[ET.Element], tag: str, default: str = "") -> str:
-    """pull text from XML element, return default if missing"""
     if element is None:
         return default
     child = element.find(tag)
@@ -36,8 +34,7 @@ def extract_text(element: Optional[ET.Element], tag: str, default: str = "") -> 
 
 
 def to_time_or_none(val: str) -> Optional[str]:
-    """convert empty/missing time strings to None for TIME columns.
-    non-empty strings are returned as-is for PostgreSQL to parse."""
+    """PostgreSQL parses the text and rejects an empty string as a TIME"""
     if not val:
         return None
     stripped = val.strip()
@@ -45,8 +42,6 @@ def to_time_or_none(val: str) -> Optional[str]:
 
 
 def to_int_or_none(val: str) -> Optional[int]:
-    """parse integers including negatives. handles '-1', '0', '5', etc.
-    returns None for empty or non-numeric strings."""
     if not val:
         return None
     try:
@@ -129,19 +124,15 @@ def normalize_late_minutes(
 
 
 def to_bool(val: str) -> bool:
-    """convert API boolean strings. '1' -> True, everything else -> False."""
+    """the API sends '1' and '0', never 'true'"""
     return val.strip() == "1" if val else False
 
 
 def parse_hacon_datetime(val: str) -> Optional[datetime]:
-    """parse HACON dd/MM/yyyy HH:mm:ss timestamps.
+    """parse dd/MM/yyyy HH:mm:ss, or None for the 01/01/1900 placeholder.
 
-    returns None for the 01/01/1900 default sentinel — that date is the .NET
-    DateTime default and cannot be a real Irish Rail timestamp under any
-    circumstance, so we clean it at ingest. (this is the one place we deviate
-    from "store exactly what the API sends" because the sentinel is unambiguous,
-    unlike the 00:00 sentinel in other endpoints which collides with real
-    midnight services.)"""
+    that date can't be a real train, so it is dropped here. the 00:00 placeholder
+    in other endpoints is stored as sent because trains do run at midnight"""
     if not val or not val.strip():
         return None
     val = val.strip()
@@ -177,8 +168,7 @@ def elapsed_ms(start: datetime) -> int:
 
 
 def stable_hash(*args) -> str:
-    """deterministic hash from multiple values. returns hex digest.
-    unlike Python's hash(), this is stable across process restarts."""
+    """unlike hash(), the same after a restart. alert keys in the database rely on it"""
     h = hashlib.md5()
     for arg in args:
         h.update(str(arg).encode("utf-8"))

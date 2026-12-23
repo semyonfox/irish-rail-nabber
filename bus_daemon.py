@@ -18,7 +18,9 @@ Runtime configuration:
 * BUS_STATIC_REFRESH_SECONDS: static refresh period, default 86400
 * BUS_REALTIME_INTERVAL_SECONDS: realtime period, clamped to at least 60
 * BUS_WRITE_LEGACY_STOP_UPDATES: optional rollback write to the old table, default 0
-* Bus stop prediction changes and trip freshness are retained indefinitely.
+
+This file holds the schedule, the dedup state and the command line. Parsing, storing,
+the static import and cleanup live in bus/.
 """
 
 from __future__ import annotations

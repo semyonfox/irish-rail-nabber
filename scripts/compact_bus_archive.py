@@ -27,7 +27,7 @@ from datetime import datetime, timedelta
 import psycopg
 from psycopg import sql
 
-# match bus_daemon.ARCHIVE_HASH_SQL so copied rows use the live collector's hash format
+# match bus.identity.ARCHIVE_HASH_SQL so copied rows use the live collector's hash format
 # ADR-0004
 HASH_SQL = "('x' || left({}, 16))::bit(64)::bigint"
 

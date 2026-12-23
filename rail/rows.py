@@ -199,24 +199,14 @@ def movement_row(movement: ET.Element, train_date: str) -> Optional[tuple]:
         (extract_text(movement, "TrainDate") or train_date).strip(),
         location_code,
         extract_text(movement, "LocationFullName") or None,
-        int(
-            extract_text(movement, "LocationOrder", "0") or "0"
-        ),
+        int(extract_text(movement, "LocationOrder", "0") or "0"),
         extract_text(movement, "LocationType"),
         extract_text(movement, "TrainOrigin"),
         extract_text(movement, "TrainDestination"),
-        to_time_or_none(
-            extract_text(movement, "ScheduledArrival")
-        ),
-        to_time_or_none(
-            extract_text(movement, "ScheduledDeparture")
-        ),
-        to_time_or_none(
-            extract_text(movement, "ExpectedArrival")
-        ),
-        to_time_or_none(
-            extract_text(movement, "ExpectedDeparture")
-        ),
+        to_time_or_none(extract_text(movement, "ScheduledArrival")),
+        to_time_or_none(extract_text(movement, "ScheduledDeparture")),
+        to_time_or_none(extract_text(movement, "ExpectedArrival")),
+        to_time_or_none(extract_text(movement, "ExpectedDeparture")),
         to_time_or_none(extract_text(movement, "Arrival")),
         to_time_or_none(extract_text(movement, "Departure")),
         to_bool(extract_text(movement, "AutoArrival")),
