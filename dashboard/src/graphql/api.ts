@@ -1,6 +1,6 @@
 import { authHeaders } from "../auth/token";
 
-export interface User {
+interface User {
   id: string;
   email: string;
   display_name: string | null;

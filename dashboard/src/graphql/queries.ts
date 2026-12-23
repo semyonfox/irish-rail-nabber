@@ -23,18 +23,6 @@ export const LIVE_RAIL_OVERVIEW = gql`
   }
 `;
 
-export const NETWORK_SUMMARY = gql`
-  query NetworkSummary {
-    networkSummary {
-      activeTrains
-      totalStations
-      avgDelayMinutes
-      onTimePct
-      lastUpdated
-    }
-  }
-`;
-
 export const STATIONS = gql`
   query Stations($stationType: String, $isDart: Boolean) {
     stations(stationType: $stationType, isDart: $isDart) {
@@ -142,23 +130,6 @@ export const ROUTE_RELIABILITY = gql`
   }
 `;
 
-export const ROUTE_SEGMENTS = gql`
-  query RouteSegments($hours: Int, $limit: Int) {
-    routeSegments(hours: $hours, limit: $limit) {
-      fromStationCode
-      fromStationName
-      fromLatitude
-      fromLongitude
-      toStationCode
-      toStationName
-      toLatitude
-      toLongitude
-      trainCount
-      lastSeen
-    }
-  }
-`;
-
 export const TRAIN_JOURNEY = gql`
   query TrainJourney($trainCode: String!, $trainDate: String) {
     trainJourney(trainCode: $trainCode, trainDate: $trainDate) {
@@ -176,18 +147,6 @@ export const TRAIN_JOURNEY = gql`
       actualArrival
       actualDeparture
       stopType
-    }
-  }
-`;
-
-export const FETCH_STATUS = gql`
-  query FetchStatus {
-    fetchStatus {
-      endpoint
-      lastStatus
-      lastRecordCount
-      lastDurationMs
-      lastFetched
     }
   }
 `;
