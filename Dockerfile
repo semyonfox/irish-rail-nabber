@@ -11,9 +11,11 @@ RUN pip install --no-cache-dir -v -r requirements.txt
 
 COPY schema.sql .
 COPY daemon.py .
+COPY rail/ rail/
 COPY api/feed-stale-seconds.json api/
 COPY context_collector.py .
 COPY bus_daemon.py .
+COPY bus/ bus/
 COPY migrations/ ./migrations/
 COPY docker-entrypoint.sh .
 RUN chmod +x docker-entrypoint.sh

@@ -58,7 +58,7 @@ All endpoints are case-sensitive.
 
 ### Station board fields (`getStationData...`)
 
-These are the element names `_insert_station_events` in `daemon.py` looks up. The lookup is case-sensitive. Older notes spelled several of them in Pascal case. The parser does not.
+These are the element names `station_event_row` in `rail/rows.py` looks up. The lookup is case-sensitive. Older notes spelled several of them in Pascal case. The parser does not.
 
 ```
 Querytime           stored in query_time. Also stripped before the board hash

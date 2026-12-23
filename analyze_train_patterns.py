@@ -6,10 +6,6 @@ Analyze Irish Rail train patterns:
 - Are there morning/evening peaks?
 """
 
-import requests
-import xml.etree.ElementTree as ET
-from collections import defaultdict
-
 def print_analysis():
     """Print comprehensive train pattern analysis."""
     

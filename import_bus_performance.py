@@ -14,7 +14,6 @@ import csv
 from datetime import datetime, timezone
 import gzip
 import hashlib
-import io
 import json
 import math
 import os

@@ -7,13 +7,16 @@ use axum::{
     response::IntoResponse,
     Extension, Json,
 };
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use standardwebhooks::{Webhook, HEADER_WEBHOOK_ID};
 use uuid::Uuid;
 
 use crate::{
-    auth::clerk,
+    auth::{
+        clerk,
+        handlers::{json_error, load_user, require_auth, ApiError},
+    },
     db,
     db::users::{self, PolarStateApply, PolarStateUpdate},
     models::AuthUser,
@@ -46,20 +49,6 @@ pub struct CheckoutRequest {
 #[derive(Debug, Serialize)]
 pub struct UrlResponse {
     pub url: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ErrorResponse {
-    pub error: String,
-}
-
-fn json_error(status: StatusCode, message: &str) -> (StatusCode, Json<ErrorResponse>) {
-    (
-        status,
-        Json(ErrorResponse {
-            error: message.to_string(),
-        }),
-    )
 }
 
 #[derive(Clone)]
@@ -133,7 +122,7 @@ pub fn billing_enabled() -> bool {
     checkout_enabled_flag() && PolarConfig::from_env().is_ok()
 }
 
-fn polar_config() -> Result<PolarConfig, (StatusCode, Json<ErrorResponse>)> {
+fn polar_config() -> Result<PolarConfig, ApiError> {
     PolarConfig::from_env().map_err(|error| {
         tracing::warn!("Polar billing is not configured: {error}");
         json_error(
@@ -192,7 +181,7 @@ pub async fn checkout(
     Extension(auth_user): Extension<Option<AuthUser>>,
     headers: HeaderMap,
     Json(body): Json<CheckoutRequest>,
-) -> Result<Json<UrlResponse>, (StatusCode, Json<ErrorResponse>)> {
+) -> Result<Json<UrlResponse>, ApiError> {
     if !checkout_enabled_flag() {
         return Err(json_error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -200,8 +189,7 @@ pub async fn checkout(
         ));
     }
 
-    let auth_user =
-        auth_user.ok_or_else(|| json_error(StatusCode::UNAUTHORIZED, "not authenticated"))?;
+    let auth_user = require_auth(auth_user)?;
     if auth_user.role != "free" {
         return Err(json_error(
             StatusCode::CONFLICT,
@@ -209,10 +197,7 @@ pub async fn checkout(
         ));
     }
 
-    let user = users::find_user_by_id(&state.pool, auth_user.id)
-        .await
-        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?
-        .ok_or_else(|| json_error(StatusCode::UNAUTHORIZED, "user not found"))?;
+    let user = load_user(&state.pool, auth_user.id).await?;
     let config = polar_config()?;
     let root = app_url();
     let request = PolarCheckoutCreate {
@@ -273,13 +258,9 @@ struct PolarCustomerSessionResponse {
 pub async fn portal(
     State(state): State<AppState>,
     Extension(auth_user): Extension<Option<AuthUser>>,
-) -> Result<Json<UrlResponse>, (StatusCode, Json<ErrorResponse>)> {
-    let auth_user =
-        auth_user.ok_or_else(|| json_error(StatusCode::UNAUTHORIZED, "not authenticated"))?;
-    let user = users::find_user_by_id(&state.pool, auth_user.id)
-        .await
-        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?
-        .ok_or_else(|| json_error(StatusCode::UNAUTHORIZED, "user not found"))?;
+) -> Result<Json<UrlResponse>, ApiError> {
+    let auth_user = require_auth(auth_user)?;
+    let user = load_user(&state.pool, auth_user.id).await?;
     let customer_id = user
         .polar_customer_id
         .as_deref()
@@ -490,31 +471,22 @@ pub struct UsageResponse {
 pub async fn usage(
     State(state): State<AppState>,
     Extension(auth_user): Extension<Option<AuthUser>>,
-) -> Result<Json<UsageResponse>, (StatusCode, Json<ErrorResponse>)> {
-    let auth_user =
-        auth_user.ok_or_else(|| json_error(StatusCode::UNAUTHORIZED, "not authenticated"))?;
+) -> Result<Json<UsageResponse>, ApiError> {
+    let auth_user = require_auth(auth_user)?;
     let subject = format!("user:{}", auth_user.id);
-    let usage = db::usage::get_subject_usage(&state.pool, &subject)
+    let used = db::usage::get_subject_usage(&state.pool, &subject)
         .await
         .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?
-        .unwrap_or(db::usage::DailyUsageRecord {
-            request_count: 0,
-            role_snapshot: auth_user.role.clone(),
-            for_date: Utc::now().date_naive(),
-        });
+        .unwrap_or(0);
 
     let limit = plan_limit(&auth_user.role);
-    let remaining = limit.map(|tier_limit| (tier_limit - usage.request_count).max(0));
-    let tomorrow = Utc::now().date_naive() + Duration::days(1);
-    let reset_at = Utc
-        .from_utc_datetime(&tomorrow.and_hms_opt(0, 0, 0).expect("valid midnight"))
-        .timestamp();
+    let remaining = limit.map(|tier_limit| (tier_limit - used).max(0));
 
     Ok(Json(UsageResponse {
-        used: usage.request_count,
+        used,
         limit,
         remaining,
-        reset_at,
+        reset_at: rate_limit::next_window_reset_unix_ts(),
         role: auth_user.role,
     }))
 }

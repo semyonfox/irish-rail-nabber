@@ -88,7 +88,7 @@ Backups are not in this repository. They are the 02:00 NAS cron and the 04:30 Ba
 
 ## Where to add a feature
 
-1. Poll rail data from `daemon.py` or bus data from `bus_daemon.py`, next to the existing `schedule_task` calls. Reuse the content-hash dedup described in [scraper.md](scraper.md#deduplication).
+1. Poll rail data from `daemon.py` or bus data from `bus_daemon.py`, next to the existing `schedule_task` calls. Put parsing and SQL in `rail/` or `bus/`. Reuse the content-hash dedup described in [scraper.md](scraper.md#deduplication).
 2. Store it in the next numbered file under `migrations/`. Migrations run on every deploy against a live database with months of data, so never rewrite or drop existing rows in one.
 3. Read it from a resolver under `api/src/schema/` and register new query objects in `api/src/schema/mod.rs`. Clamp numeric arguments the way `api/src/schema/bounds.rs` does.
 4. Show it from `dashboard/src` and add a route in `dashboard/src/App.tsx`. Add an nginx `location` if the browser calls a new API prefix.
@@ -100,9 +100,11 @@ Backups are not in this repository. They are the 02:00 NAS cron and the 04:30 Ba
 ├── api/                  Rust Axum service           (docs/api.md)
 ├── dashboard/            React + Vite+ UI            (docs/dashboard.md)
 ├── mobile/               Expo app                    (mobile/README.md)
-├── daemon.py             rail collector              (docs/scraper.md)
+├── daemon.py             rail collector, entry point (docs/scraper.md)
+├── rail/                 rail parsing, rows, notices and rollups
 ├── context_collector.py  weather and traffic         (docs/context-data.md)
-├── bus_daemon.py         bus collector               (docs/buses.md)
+├── bus_daemon.py         bus collector, entry point  (docs/buses.md)
+├── bus/                  bus parsing, storing, static import and cleanup
 ├── migrations/           SQL migrations
 ├── scripts/              one-off operator scripts, piped into containers
 ├── docs/                 this folder

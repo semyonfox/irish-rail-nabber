@@ -10,18 +10,6 @@ export function delayTone(minutes: number | null | undefined): DelayTone {
   return "bad";
 }
 
-const toneColor: Record<DelayTone, string> = {
-  ok: "var(--color-ok)",
-  neutral: "var(--color-ink-2)",
-  warn: "var(--color-warn)",
-  bad: "var(--color-bad)",
-  muted: "var(--color-muted)",
-};
-
-export function delayColor(minutes: number | null | undefined): string {
-  return toneColor[delayTone(minutes)];
-}
-
 export function delayLabel(minutes: number | null | undefined): string {
   if (minutes == null || !Number.isFinite(minutes)) return "Delay unknown";
   if (minutes < 0) return `${Math.abs(minutes)} min early`;

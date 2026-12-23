@@ -4,11 +4,17 @@
 !requirements.txt
 !schema.sql
 !daemon.py
+!rail/
+rail/*
+!rail/*.py
 !api/
 api/*
 !api/feed-stale-seconds.json
 !context_collector.py
 !bus_daemon.py
+!bus/
+bus/*
+!bus/*.py
 !migrations/
 !docker-entrypoint.sh
 !Dockerfile

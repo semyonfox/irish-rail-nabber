@@ -28,8 +28,8 @@ NTA GTFS + GTFS-Realtime┘
 
 | Path | Purpose |
 | --- | --- |
-| `daemon.py` | asynchronous Irish Rail ingestion and normalization |
-| `bus_daemon.py` | versioned NTA GTFS import, bus timings and vehicle tracking |
+| `daemon.py`, `rail/` | asynchronous Irish Rail ingestion and normalization |
+| `bus_daemon.py`, `bus/` | versioned NTA GTFS import, bus timings and vehicle tracking |
 | `api/` | Rust/Axum GraphQL and REST service |
 | `dashboard/` | React client |
 | `mobile/` | Expo app for live trains, stations and buses |

@@ -1,5 +1,7 @@
 use axum::{extract::State, http::StatusCode, Extension, Json};
 use serde::Serialize;
+use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::{
     db::users,
@@ -31,13 +33,26 @@ pub struct ErrorResponse {
     pub error: String,
 }
 
-fn json_error(status: StatusCode, message: &str) -> (StatusCode, Json<ErrorResponse>) {
+pub type ApiError = (StatusCode, Json<ErrorResponse>);
+
+pub fn json_error(status: StatusCode, message: &str) -> ApiError {
     (
         status,
         Json(ErrorResponse {
             error: message.to_string(),
         }),
     )
+}
+
+pub fn require_auth(auth_user: Option<AuthUser>) -> Result<AuthUser, ApiError> {
+    auth_user.ok_or_else(|| json_error(StatusCode::UNAUTHORIZED, "not authenticated"))
+}
+
+pub async fn load_user(pool: &PgPool, id: Uuid) -> Result<UserRow, ApiError> {
+    users::find_user_by_id(pool, id)
+        .await
+        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?
+        .ok_or_else(|| json_error(StatusCode::UNAUTHORIZED, "user not found"))
 }
 
 fn as_me(user: UserRow) -> MeResponse {
@@ -71,14 +86,9 @@ pub async fn config() -> Json<ConfigResponse> {
 pub async fn me(
     State(state): State<AppState>,
     Extension(auth_user): Extension<Option<AuthUser>>,
-) -> Result<Json<MeResponse>, (StatusCode, Json<ErrorResponse>)> {
-    let auth_user =
-        auth_user.ok_or_else(|| json_error(StatusCode::UNAUTHORIZED, "not authenticated"))?;
-
-    let user = users::find_user_by_id(&state.pool, auth_user.id)
-        .await
-        .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?
-        .ok_or_else(|| json_error(StatusCode::UNAUTHORIZED, "user not found"))?;
+) -> Result<Json<MeResponse>, ApiError> {
+    let auth_user = require_auth(auth_user)?;
+    let user = load_user(&state.pool, auth_user.id).await?;
 
     Ok(Json(as_me(user)))
 }
@@ -86,7 +96,7 @@ pub async fn me(
 pub async fn session(
     State(state): State<AppState>,
     Extension(auth_user): Extension<Option<AuthUser>>,
-) -> Result<Json<SessionResponse>, (StatusCode, Json<ErrorResponse>)> {
+) -> Result<Json<SessionResponse>, ApiError> {
     let Some(auth_user) = auth_user else {
         return Ok(Json(SessionResponse { user: None }));
     };

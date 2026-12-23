@@ -23,18 +23,6 @@ export const LIVE_RAIL_OVERVIEW = gql`
   }
 `;
 
-export const NETWORK_SUMMARY = gql`
-  query NetworkSummary {
-    networkSummary {
-      activeTrains
-      totalStations
-      avgDelayMinutes
-      onTimePct
-      lastUpdated
-    }
-  }
-`;
-
 export const STATIONS = gql`
   query Stations($stationType: String, $isDart: Boolean) {
     stations(stationType: $stationType, isDart: $isDart) {
@@ -67,6 +55,26 @@ export const STATION_BOARD = gql`
     }
   }
 `;
+
+export interface StationEvent {
+  trainCode: string;
+  origin: string | null;
+  destination: string | null;
+  trainType: string | null;
+  direction: string | null;
+  status: string | null;
+  scheduledArrival: string | null;
+  scheduledDeparture: string | null;
+  expectedArrival: string | null;
+  expectedDeparture: string | null;
+  lateMinutes: number | null;
+  dueIn: number | null;
+  lastLocation: string | null;
+}
+
+export interface StationBoardData {
+  stationBoard: StationEvent[];
+}
 
 export const COUNTRY_BOARD = gql`
   query CountryBoard($limit: Int, $minutes: Int) {
@@ -142,23 +150,6 @@ export const ROUTE_RELIABILITY = gql`
   }
 `;
 
-export const ROUTE_SEGMENTS = gql`
-  query RouteSegments($hours: Int, $limit: Int) {
-    routeSegments(hours: $hours, limit: $limit) {
-      fromStationCode
-      fromStationName
-      fromLatitude
-      fromLongitude
-      toStationCode
-      toStationName
-      toLatitude
-      toLongitude
-      trainCount
-      lastSeen
-    }
-  }
-`;
-
 export const TRAIN_JOURNEY = gql`
   query TrainJourney($trainCode: String!, $trainDate: String) {
     trainJourney(trainCode: $trainCode, trainDate: $trainDate) {
@@ -176,18 +167,6 @@ export const TRAIN_JOURNEY = gql`
       actualArrival
       actualDeparture
       stopType
-    }
-  }
-`;
-
-export const FETCH_STATUS = gql`
-  query FetchStatus {
-    fetchStatus {
-      endpoint
-      lastStatus
-      lastRecordCount
-      lastDurationMs
-      lastFetched
     }
   }
 `;

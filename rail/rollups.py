@@ -1,0 +1,199 @@
+"""Hourly delay history, and segment and dwell totals per service day."""
+
+import logging
+from datetime import datetime, timedelta
+from typing import Dict
+
+logger = logging.getLogger(__name__)
+
+# rail segment rollups. a service day is final once its late trains have
+# finished, so a day is rolled up from 04:00 the next morning
+RAIL_SEGMENT_DAYS_PER_RUN = 3
+# bump when the rollup SQL changes, days rolled up by an older version are redone
+RAIL_SEGMENT_LOGIC = 2
+RAIL_SEGMENT_LOOKBACK_DAYS = 400
+
+# ADR-0005
+_LATE = "((EXTRACT(EPOCH FROM {a} - {s})::int + 129600) %% 86400 - 43200)"
+_RUN = "((EXTRACT(EPOCH FROM {b} - {a})::int + 86400) %% 86400)"
+
+# last known state of every station call for one service date. 00:00 is the
+# feed's placeholder for an origin arrival or destination departure
+RAIL_CALLS_SQL = """
+CREATE TEMP TABLE rail_calls ON COMMIT DROP AS
+SELECT train_code, location_order, location_code, location_type,
+       NULLIF(scheduled_arrival, TIME '00:00') AS sa,
+       NULLIF(scheduled_departure, TIME '00:00') AS sd,
+       actual_arrival AS aa, actual_departure AS ad
+FROM (
+    SELECT DISTINCT ON (train_code, location_order)
+           train_code, location_order, location_code, location_type,
+           scheduled_arrival, scheduled_departure, actual_arrival, actual_departure
+    FROM train_movements
+    WHERE train_date = %(service_date)s
+      AND fetched_at >= %(movements_from)s
+      AND fetched_at < %(movements_to)s
+      AND location_code IS NOT NULL
+    ORDER BY train_code, location_order, fetched_at DESC
+) latest
+WHERE location_type <> 'T'
+"""
+
+RAIL_SEGMENT_INSERT_SQL = f"""
+INSERT INTO rail_segment_delay_hourly (
+    service_date, hour_local, from_code, to_code, trains, gain_sum_s,
+    gain_pos_sum_s, gain_sq_sum, max_gain_s, run_sum_s, sched_run_sum_s
+)
+SELECT %(service_date)s, hour_local, from_code, to_code, count(*), sum(gain),
+       sum(GREATEST(gain, 0)), sum(gain::bigint * gain), max(gain),
+       sum(sched_run + gain), sum(sched_run)
+FROM (
+    SELECT from_code, to_code, EXTRACT(HOUR FROM sd)::smallint AS hour_local,
+           {_LATE.format(a="naa", s="nsa")} - {_LATE.format(a="ad", s="sd")} AS gain,
+           {_RUN.format(a="sd", b="nsa")} AS sched_run
+    FROM (
+        SELECT location_code AS from_code, sd, ad,
+               lead(location_code) OVER w AS to_code,
+               lead(sa) OVER w AS nsa,
+               lead(aa) OVER w AS naa
+        FROM rail_calls
+        WINDOW w AS (PARTITION BY train_code ORDER BY location_order)
+    ) legs
+    WHERE to_code IS NOT NULL
+      AND sd IS NOT NULL AND ad IS NOT NULL
+      AND nsa IS NOT NULL AND naa IS NOT NULL
+) segs
+-- ADR-0005
+WHERE abs(gain) <= 3600 AND sched_run <= 21600 AND sched_run + gain > 0
+GROUP BY hour_local, from_code, to_code
+"""
+
+RAIL_DWELL_INSERT_SQL = f"""
+INSERT INTO rail_dwell_delay_hourly (
+    service_date, hour_local, station_code, trains, gain_sum_s, gain_pos_sum_s,
+    max_gain_s, dwell_sum_s, sched_dwell_sum_s
+)
+SELECT %(service_date)s, hour_local, location_code, count(*), sum(gain),
+       sum(GREATEST(gain, 0)), max(gain), sum(sched_dwell + gain), sum(sched_dwell)
+FROM (
+    SELECT location_code, EXTRACT(HOUR FROM sd)::smallint AS hour_local,
+           {_LATE.format(a="ad", s="sd")} - {_LATE.format(a="aa", s="sa")} AS gain,
+           {_RUN.format(a="sa", b="sd")} AS sched_dwell
+    FROM (
+        SELECT *, lag(ad) OVER (PARTITION BY train_code ORDER BY location_order) AS prev_ad
+        FROM rail_calls
+    ) with_previous
+    WHERE location_type = 'S'
+      AND sa IS NOT NULL AND sd IS NOT NULL AND aa IS NOT NULL AND ad IS NOT NULL
+      -- a copied arrival would count the run from the previous station as dwell
+      AND aa IS DISTINCT FROM prev_ad
+) calls
+WHERE abs(gain) <= 3600 AND sched_dwell <= 3600 AND sched_dwell + gain >= 0
+GROUP BY hour_local, location_code
+"""
+
+
+def rail_day_params(service_date) -> Dict:
+    """bounds for one service date's movements, bound as plain values so
+    timescale skips every other chunk at plan time"""
+    day_start = datetime.combine(service_date, datetime.min.time())
+    return {
+        "service_date": service_date,
+        "movements_from": day_start - timedelta(days=1),
+        "movements_to": day_start + timedelta(days=2),
+    }
+
+
+async def rollup_rail_segments(pool) -> None:
+    """roll finished service days into segment and dwell totals, newest
+    first, a few days per run so the backfill stays gentle"""
+    async with pool.connection() as conn:
+        days = await (
+            await conn.execute(
+                """SELECT d::date
+                   FROM generate_series(
+                       (NOW() AT TIME ZONE 'Europe/Dublin')::date - %s,
+                       (NOW() AT TIME ZONE 'Europe/Dublin' - INTERVAL '28 hours')::date,
+                       INTERVAL '1 day'
+                   ) d
+                   WHERE NOT EXISTS (
+                       SELECT 1 FROM rail_segment_rollup_days r
+                       WHERE r.service_date = d::date AND r.logic >= %s
+                   )
+                   ORDER BY d DESC
+                   LIMIT %s""",
+                (RAIL_SEGMENT_LOOKBACK_DAYS, RAIL_SEGMENT_LOGIC, RAIL_SEGMENT_DAYS_PER_RUN),
+            )
+        ).fetchall()
+        # end the implicit transaction so each day below commits on its own
+        # and its ON COMMIT DROP temp table goes with it
+        await conn.commit()
+
+        for (service_date,) in days:
+            params = rail_day_params(service_date)
+            async with conn.transaction():
+                await conn.execute(
+                    "DELETE FROM rail_segment_delay_hourly WHERE service_date = %s",
+                    (service_date,),
+                )
+                await conn.execute(
+                    "DELETE FROM rail_dwell_delay_hourly WHERE service_date = %s",
+                    (service_date,),
+                )
+                await conn.execute(RAIL_CALLS_SQL, params)
+                segments = await conn.execute(RAIL_SEGMENT_INSERT_SQL, params)
+                await conn.execute(RAIL_DWELL_INSERT_SQL, params)
+                await conn.execute(
+                    """INSERT INTO rail_segment_rollup_days (service_date, legs, logic)
+                       VALUES (%s, %s, %s)
+                       ON CONFLICT (service_date) DO UPDATE SET
+                           legs = EXCLUDED.legs, logic = EXCLUDED.logic,
+                           computed_at = NOW()""",
+                    (service_date, segments.rowcount, RAIL_SEGMENT_LOGIC),
+                )
+            logger.info(f"rail segments {service_date}: {segments.rowcount} segment-hours")
+
+
+async def refresh_delay_history_rollups(pool) -> None:
+    """Recompute only recent mutable hourly history buckets."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            """INSERT INTO delay_history_hourly (
+                   bucket, scope_code, avg_late_minutes, p95_late_minutes,
+                   max_late_minutes, on_time_pct, event_count, refreshed_at
+               )
+               SELECT
+                   date_trunc('hour', fetched_at),
+                   CASE WHEN GROUPING(station_code) = 1 THEN '' ELSE station_code END,
+                   AVG(late_minutes)::float8,
+                   percentile_cont(0.95) WITHIN GROUP (ORDER BY late_minutes)::float8,
+                   MAX(late_minutes),
+                   (COUNT(*) FILTER (WHERE late_minutes <= 5) * 100.0 / COUNT(*))::float8,
+                   COUNT(*),
+                   NOW()
+               FROM station_events
+               WHERE fetched_at >= date_trunc('hour', NOW()) - INTERVAL '2 hours'
+                   AND late_minutes IS NOT NULL
+                   AND station_code IS NOT NULL
+                   AND NOT (
+                       ABS(late_minutes) > 720
+                       OR (
+                           late_minutes < -60
+                           AND COALESCE(expected_arrival, expected_departure) IS NOT NULL
+                           AND COALESCE(NULLIF(scheduled_arrival, TIME '00:00'), NULLIF(scheduled_departure, TIME '00:00'), scheduled_arrival, scheduled_departure) IS NOT NULL
+                           AND COALESCE(expected_arrival, expected_departure) < COALESCE(NULLIF(scheduled_arrival, TIME '00:00'), NULLIF(scheduled_departure, TIME '00:00'), scheduled_arrival, scheduled_departure)
+                       )
+                   )
+               GROUP BY GROUPING SETS (
+                   (date_trunc('hour', fetched_at), station_code),
+                   (date_trunc('hour', fetched_at))
+               )
+               ON CONFLICT (scope_code, bucket) DO UPDATE SET
+                   avg_late_minutes = EXCLUDED.avg_late_minutes,
+                   p95_late_minutes = EXCLUDED.p95_late_minutes,
+                   max_late_minutes = EXCLUDED.max_late_minutes,
+                   on_time_pct = EXCLUDED.on_time_pct,
+                   event_count = EXCLUDED.event_count,
+                   refreshed_at = EXCLUDED.refreshed_at"""
+        )
+        logger.info(f"history rollups: {cursor.rowcount} hourly scopes refreshed")
