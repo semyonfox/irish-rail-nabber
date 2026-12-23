@@ -5,14 +5,12 @@ Generate a high-quality PNG image of the Irish rail network graph.
 
 import pickle
 from pathlib import Path
-import math
 
 OUTPUT_DIR = Path("./network_graphs")
 GRAPH_FILE = OUTPUT_DIR / "irish_rail_network_proximity.pkl"
 
 try:
     import matplotlib.pyplot as plt
-    import matplotlib.patches as mpatches
 
     HAS_MATPLOTLIB = True
 except ImportError:
@@ -37,7 +35,6 @@ def create_matplotlib_image(G):
             env={"VIRTUAL_ENV": "/home/semyon/code/owned/tools/irish-rail-nabber/venv"},
         )
         import matplotlib.pyplot as plt
-        import matplotlib.patches as mpatches
     else:
         import matplotlib.pyplot as plt
 

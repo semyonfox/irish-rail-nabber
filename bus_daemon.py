@@ -75,8 +75,6 @@ DEFAULT_ALERTS_URL = "https://api.nationaltransport.ie/gtfsr/v2/Alerts?format=js
 ALERTS_INTERVAL_SECONDS = 600
 # NTA marks open-ended alerts with an end in the year 3000
 OPEN_ENDED_ALERT_AFTER = datetime(2100, 1, 1, tzinfo=timezone.utc)
-# Kept for imports and deployments which still use the old variable name.
-DEFAULT_REALTIME_URL = DEFAULT_TRIP_UPDATES_URL
 FEED_SOURCE = "nta_gtfs"
 # Basic buses/trolleybuses and published extended coach and bus types.
 BUS_ROUTE_TYPES = frozenset({3, 11, 800, *range(200, 210), *range(700, 717)})
@@ -731,23 +729,6 @@ def _stop_update_fields_hash(
     )
 
 
-def _stop_update_state_hash(update: ParsedStopUpdate) -> str:
-    return _stop_update_fields_hash(
-        update.trip_id,
-        update.route_id,
-        update.service_date,
-        update.vehicle_id,
-        update.trip_instance_key,
-        update.stop_id,
-        update.stop_sequence,
-        update.schedule_relationship,
-        update.arrival_time,
-        update.departure_time,
-        update.arrival_delay_seconds,
-        update.departure_delay_seconds,
-    )
-
-
 def _vehicle_position_fields_hash(
     vehicle_instance_key: str,
     vehicle_id: str | None,
@@ -792,30 +773,6 @@ def _vehicle_position_fields_hash(
             "vehicle_label": vehicle_label,
         },
         presorted=True,
-    )
-
-
-def _vehicle_position_state_hash(position: ParsedVehiclePosition) -> str:
-    return _vehicle_position_fields_hash(
-        position.vehicle_instance_key,
-        position.vehicle_id,
-        position.vehicle_label,
-        position.license_plate,
-        position.trip_instance_key,
-        position.trip_id,
-        position.route_id,
-        position.service_date,
-        position.schedule_relationship,
-        position.latitude,
-        position.longitude,
-        position.bearing,
-        position.speed,
-        position.current_stop_sequence,
-        position.stop_id,
-        position.current_status,
-        position.congestion_level,
-        position.occupancy_status,
-        position.occupancy_percentage,
     )
 
 
@@ -1099,14 +1056,6 @@ def parse_realtime_feed(
         trip_freshness=tuple(trip_freshness.values()),
         vehicle_positions=tuple(vehicle_positions),
     )
-
-
-def _parse_trip_updates_feed(
-    payload: Mapping[str, Any] | str | bytes | bytearray,
-) -> ParsedRealtimeFeed:
-    """Backward-compatible name for the combined realtime parser."""
-
-    return parse_realtime_feed(payload)
 
 
 def parse_trip_updates(
@@ -1928,9 +1877,6 @@ class NtaBusDaemon:
         self.api_key = api_key.strip() if api_key and api_key.strip() else None
         self.gtfs_url = gtfs_url
         self.archive_directory = Path(archive_directory) if archive_directory else None
-        # Preserve the old attribute/constructor contract for callers that use
-        # realtime_url for TripUpdates.
-        self.realtime_url = trip_updates_url
         self.trip_updates_url = trip_updates_url
         self.vehicles_url = vehicles_url
         self.alerts_url = alerts_url
@@ -3259,11 +3205,6 @@ class NtaBusDaemon:
                     duration_ms=duration_ms,
                 )
 
-    async def poll_trip_updates(self) -> None:
-        """Compatibility alias for callers using the former poll method."""
-
-        await self.poll_realtime()
-
     async def prune_working_tables(self) -> None:
         """Expire API projections only after the legacy source has been retired."""
 
@@ -3544,12 +3485,6 @@ def _alerts_url_from_environment() -> str | None:
     if value is None:
         return DEFAULT_ALERTS_URL
     return value.strip() or None
-
-
-def _realtime_url_from_environment() -> str:
-    """Backward-compatible alias for the TripUpdates URL setting."""
-
-    return _trip_updates_url_from_environment()
 
 
 async def main() -> None:

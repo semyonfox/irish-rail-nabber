@@ -15,7 +15,7 @@ import csv
 import json
 import math
 import subprocess
-from collections import Counter, defaultdict, deque
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -566,14 +566,6 @@ def graph_metrics(codes: list[str], edges: list[tuple[str, str, float]], removed
         "weighted": weighted,
         "components_list": comps,
     }
-
-
-def zscores(values: list[float]) -> list[float]:
-    arr = np.array(values, dtype=float)
-    sd = float(arr.std())
-    if sd == 0.0:
-        return [0.0 for _ in values]
-    return [float((v - arr.mean()) / sd) for v in arr]
 
 
 def save_metric_csv(path: Path, rows: list[dict[str, object]]) -> None:

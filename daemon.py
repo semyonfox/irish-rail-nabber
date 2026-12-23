@@ -35,7 +35,6 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import aiohttp
-import psycopg
 from psycopg_pool import AsyncConnectionPool
 
 from context_collector import ContextCollector
