@@ -1,6 +1,6 @@
 # Network Graph
 
-A station-level graph of the Irish Rail passenger network, built from rail geometry and enriched with observed operational evidence. Used for shortest-path, centrality, and bottleneck analysis ([analysis/bottleneck.md](analysis/bottleneck.md)) and as the spatial source for the chatbot's `network_path` tool ([chatbot.md](chatbot.md#tool-surface)).
+A station-level graph of the Irish Rail passenger network, built from rail geometry and enriched with observed operational evidence. Used for shortest-path, centrality, and bottleneck analysis ([analysis/bottleneck.md](analysis/bottleneck.md)).
 
 ## Sources of truth
 
@@ -146,6 +146,5 @@ betw = nx.betweenness_centrality(hc)
 
 - [data-sources.md](data-sources.md) — where the ATA evidence comes from
 - [scraper.md](scraper.md#schema) — `train_movements` and `station_events` tables
-- [chatbot.md](chatbot.md#tool-surface) — the `network_path` tool
 - [analysis/bottleneck.md](analysis/bottleneck.md) — graph-based bottleneck analysis
 - [analysis/overview.md](analysis/overview.md) — summary findings
