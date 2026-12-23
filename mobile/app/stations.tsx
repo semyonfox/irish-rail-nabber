@@ -57,7 +57,7 @@ function RailBoard({
   const now = useNow();
   const rows = useMemo(
     () =>
-      (board.data ?? [])
+      (board.data?.events ?? [])
         .flatMap((event) => {
           const departure = mode === "departures";
           const expected = railTime(
@@ -115,6 +115,11 @@ function RailBoard({
           retry={board.refresh}
         >
           {board.error}
+        </Notice>
+      ) : null}
+      {board.data?.stale && !board.error ? (
+        <Notice title="Station times may be out of date" retry={board.refresh}>
+          The Irish Rail station feed has stopped updating.
         </Notice>
       ) : null}
       {board.kind === "loading" ? (

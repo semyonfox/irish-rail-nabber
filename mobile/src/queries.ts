@@ -28,6 +28,11 @@ export const STATION_BOARD = `
       dueIn
       lastLocation
     }
+    railFeedStatus {
+      endpoint
+      lastSuccessAt
+      stale
+    }
   }
 `;
 
@@ -54,6 +59,11 @@ export const LIVE_TRAINS = `
       direction
       trainType
       fetchedAt
+    }
+    railFeedStatus {
+      endpoint
+      lastSuccessAt
+      stale
     }
   }
 `;

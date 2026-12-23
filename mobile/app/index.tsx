@@ -3,15 +3,16 @@ import { useMemo } from "react";
 import type { MapPoint } from "../src/map-data";
 import { MapPanel } from "../src/map-panel";
 import { useApi } from "../src/session";
-import { Screen } from "../src/ui";
+import { Notice, Screen } from "../src/ui";
 import { useResource } from "../src/use-resource";
 
 export default function Live() {
   const { trains } = useApi();
   const live = useResource(trains, { interval: 45_000 });
+  const records = live.data?.trains;
   const points = useMemo(
     () =>
-      (live.data ?? []).flatMap<MapPoint>((train) => {
+      (records ?? []).flatMap<MapPoint>((train) => {
         const { latitude, longitude } = train;
         if (
           latitude == null ||
@@ -31,9 +32,9 @@ export default function Live() {
           },
         ];
       }),
-    [live.data],
+    [records],
   );
-  const unmapped = (live.data?.length ?? 0) - points.length;
+  const unmapped = (records?.length ?? 0) - points.length;
 
   return (
     <Screen
@@ -48,12 +49,17 @@ export default function Live() {
         loading={live.kind === "loading"}
         error={live.error}
         empty={
-          live.data?.length
+          records?.length
             ? "No trains have reported a position."
             : "No train positions reported."
         }
         retry={live.refresh}
       />
+      {live.data?.stale && !live.error ? (
+        <Notice title="Train positions may be out of date" retry={live.refresh}>
+          The Irish Rail position feed has stopped updating.
+        </Notice>
+      ) : null}
     </Screen>
   );
 }

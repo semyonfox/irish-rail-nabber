@@ -65,6 +65,16 @@ const busVehicle = z.object({
   longitude,
 });
 
+const railFeeds = z
+  .array(
+    z.object({
+      endpoint: z.string(),
+      lastSuccessAt: text,
+      stale: z.boolean(),
+    }),
+  )
+  .nullable();
+
 const busDeparture = z.object({
   entityId: text,
   tripId: text,
@@ -97,6 +107,11 @@ function decode<T>(schema: z.ZodType<T>, value: unknown) {
   if (!result.success)
     throw new Error("Traein returned an unexpected response.");
   return result.data;
+}
+
+function feedIsStale(value: unknown, endpoint: string) {
+  const feeds = decode(railFeeds, value ?? null);
+  return feeds?.find((feed) => feed.endpoint === endpoint)?.stale ?? false;
 }
 
 type Limits = {
@@ -226,7 +241,10 @@ export function createApi(getToken: TokenGetter) {
   return {
     async trains(signal: AbortSignal) {
       const field = await query(queries.LIVE_TRAINS, {}, signal);
-      return decode(z.array(train), field("liveTrains"));
+      return {
+        trains: decode(z.array(train), field("liveTrains")),
+        stale: feedIsStale(field("railFeedStatus"), "getCurrentTrainsXML"),
+      };
     },
     async stations(signal: AbortSignal) {
       const field = await query(queries.STATIONS, {}, signal);
@@ -238,7 +256,10 @@ export function createApi(getToken: TokenGetter) {
         { stationCode, limit: 60 },
         signal,
       );
-      return decode(z.array(stationEvent), field("stationBoard"));
+      return {
+        events: decode(z.array(stationEvent), field("stationBoard")),
+        stale: feedIsStale(field("railFeedStatus"), "getStationDataByCodeXML"),
+      };
     },
     async busPositions(signal: AbortSignal) {
       // busRealtimeStatus is non-null, so if either field fails the whole
