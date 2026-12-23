@@ -7,10 +7,10 @@ from unittest.mock import AsyncMock
 
 import aiohttp
 
-from daemon import (
+from daemon import IrishRailDaemon
+from rail.feed_health import (
     FeedEvent,
     FeedHealth,
-    IrishRailDaemon,
     next_feed_health,
     parse_feed_thresholds,
     stale_feeds,

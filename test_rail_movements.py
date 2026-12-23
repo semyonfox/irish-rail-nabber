@@ -3,13 +3,8 @@ import unittest
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
-from daemon import (
-    TYPE_MAP_REFRESH_INTERVAL,
-    TYPE_MAP_RETRY_SECONDS,
-    IrishRailDaemon,
-    classify_service_alert,
-    parse_service_alert,
-)
+from daemon import TYPE_MAP_REFRESH_INTERVAL, TYPE_MAP_RETRY_SECONDS, IrishRailDaemon
+from rail.notices import classify_service_alert, parse_service_alert
 
 
 def movement(location, order, arrival="12:00", date="14 Sep 2026"):

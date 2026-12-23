@@ -4,6 +4,9 @@
 !requirements.txt
 !schema.sql
 !daemon.py
+!rail/
+rail/*
+!rail/*.py
 !api/
 api/*
 !api/feed-stale-seconds.json
