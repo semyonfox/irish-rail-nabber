@@ -1853,9 +1853,242 @@ def _csv_batch(rows: Iterator[DatabaseRow]) -> tuple[str, int]:
     return buffer.getvalue(), written
 
 
+def _elapsed_ms(started: float) -> int:
+    return int((time.monotonic() - started) * 1_000)
+
+
 def _chunks(rows: Sequence[DatabaseRow], size: int) -> Iterator[Sequence[DatabaseRow]]:
     for start in range(0, len(rows), size):
         yield rows[start : start + size]
+
+
+async def _find_imported_version(
+    connection: Any, content_sha256: str
+) -> tuple[int, bool, bool] | None:
+    """Find this archive's version, and whether its stop times and shapes are loaded."""
+
+    cursor = await connection.execute(
+        """SELECT id, imported_at,
+                  EXISTS (
+                      SELECT 1 FROM bus_stop_times
+                      WHERE feed_version_id = transit_feed_versions.id
+                  ),
+                  shapes_imported
+           FROM transit_feed_versions
+           WHERE source = %s AND content_sha256 = %s
+           ORDER BY id DESC
+           LIMIT 1""",
+        (FEED_SOURCE, content_sha256),
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        return None
+    if row[1] is None:
+        raise RuntimeError("matching static feed version exists but was never imported")
+    return int(row[0]), bool(row[2]), bool(row[3])
+
+
+async def _copy_stop_times(
+    connection: Any,
+    version_id: int,
+    archive: zipfile.ZipFile,
+    selection: StaticFeedSelection,
+    action: str,
+) -> int:
+    count = await _copy_rows(
+        connection,
+        "bus_stop_times",
+        (
+            "feed_version_id",
+            "trip_id",
+            "stop_sequence",
+            "stop_id",
+            "arrival_seconds",
+            "departure_seconds",
+        ),
+        _prefixed_rows(version_id, _iter_bus_stop_times(archive, selection.trip_ids)),
+    )
+    if count != selection.stop_time_count:
+        raise RuntimeError(
+            f"stop-time count changed while {action} the static archive"
+        )
+    return count
+
+
+async def _copy_shape_points(
+    connection: Any,
+    version_id: int,
+    archive: zipfile.ZipFile,
+    selection: StaticFeedSelection,
+    action: str,
+) -> int:
+    count = await _copy_rows(
+        connection,
+        "bus_shape_points",
+        (
+            "feed_version_id",
+            "shape_id",
+            "shape_pt_sequence",
+            "shape_pt_lat",
+            "shape_pt_lon",
+            "shape_dist_traveled",
+        ),
+        _prefixed_rows(version_id, _iter_bus_shape_points(archive, selection.shape_ids)),
+    )
+    if count != selection.shape_point_count:
+        raise RuntimeError(
+            f"shape-point count changed while {action} the static archive"
+        )
+    return count
+
+
+async def _restore_version(
+    connection: Any,
+    archive: zipfile.ZipFile,
+    selection: StaticFeedSelection,
+    version: tuple[int, bool, bool],
+) -> StaticImportResult:
+    """Reload the stop times and shapes that were pruned while a version was inactive."""
+
+    version_id, has_stop_times, has_shapes = version
+    stop_time_count = 0
+    if not has_stop_times:
+        await connection.execute(
+            "DELETE FROM bus_stop_times WHERE feed_version_id = %s", (version_id,)
+        )
+        stop_time_count = await _copy_stop_times(
+            connection, version_id, archive, selection, "restoring"
+        )
+
+    shape_point_count = 0
+    if not has_shapes:
+        await connection.execute(
+            "DELETE FROM bus_shape_points WHERE feed_version_id = %s", (version_id,)
+        )
+        shape_point_count = await _copy_shape_points(
+            connection, version_id, archive, selection, "restoring"
+        )
+        await connection.execute(
+            "UPDATE transit_feed_versions SET shapes_imported = TRUE WHERE id = %s",
+            (version_id,),
+        )
+
+    return StaticImportResult(
+        version_id,
+        imported=not (has_stop_times and has_shapes),
+        row_count=stop_time_count + shape_point_count,
+        stop_times=stop_time_count,
+        shape_points=shape_point_count,
+    )
+
+
+async def _load_new_version(
+    connection: Any,
+    archive: zipfile.ZipFile,
+    selection: StaticFeedSelection,
+    content_sha256: str,
+    downloaded_at: datetime,
+) -> StaticImportResult:
+    version_cursor = await connection.execute(
+        """INSERT INTO transit_feed_versions
+           (source, content_sha256, downloaded_at, imported_at,
+            is_active)
+           VALUES (%s, %s, %s, NULL, FALSE)
+           RETURNING id""",
+        (FEED_SOURCE, content_sha256, downloaded_at),
+    )
+    version_row = await version_cursor.fetchone()
+    if version_row is None:
+        raise RuntimeError("database did not return a feed version ID")
+    version_id = int(version_row[0])
+
+    agency_count = await _copy_rows(
+        connection,
+        "bus_agencies",
+        (
+            "feed_version_id",
+            "agency_id",
+            "agency_name",
+            "agency_url",
+            "agency_timezone",
+        ),
+        _prefixed_rows(version_id, selection.agencies),
+    )
+    route_count = await _copy_rows(
+        connection,
+        "bus_routes",
+        (
+            "feed_version_id",
+            "route_id",
+            "agency_id",
+            "route_short_name",
+            "route_long_name",
+            "route_type",
+            "route_color",
+            "route_text_color",
+        ),
+        _prefixed_rows(version_id, selection.routes),
+    )
+    stop_count = await _copy_rows(
+        connection,
+        "bus_stops",
+        (
+            "feed_version_id",
+            "stop_id",
+            "stop_code",
+            "stop_name",
+            "stop_lat",
+            "stop_lon",
+            "parent_station",
+        ),
+        _prefixed_rows(version_id, selection.stops),
+    )
+    trip_count = await _copy_rows(
+        connection,
+        "bus_trips",
+        (
+            "feed_version_id",
+            "trip_id",
+            "route_id",
+            "service_id",
+            "trip_headsign",
+            "direction_id",
+            "shape_id",
+        ),
+        _prefixed_rows(version_id, selection.trips),
+    )
+    shape_point_count = await _copy_shape_points(
+        connection, version_id, archive, selection, "reading"
+    )
+    stop_time_count = await _copy_stop_times(
+        connection, version_id, archive, selection, "reading"
+    )
+
+    await connection.execute("ANALYZE bus_trips (feed_version_id)")
+    await connection.execute(
+        """UPDATE transit_feed_versions
+           SET imported_at = NOW(), shapes_imported = TRUE
+           WHERE id = %s""",
+        (version_id,),
+    )
+    return StaticImportResult(
+        feed_version_id=version_id,
+        imported=True,
+        row_count=(
+            agency_count
+            + route_count
+            + stop_count
+            + trip_count
+            + stop_time_count
+            + shape_point_count
+        ),
+        agencies=agency_count,
+        routes=route_count,
+        stops=stop_count,
+        trips=trip_count,
+        stop_times=stop_time_count,
+        shape_points=shape_point_count,
+    )
 
 
 class NtaBusDaemon:
@@ -2074,32 +2307,15 @@ class NtaBusDaemon:
                 await connection.execute(
                     "SELECT pg_advisory_xact_lock(hashtext(%s))", (STATIC_IMPORT_LOCK,)
                 )
-                cursor = await connection.execute(
-                    """SELECT id, imported_at,
-                              EXISTS (
-                                  SELECT 1 FROM bus_stop_times
-                                  WHERE feed_version_id = transit_feed_versions.id
-                              ),
-                              shapes_imported
-                       FROM transit_feed_versions
-                       WHERE source = %s AND content_sha256 = %s
-                       ORDER BY id DESC
-                       LIMIT 1""",
-                    (FEED_SOURCE, content_sha256),
-                )
-                existing = await cursor.fetchone()
-                if existing is None:
+                version = await _find_imported_version(connection, content_sha256)
+                if version is None:
                     return None
-                if existing[1] is None:
-                    raise RuntimeError(
-                        "matching static feed version exists but was never imported"
-                    )
 
                 # keep inactive feed identities, but prune their stop times and shape points
-                if not existing[2] or not existing[3]:
+                version_id, has_stop_times, has_shapes = version
+                if not has_stop_times or not has_shapes:
                     return None
 
-                version_id = int(existing[0])
                 pruned = await self._activate_version_and_prune_stop_times(
                     connection, version_id
                 )
@@ -2159,258 +2375,20 @@ class NtaBusDaemon:
                         "SELECT pg_advisory_xact_lock(hashtext(%s))",
                         (STATIC_IMPORT_LOCK,),
                     )
-                    cursor = await connection.execute(
-                        """SELECT id, imported_at,
-                                  EXISTS (
-                                      SELECT 1 FROM bus_stop_times
-                                      WHERE feed_version_id = transit_feed_versions.id
-                                  ),
-                                  shapes_imported
-                           FROM transit_feed_versions
-                           WHERE source = %s AND content_sha256 = %s
-                           ORDER BY id DESC
-                           LIMIT 1""",
-                        (FEED_SOURCE, content_sha256),
-                    )
-                    existing_row = await cursor.fetchone()
-                    if existing_row is not None:
-                        if existing_row[1] is None:
-                            raise RuntimeError(
-                                "matching static feed version exists but was "
-                                "never imported"
-                            )
-                        version_id = int(existing_row[0])
-                        has_stop_times = bool(existing_row[2])
-                        shapes_imported = bool(existing_row[3])
-                        if has_stop_times and shapes_imported:
-                            pruned = await self._activate_version_and_prune_stop_times(
-                                connection, version_id
-                            )
-                            return StaticImportResult(
-                                version_id,
-                                imported=False,
-                                row_count=0,
-                                pruned_stop_times=pruned,
-                            )
-
-                        stop_time_count = 0
-                        if not has_stop_times:
-                            await connection.execute(
-                                "DELETE FROM bus_stop_times WHERE feed_version_id = %s",
-                                (version_id,),
-                            )
-                            stop_time_count = await _copy_rows(
-                                connection,
-                                "bus_stop_times",
-                                (
-                                    "feed_version_id",
-                                    "trip_id",
-                                    "stop_sequence",
-                                    "stop_id",
-                                    "arrival_seconds",
-                                    "departure_seconds",
-                                ),
-                                _prefixed_rows(
-                                    version_id,
-                                    _iter_bus_stop_times(archive, selection.trip_ids),
-                                ),
-                            )
-                            if stop_time_count != selection.stop_time_count:
-                                raise RuntimeError(
-                                    "stop-time count changed while restoring the "
-                                    "static archive"
-                                )
-
-                        shape_point_count = 0
-                        if not shapes_imported:
-                            await connection.execute(
-                                """DELETE FROM bus_shape_points
-                                   WHERE feed_version_id = %s""",
-                                (version_id,),
-                            )
-                            shape_point_count = await _copy_rows(
-                                connection,
-                                "bus_shape_points",
-                                (
-                                    "feed_version_id",
-                                    "shape_id",
-                                    "shape_pt_sequence",
-                                    "shape_pt_lat",
-                                    "shape_pt_lon",
-                                    "shape_dist_traveled",
-                                ),
-                                _prefixed_rows(
-                                    version_id,
-                                    _iter_bus_shape_points(
-                                        archive, selection.shape_ids
-                                    ),
-                                ),
-                            )
-                            if shape_point_count != selection.shape_point_count:
-                                raise RuntimeError(
-                                    "shape-point count changed while restoring the "
-                                    "static archive"
-                                )
-                            await connection.execute(
-                                """UPDATE transit_feed_versions
-                                   SET shapes_imported = TRUE WHERE id = %s""",
-                                (version_id,),
-                            )
-                        pruned = await self._activate_version_and_prune_stop_times(
-                            connection, version_id
+                    # another process may have imported it while this one was reading
+                    version = await _find_imported_version(connection, content_sha256)
+                    if version is None:
+                        result = await _load_new_version(
+                            connection, archive, selection, content_sha256, downloaded_at
                         )
-                        imported_count = stop_time_count + shape_point_count
-                        return StaticImportResult(
-                            version_id,
-                            imported=True,
-                            row_count=imported_count,
-                            stop_times=stop_time_count,
-                            shape_points=shape_point_count,
-                            pruned_stop_times=pruned,
+                    else:
+                        result = await _restore_version(
+                            connection, archive, selection, version
                         )
-
-                    version_cursor = await connection.execute(
-                        """INSERT INTO transit_feed_versions
-                           (source, content_sha256, downloaded_at, imported_at,
-                            is_active)
-                           VALUES (%s, %s, %s, NULL, FALSE)
-                           RETURNING id""",
-                        (FEED_SOURCE, content_sha256, downloaded_at),
+                    pruned = await self._activate_version_and_prune_stop_times(
+                        connection, result.feed_version_id
                     )
-                    version_row = await version_cursor.fetchone()
-                    if version_row is None:
-                        raise RuntimeError("database did not return a feed version ID")
-                    version_id = int(version_row[0])
-
-                    agency_count = await _copy_rows(
-                        connection,
-                        "bus_agencies",
-                        (
-                            "feed_version_id",
-                            "agency_id",
-                            "agency_name",
-                            "agency_url",
-                            "agency_timezone",
-                        ),
-                        _prefixed_rows(version_id, selection.agencies),
-                    )
-                    route_count = await _copy_rows(
-                        connection,
-                        "bus_routes",
-                        (
-                            "feed_version_id",
-                            "route_id",
-                            "agency_id",
-                            "route_short_name",
-                            "route_long_name",
-                            "route_type",
-                            "route_color",
-                            "route_text_color",
-                        ),
-                        _prefixed_rows(version_id, selection.routes),
-                    )
-                    stop_count = await _copy_rows(
-                        connection,
-                        "bus_stops",
-                        (
-                            "feed_version_id",
-                            "stop_id",
-                            "stop_code",
-                            "stop_name",
-                            "stop_lat",
-                            "stop_lon",
-                            "parent_station",
-                        ),
-                        _prefixed_rows(version_id, selection.stops),
-                    )
-                    trip_count = await _copy_rows(
-                        connection,
-                        "bus_trips",
-                        (
-                            "feed_version_id",
-                            "trip_id",
-                            "route_id",
-                            "service_id",
-                            "trip_headsign",
-                            "direction_id",
-                            "shape_id",
-                        ),
-                        _prefixed_rows(version_id, selection.trips),
-                    )
-                    shape_point_count = await _copy_rows(
-                        connection,
-                        "bus_shape_points",
-                        (
-                            "feed_version_id",
-                            "shape_id",
-                            "shape_pt_sequence",
-                            "shape_pt_lat",
-                            "shape_pt_lon",
-                            "shape_dist_traveled",
-                        ),
-                        _prefixed_rows(
-                            version_id,
-                            _iter_bus_shape_points(archive, selection.shape_ids),
-                        ),
-                    )
-                    if shape_point_count != selection.shape_point_count:
-                        raise RuntimeError(
-                            "shape-point count changed while reading the static archive"
-                        )
-                    stop_time_count = await _copy_rows(
-                        connection,
-                        "bus_stop_times",
-                        (
-                            "feed_version_id",
-                            "trip_id",
-                            "stop_sequence",
-                            "stop_id",
-                            "arrival_seconds",
-                            "departure_seconds",
-                        ),
-                        _prefixed_rows(
-                            version_id,
-                            _iter_bus_stop_times(archive, selection.trip_ids),
-                        ),
-                    )
-                    if stop_time_count != selection.stop_time_count:
-                        raise RuntimeError(
-                            "stop-time count changed while reading the static archive"
-                        )
-
-                    await connection.execute("ANALYZE bus_trips (feed_version_id)")
-                    await connection.execute(
-                        """UPDATE transit_feed_versions
-                           SET imported_at = NOW(), shapes_imported = TRUE
-                           WHERE id = %s""",
-                        (version_id,),
-                    )
-                    pruned_stop_times = (
-                        await self._activate_version_and_prune_stop_times(
-                            connection, version_id
-                        )
-                    )
-
-        row_count = (
-            agency_count
-            + route_count
-            + stop_count
-            + trip_count
-            + stop_time_count
-            + shape_point_count
-        )
-        return StaticImportResult(
-            feed_version_id=version_id,
-            imported=True,
-            row_count=row_count,
-            agencies=agency_count,
-            routes=route_count,
-            stops=stop_count,
-            trips=trip_count,
-            stop_times=stop_time_count,
-            shape_points=shape_point_count,
-            pruned_stop_times=pruned_stop_times,
-        )
+                    return replace(result, pruned_stop_times=pruned)
 
     async def refresh_static_feed(self) -> None:
         started = time.monotonic()
@@ -2429,7 +2407,7 @@ class NtaBusDaemon:
                 await asyncio.to_thread(
                     self._archive_static_feed, feed_file, content_hash
                 )
-                duration_ms = int((time.monotonic() - started) * 1_000)
+                duration_ms = _elapsed_ms(started)
                 status = "success" if result.imported else "skipped"
                 await self.record_fetch(
                     "nta_static_gtfs",
@@ -2478,7 +2456,7 @@ class NtaBusDaemon:
                         result.pruned_stop_times,
                     )
             except Exception as error:
-                duration_ms = int((time.monotonic() - started) * 1_000)
+                duration_ms = _elapsed_ms(started)
                 logger.error("static GTFS refresh failed: %s", error)
                 await self.record_fetch(
                     "nta_static_gtfs",
@@ -3142,7 +3120,7 @@ class NtaBusDaemon:
                         endpoint,
                         stored,
                         "success",
-                        duration_ms=int((time.monotonic() - started) * 1_000),
+                        duration_ms=_elapsed_ms(started),
                     )
                     logger.info("GTFS-Realtime alerts: %s live", stored)
                     return
@@ -3179,7 +3157,7 @@ class NtaBusDaemon:
                     accepted_count = len(bus_feed.vehicle_positions)
                     source_count = len(parsed_feed.vehicle_positions)
                     kind = "bus vehicles"
-                duration_ms = int((time.monotonic() - started) * 1_000)
+                duration_ms = _elapsed_ms(started)
                 await self.record_fetch(
                     endpoint,
                     changed,
@@ -3195,7 +3173,7 @@ class NtaBusDaemon:
                     changed,
                 )
             except Exception as error:
-                duration_ms = int((time.monotonic() - started) * 1_000)
+                duration_ms = _elapsed_ms(started)
                 logger.error("GTFS-Realtime poll failed: %s", error)
                 await self.record_fetch(
                     endpoint,

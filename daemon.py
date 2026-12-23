@@ -473,6 +473,10 @@ def parse_hacon_datetime(val: str) -> Optional[datetime]:
         return None
 
 
+def elapsed_ms(start: datetime) -> int:
+    return int((datetime.now() - start).total_seconds() * 1000)
+
+
 def stable_hash(*args) -> str:
     """deterministic hash from multiple values. returns hex digest.
     unlike Python's hash(), this is stable across process restarts."""
@@ -822,46 +826,25 @@ class IrishRailDaemon:
 
             logger.info("fetching station type classifications...")
             try:
-                (
-                    dart_stations,
-                    mainline_stations,
-                    suburban_stations,
-                ) = await asyncio.gather(
-                    self._fetch_stations_of_type("D"),
-                    self._fetch_stations_of_type("M"),
-                    self._fetch_stations_of_type("S"),
+                codes_by_type = await asyncio.gather(
+                    *(self._fetch_stations_of_type(t) for t in TRAIN_TYPE_LABELS)
                 )
-
                 async with self.pool.connection() as conn:
-                    for code in dart_stations:
-                        await conn.execute(
-                            """UPDATE stations SET station_type = %s, is_dart = TRUE,
-                               updated_at = NOW() WHERE station_code = %s""",
-                            ("D", code),
-                        )
-                    for code in mainline_stations:
-                        await conn.execute(
-                            """UPDATE stations SET station_type = %s, is_dart = FALSE,
-                               updated_at = NOW() WHERE station_code = %s""",
-                            ("M", code),
-                        )
-                    for code in suburban_stations:
-                        await conn.execute(
-                            """UPDATE stations SET station_type = %s, is_dart = FALSE,
-                               updated_at = NOW() WHERE station_code = %s""",
-                            ("S", code),
-                        )
+                    # a station can be listed under several types, the last one wins
+                    for station_type, codes in zip(TRAIN_TYPE_LABELS, codes_by_type):
+                        for code in codes:
+                            await conn.execute(
+                                """UPDATE stations SET station_type = %s, is_dart = %s,
+                                   updated_at = NOW() WHERE station_code = %s""",
+                                (station_type, station_type == "D", code),
+                            )
                     await conn.commit()
             except Exception as e:
                 logger.warning(f"could not fetch station types: {e}")
 
-            async with self.pool.connection() as conn:
-                rows = await conn.execute(
-                    "SELECT station_code FROM stations ORDER BY station_code"
-                )
-                self.station_codes = [row[0] async for row in rows]
+            await self._load_station_codes()
 
-            duration = int((datetime.now() - start).total_seconds() * 1000)
+            duration = elapsed_ms(start)
             await self.record_fetch(
                 "getAllStationsXML", count, "success", duration_ms=duration
             )
@@ -872,6 +855,13 @@ class IrishRailDaemon:
         except Exception as e:
             logger.error(f"stations fetch failed: {e}")
             await self.record_fetch("getAllStationsXML", 0, "failed", str(e))
+
+    async def _load_station_codes(self) -> None:
+        async with self.pool.connection() as conn:
+            rows = await conn.execute(
+                "SELECT station_code FROM stations ORDER BY station_code"
+            )
+            self.station_codes = [row[0] async for row in rows]
 
     async def _fetch_stations_of_type(self, station_type: str) -> set:
         """fetch set of station codes for a specific type (D/M/S/A)"""
@@ -919,7 +909,7 @@ class IrishRailDaemon:
             content_hash = stable_hash(*sorted(trains_data))
 
             if content_hash == self.prev_trains_hash:
-                duration = int((datetime.now() - start).total_seconds() * 1000)
+                duration = elapsed_ms(start)
                 await self.record_fetch(
                     "getCurrentTrainsXML", 0, "success", duration_ms=duration
                 )
@@ -962,7 +952,7 @@ class IrishRailDaemon:
                 await conn.commit()
 
             self.prev_trains_hash = content_hash
-            duration = int((datetime.now() - start).total_seconds() * 1000)
+            duration = elapsed_ms(start)
             await self.record_fetch(
                 "getCurrentTrainsXML", count, "success", duration_ms=duration
             )
@@ -996,7 +986,7 @@ class IrishRailDaemon:
             # whole-response dedup before XML parsing (cheap escape hatch — most polls hit this)
             content_hash = stable_hash(xml)
             if content_hash == self.prev_hacon_hash:
-                duration = int((datetime.now() - start).total_seconds() * 1000)
+                duration = elapsed_ms(start)
                 await self.record_fetch(
                     "getHaconTrainsXML", 0, "success", duration_ms=duration
                 )
@@ -1088,7 +1078,7 @@ class IrishRailDaemon:
 
             self.prev_hacon_train_hashes.update(pending_hashes)
             self.prev_hacon_hash = content_hash
-            duration = int((datetime.now() - start).total_seconds() * 1000)
+            duration = elapsed_ms(start)
             await self.record_fetch(
                 "getHaconTrainsXML", inserted, "success", duration_ms=duration
             )
@@ -1108,11 +1098,7 @@ class IrishRailDaemon:
         start = datetime.now()
 
         if not self.station_codes:
-            async with self.pool.connection() as conn:
-                rows = await conn.execute(
-                    "SELECT station_code FROM stations ORDER BY station_code"
-                )
-                self.station_codes = [row[0] async for row in rows]
+            await self._load_station_codes()
 
         if not self.station_codes:
             logger.warning("no stations loaded")
@@ -1161,7 +1147,7 @@ class IrishRailDaemon:
             changed_count += 1
             total_records += count
 
-        duration = int((datetime.now() - start).total_seconds() * 1000)
+        duration = elapsed_ms(start)
         status = "success" if had_success and write_error is None else "failed"
         await self.record_fetch(
             "getStationDataByCodeXML",
@@ -1323,7 +1309,7 @@ class IrishRailDaemon:
                     failed += 1
                     logger.debug(f"movement fetch error: {e}")
 
-            duration = int((datetime.now() - start).total_seconds() * 1000)
+            duration = elapsed_ms(start)
             await self.record_fetch(
                 "getTrainMovementsXML",
                 total,
@@ -1684,7 +1670,7 @@ class IrishRailDaemon:
                     )
                 await conn.commit()
 
-        duration = int((datetime.now() - start).total_seconds() * 1000)
+        duration = elapsed_ms(start)
         await self.record_fetch("connect/messages", len(alerts), "success", duration_ms=duration)
 
     async def compute_alert_impacts(self):
