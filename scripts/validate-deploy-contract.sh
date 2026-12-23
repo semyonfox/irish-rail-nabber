@@ -37,6 +37,7 @@ fi
 grep -Fq 'route("/health"' api/src/main.rs
 grep -Fxq '!bus_daemon.py' .dockerignore
 grep -Fq 'COPY bus_daemon.py .' Dockerfile
+grep -Fq 'COPY bus/ bus/' Dockerfile
 grep -Fq '  bus-daemon:' docker-compose.yml
 grep -Fq '  migrate:' docker-compose.yml
 grep -Fq 'COPY nginx.conf /etc/nginx/conf.d/default.conf' dashboard/Dockerfile

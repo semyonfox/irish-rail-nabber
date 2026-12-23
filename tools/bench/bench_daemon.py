@@ -348,10 +348,11 @@ def run_daemon_suite(
         extra_counter=lambda: pool.conn.executes,
     )
 
-    import bus_daemon
+    from bus.filtering import ActiveBusIds, filter_bus_realtime_feed
+    from bus.realtime import parse_realtime_feed
+    from bus.trip_updates import bus_poll_delay_histogram
 
-    logging.getLogger("bus_daemon").setLevel(logging.ERROR)
-    active_ids = bus_daemon.ActiveBusIds(
+    active_ids = ActiveBusIds(
         feed_version_id=1,
         route_ids=frozenset(f"route-{i}" for i in range(40)),
         trip_routes={f"trip-{i}": f"route-{i % 40}" for i in range(200)},
@@ -360,14 +361,14 @@ def run_daemon_suite(
     vp_payload = _build_gtfs_vehicles_payload(1000)
 
     def run_bus_trip_updates_2k() -> int:
-        parsed = bus_daemon.parse_realtime_feed(tu_payload)
-        filtered = bus_daemon.filter_bus_realtime_feed(parsed, active_ids)
-        hist = bus_daemon.bus_poll_delay_histogram(filtered.stop_updates, filtered.trip_freshness)
+        parsed = parse_realtime_feed(tu_payload)
+        filtered = filter_bus_realtime_feed(parsed, active_ids)
+        hist = bus_poll_delay_histogram(filtered.stop_updates, filtered.trip_freshness)
         return len(filtered.stop_updates) + len(hist)
 
     def run_bus_vehicles_1k() -> int:
-        parsed = bus_daemon.parse_realtime_feed(vp_payload)
-        filtered = bus_daemon.filter_bus_realtime_feed(parsed, active_ids)
+        parsed = parse_realtime_feed(vp_payload)
+        filtered = filter_bus_realtime_feed(parsed, active_ids)
         return len(filtered.vehicle_positions)
 
     scenarios["daemon_bus_trip_updates_2k"] = _bench_cpu_mem(

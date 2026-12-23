@@ -10,31 +10,34 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from bus_daemon import (
-    ARCHIVE_HASH_SQL,
+from bus.alerts import parse_service_alerts
+from bus.cleanup import EXPIRY_BATCH_TRIPS
+from bus.common import FeedFormatError
+from bus.filtering import ActiveBusIds, filter_bus_realtime_feed
+from bus.gtfs_archive import (
     DEFAULT_AGENCY_ID,
-    DEFAULT_TRIP_UPDATES_URL,
-    DEFAULT_VEHICLES_URL,
-    EXPIRY_BATCH_TRIPS,
-    RATE_LIMIT_SAFETY_SECONDS,
-    ActiveBusIds,
-    FeedFormatError,
-    NtaBusDaemon,
-    StaticImportResult,
-    _iter_bus_shape_points,
-    _iter_bus_stop_times,
-    bus_poll_delay_histogram,
-    _trip_updates_url_from_environment as _realtime_url_from_environment,
-    _vehicles_url_from_environment,
+    iter_bus_shape_points as _iter_bus_shape_points,
+    iter_bus_stop_times as _iter_bus_stop_times,
     _select_static_feed,
-    filter_bus_realtime_feed,
-    parse_gtfs_time,
+)
+from bus.identity import ARCHIVE_HASH_SQL
+from bus.realtime import (
     parse_realtime_feed,
     parse_realtime_feed as _parse_trip_updates_feed,
     parse_trip_updates,
     parse_vehicle_positions,
-    parse_service_alerts,
 )
+from bus.schedule import RATE_LIMIT_SAFETY_SECONDS
+from bus.settings import (
+    DEFAULT_TRIP_UPDATES_URL,
+    DEFAULT_VEHICLES_URL,
+    trip_updates_url_from_environment as _realtime_url_from_environment,
+    vehicles_url_from_environment as _vehicles_url_from_environment,
+)
+from bus.static_import import StaticImportResult
+from bus.trip_updates import bus_poll_delay_histogram
+from bus.values import parse_gtfs_time
+from bus_daemon import NtaBusDaemon
 
 
 class _AsyncContext:
@@ -1320,7 +1323,7 @@ class WorkingTableExpiryTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_unarchived_trips_do_not_block_later_ones(self) -> None:
-        with self.assertLogs("bus_daemon", "WARNING"):
+        with self.assertLogs("bus.cleanup", "WARNING"):
             connection = await self._prune([(EXPIRY_BATCH_TRIPS, 0), (30, 30)])
 
         lookups = [
@@ -1439,7 +1442,7 @@ class DatabaseRetentionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(columns), 6)
             return len(copied_rows)
 
-        with patch("bus_daemon._copy_rows", side_effect=strict_copy):
+        with patch("bus.static_import._copy_rows", side_effect=strict_copy):
             result = await daemon._import_static_feed(
                 archive_bytes,
                 "old-content-hash",
@@ -1510,7 +1513,7 @@ class DatabaseRetentionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(columns), 6)
             return len(copied_rows)
 
-        with patch("bus_daemon._copy_rows", side_effect=strict_copy):
+        with patch("bus.static_import._copy_rows", side_effect=strict_copy):
             result = await daemon._import_static_feed(
                 archive_bytes,
                 "current-content-hash",
@@ -1878,7 +1881,7 @@ class StaticArchiveTests(unittest.IsolatedAsyncioTestCase):
                 io.BytesIO(b"last good archive"),
                 hashlib.sha256(b"last good archive").hexdigest(),
             )
-            with patch("bus_daemon.shutil.copyfileobj", side_effect=OSError("disk full")):
+            with patch("bus.static_files.shutil.copyfileobj", side_effect=OSError("disk full")):
                 with self.assertRaises(OSError):
                     daemon._archive_static_feed(
                         io.BytesIO(b"replacement"),
