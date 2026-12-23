@@ -56,6 +56,26 @@ export const STATION_BOARD = gql`
   }
 `;
 
+export interface StationEvent {
+  trainCode: string;
+  origin: string | null;
+  destination: string | null;
+  trainType: string | null;
+  direction: string | null;
+  status: string | null;
+  scheduledArrival: string | null;
+  scheduledDeparture: string | null;
+  expectedArrival: string | null;
+  expectedDeparture: string | null;
+  lateMinutes: number | null;
+  dueIn: number | null;
+  lastLocation: string | null;
+}
+
+export interface StationBoardData {
+  stationBoard: StationEvent[];
+}
+
 export const COUNTRY_BOARD = gql`
   query CountryBoard($limit: Int, $minutes: Int) {
     countryBoard(limit: $limit, minutes: $minutes) {

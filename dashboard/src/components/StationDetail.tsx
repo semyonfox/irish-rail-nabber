@@ -1,29 +1,9 @@
-import { STATION_BOARD } from "../graphql/queries";
+import { STATION_BOARD, type StationBoardData, type StationEvent } from "../graphql/queries";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import { formatTime, shortDelay } from "../utils/format";
 import type { RailStation } from "./TrainMap";
 import { DelayPill, Empty, MiniStat, Sheet } from "./ui";
 import RequestError from "./RequestError";
-
-interface StationEvent {
-  trainCode: string;
-  origin: string | null;
-  destination: string | null;
-  trainType: string | null;
-  direction: string | null;
-  status: string | null;
-  scheduledArrival: string | null;
-  scheduledDeparture: string | null;
-  expectedArrival: string | null;
-  expectedDeparture: string | null;
-  lateMinutes: number | null;
-  dueIn: number | null;
-  lastLocation: string | null;
-}
-
-interface StationBoardData {
-  stationBoard: StationEvent[];
-}
 
 interface Props {
   station: Pick<RailStation, "stationCode" | "stationDesc"> &
