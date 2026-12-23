@@ -26,8 +26,6 @@
   "backup-db.sh": 3,
   "backup.sh": 1,
   "benchmark_api.py": 4,
-  "build_rail_network_graph.py": 3,
-  "build_real_network.py": 3,
   "bus_daemon.py": 44,
   "context_collector.py": 16,
   "daemon.py": 32,
@@ -67,7 +65,6 @@
   "dashboard/vite.config.ts": 1,
   "docker-entrypoint.sh": 1,
   "docs/analysis/rail_math_report/build_report.py": 1,
-  "fetch_train_journeys.py": 2,
   "import_bus_performance.py": 8,
   "mobile/app/_layout.tsx": 1,
   "mobile/app/account.tsx": 1,
@@ -86,6 +83,5 @@
   "test_bus_daemon.py": 4,
   "test_bus_performance_import.py": 4,
   "test_context_collector.py": 2,
-  "test_feed_health.py": 1,
-  "visualize_network.py": 1
+  "test_feed_health.py": 1
 }
