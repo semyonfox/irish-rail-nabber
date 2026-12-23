@@ -208,10 +208,40 @@ fn hash_identity(ip: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-fn next_window_reset_unix_ts() -> i64 {
+pub fn next_window_reset_unix_ts() -> i64 {
     let tomorrow = Utc::now().date_naive() + Duration::days(1);
     let midnight = tomorrow.and_hms_opt(0, 0, 0).expect("valid UTC midnight");
     Utc.from_utc_datetime(&midnight).timestamp()
+}
+
+fn unavailable_response(limit: i64) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(RateLimitPayload {
+            error: "rate limit service unavailable".to_string(),
+            used: 0,
+            limit: Some(limit),
+            remaining: Some(0),
+            reset_at: next_window_reset_unix_ts(),
+        }),
+    )
+        .into_response()
+}
+
+fn exceeded_response(error: &str, used: i64, limit: i64) -> Response {
+    let mut response = (
+        StatusCode::TOO_MANY_REQUESTS,
+        Json(RateLimitPayload {
+            error: error.to_string(),
+            used,
+            limit: Some(limit),
+            remaining: Some(0),
+            reset_at: next_window_reset_unix_ts(),
+        }),
+    )
+        .into_response();
+    rate_limit_headers(response.headers_mut(), used, limit);
+    response
 }
 
 fn request_exceeds_limit(request_count: i64, limit: i64) -> bool {
@@ -271,8 +301,8 @@ async fn metered_request(state: AppState, request: Request, next: Next, prefix: 
     let ip = get_client_ip(&request);
     let (subject, role) = resolve_subject_and_role(maybe_user, &ip, prefix);
     let limit = plan_limit(&role);
-    let usage = match usage_store::record_daily_request(&state.pool, &subject, &role).await {
-        Ok(usage) => usage,
+    let used = match usage_store::record_daily_request(&state.pool, &subject, &role).await {
+        Ok(used) => used,
         Err(error) => {
             tracing::warn!(
                 "rate limit tracking failed for subject {} role {}: {}",
@@ -283,39 +313,17 @@ async fn metered_request(state: AppState, request: Request, next: Next, prefix: 
             let Some(limit) = limit else {
                 return next.run(request).await;
             };
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(RateLimitPayload {
-                    error: "rate limit service unavailable".to_string(),
-                    used: 0,
-                    limit: Some(limit),
-                    remaining: Some(0),
-                    reset_at: next_window_reset_unix_ts(),
-                }),
-            )
-                .into_response();
+            return unavailable_response(limit);
         }
     };
 
-    if let Some(limit) = exceeded_plan_limit(usage.request_count, limit) {
-        let mut response = (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(RateLimitPayload {
-                error: "rate limit exceeded".to_string(),
-                used: usage.request_count,
-                limit: Some(limit),
-                remaining: Some(0),
-                reset_at: next_window_reset_unix_ts(),
-            }),
-        )
-            .into_response();
-        rate_limit_headers(response.headers_mut(), usage.request_count, limit);
-        return response;
+    if let Some(limit) = exceeded_plan_limit(used, limit) {
+        return exceeded_response("rate limit exceeded", used, limit);
     }
 
     let mut response = next.run(request).await;
     if let Some(limit) = limit {
-        rate_limit_headers(response.headers_mut(), usage.request_count, limit);
+        rate_limit_headers(response.headers_mut(), used, limit);
     }
     response
 }
@@ -336,46 +344,24 @@ async fn billing_action_rate_limit(
 
     let limit = action.daily_limit();
     let subject = billing_subject(action, user);
-    let usage = match usage_store::record_daily_request(&state.pool, &subject, &user.role).await {
-        Ok(usage) => usage,
+    let used = match usage_store::record_daily_request(&state.pool, &subject, &user.role).await {
+        Ok(used) => used,
         Err(error) => {
             tracing::warn!(
                 action = action.bucket(),
                 user_id = %user.id,
                 "billing rate limit tracking failed: {error}"
             );
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(RateLimitPayload {
-                    error: "rate limit service unavailable".to_string(),
-                    used: 0,
-                    limit: Some(limit),
-                    remaining: Some(0),
-                    reset_at: next_window_reset_unix_ts(),
-                }),
-            )
-                .into_response();
+            return unavailable_response(limit);
         }
     };
 
-    if request_exceeds_limit(usage.request_count, limit) {
-        let mut response = (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(RateLimitPayload {
-                error: "billing request limit exceeded".to_string(),
-                used: usage.request_count,
-                limit: Some(limit),
-                remaining: Some(0),
-                reset_at: next_window_reset_unix_ts(),
-            }),
-        )
-            .into_response();
-        rate_limit_headers(response.headers_mut(), usage.request_count, limit);
-        return response;
+    if request_exceeds_limit(used, limit) {
+        return exceeded_response("billing request limit exceeded", used, limit);
     }
 
     let mut response = next.run(request).await;
-    rate_limit_headers(response.headers_mut(), usage.request_count, limit);
+    rate_limit_headers(response.headers_mut(), used, limit);
     response
 }
 

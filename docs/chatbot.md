@@ -81,7 +81,6 @@ Environment knobs:
 - `CHAT_STATION_DELAY_LIMIT` (default `40`)
 - `CHAT_STATION_DELAY_HOURS` (default `168`)
 - `CHAT_HOURLY_HOURS` (default `168`)
-- `CHAT_STATION_HOURLY_HOURS` (default `72`)
 - `CHAT_ROUTE_HOURS` (default `720`)
 - `CHAT_ROUTE_MIN_TRAINS` (default `3`)
 - `CHAT_LIVE_TRAINS_LIMIT` (default `200`)
