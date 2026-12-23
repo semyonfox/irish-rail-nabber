@@ -9,6 +9,7 @@
   "api/src/auth/handlers.rs": 4,
   "api/src/auth/middleware.rs": 2,
   "api/src/billing/handlers.rs": 4,
+  "api/src/db/usage.rs": 1,
   "api/src/db/users.rs": 2,
   "api/src/geometry.rs": 7,
   "api/src/live_rail.rs": 8,
