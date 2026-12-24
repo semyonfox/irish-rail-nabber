@@ -18,7 +18,7 @@ DAY = timedelta(days=1)
 def files(root, start, end):
     paths = {}
     while start < end:
-        folder = "early" if start.month < 10 else "full"
+        folder = "early" if start < date(2026, 10, 1) else "full"
         path = root / folder / f"{start}.csv.gz"
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"missing or empty: {path}")
@@ -187,6 +187,13 @@ def extract(day, path):
     return data
 
 
+def cache_day(day, path, target):
+    data = extract(day, path)
+    target.with_suffix(".tmp").write_text(json.dumps(data, separators=(",", ":")))
+    target.with_suffix(".tmp").replace(target)
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -197,9 +204,7 @@ def main():
     cache.mkdir(exist_ok=True)
     for day, path in files(args.root, args.start, args.end).items():
         target = cache / f"{day}.json"
-        data = extract(day, path)
-        target.with_suffix(".tmp").write_text(json.dumps(data, separators=(",", ":")))
-        target.with_suffix(".tmp").replace(target)
+        data = cache_day(day, path, target)
         print(day, len(data["trains"]), flush=True)
 
 

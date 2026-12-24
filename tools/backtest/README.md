@@ -150,3 +150,38 @@ requested afterwards. Prospective evaluation starts on 25 December.
   the notice key. It includes all categories for the next hour, even
   if subsequently withdrawn. This descriptive comparison avoids using
   the later revision count, validity window or edited content.
+
+### Fixed follow-up checks
+
+The follow-up comparison was requested after opening the historical test.
+Use the saved score arrays and the original exports. Run one step at a time
+from this directory. The missing-label audit also needs the daily cache.
+
+```sh
+python3 disruption_missing.py "$data"
+python3 disruption_compare.py "$out"
+```
+
+The first command reconstructs only eligibility and live trouble for
+unscored stops, checks counts against the daily audit, and looks for
+later observations in the raw exports. These are signs of progress,
+not substitutes for a valid label. The second compares the original
+two-train trigger, ahead alone at three and five minutes, and the union
+of trouble with ahead at three. It also gives each train one vote per
+service date, event and horizon and standardises normal promise rates
+to the disrupted horizon mix.
+
+For the prospective check, supply daily exports in `full/` from 24 December
+2026 through 24 March 2027, alongside the original study files and
+`dis/rail-fixed-warnings.csv`. The bridge date updates history only.
+After the final service closes, run this once from the same directory.
+
+```sh
+python3 disruption_prospective.py "$data"
+```
+
+A shorter run with `--through YYYY-MM-DD` is descriptive. Outputs go
+under `dis/prospective-YYYY-MM-DD/`. Use an unused output path. The
+command retains original arrays, restores the rolling history and
+produces separate future scores and a decision file. It cannot change
+production settings.

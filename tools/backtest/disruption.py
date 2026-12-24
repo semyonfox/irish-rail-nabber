@@ -11,7 +11,7 @@ from statistics import median
 import numpy as np
 
 from arrival_replay import DUBLIN, delta
-from disruption_days import END, FIRST, SEEN, TEST, files, local_clock
+from disruption_days import END, FIRST, SEEN, TEST, cache_day, files, local_clock
 from disruption_history import History
 from disruption_signals import (
     Feed, RULES, SINGLE, events, observations, service, spread, triggers, turnarounds,
@@ -110,7 +110,7 @@ def describe(groups, day, reports, moves, pairs, tables):
     return ids, by_line, hours
 
 
-def daily(day, data, tables, history, recent, daily_shares, past_types, offset):
+def daily(day, data, tables, history, recent, daily_shares, past_types, offset, saved=None):
     audit = Counter(data["audit"])
     for a, b in data["gaps"]:
         tables["outages"].append(dict(date=day, start=stamp(a), end=stamp(b), minutes=(b-a)/60))
@@ -176,7 +176,9 @@ def daily(day, data, tables, history, recent, daily_shares, past_types, offset):
                                         lag_s=out-at, incoming_s=late, departure_s=delay))
     result = np.empty(0, dtype=SCORES)
     if offset >= 60:
-        if trains:
+        if saved is not None:
+            result = saved
+        elif trains:
             result = scores(day, trains, history, feed, pairs, ids, bad.get("all", False), audit)
         history.calibrate(result)
     history.advance(trains)
@@ -189,18 +191,30 @@ def daily(day, data, tables, history, recent, daily_shares, past_types, offset):
     return today, result
 
 
-def build(root, end):
-    out = root / "dis"
+def build(root, end, *, prospective=None):
+    original = root / "dis"
+    out = prospective or original
     directory = out / "rail-scores"
     directory.mkdir(exist_ok=True)
     tables = defaultdict(list)
     history, recent, window = History(), defaultdict(deque), deque()
     shares = deque(maxlen=28)
     past = defaultdict(lambda: deque(maxlen=28))
-    for offset, day in enumerate(files(root, FIRST, end)):
-        data = json.loads((out / "rail-days" / f"{day}.json").read_text())
-        today, result = daily(day, data, tables, history, recent, shares, past, offset)
-        if offset >= 60:
+    cache = original / "rail-days"
+    cache.mkdir(exist_ok=True)
+    for offset, (day, path) in enumerate(files(root, FIRST, end).items()):
+        target = cache / f"{day}.json"
+        saved = None
+        if prospective and day < END:
+            previous = original / "rail-scores" / f"{day}.npy"
+            if previous.exists():
+                saved = np.load(previous, allow_pickle=False)
+        if prospective and (day >= END or not target.exists()):
+            data = cache_day(day, path, target)
+        else:
+            data = json.loads(target.read_text())
+        today, result = daily(day, data, tables, history, recent, shares, past, offset, saved)
+        if offset >= 60 and (not prospective or day > END):
             np.save(directory / f"{day}.npy", result, allow_pickle=False)
         if len(window) == 28:
             for key, values in window.popleft().items():
@@ -213,7 +227,10 @@ def build(root, end):
         print(day, flush=True)
     for name in ("days", "events", "hours", "links", "galway", "audit", "turns",
                  "opposing", "outages", "sensitivity"):
-        table(out / f"rail-{name}.csv", tables[name])
+        rows = tables[name]
+        if prospective:
+            rows = [r for r in rows if r["date"] > END]
+        table(out / f"rail-{name}.csv", rows)
 
 
 if __name__ == "__main__":
