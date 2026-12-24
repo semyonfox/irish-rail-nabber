@@ -70,16 +70,8 @@ impl TrainQuery {
 
         let batch = latest_trains_at(pool, Duration::minutes(2)).await?;
         let rows = sqlx::query_as::<_, TrainMovementRow>(
-            "SELECT DISTINCT ON (location_order)
-                train_code, train_date, location_code, location_full_name,
-                location_order, location_type, train_origin, train_destination,
-                scheduled_arrival, scheduled_departure,
-                expected_arrival, expected_departure,
-                actual_arrival, actual_departure,
-                NULLIF(stop_type, '-') AS stop_type, fetched_at
-             FROM train_movements
-             WHERE train_code = $1
-                AND train_date = COALESCE(
+            "WITH service AS MATERIALIZED (
+                SELECT COALESCE(
                     $2,
                     (
                         SELECT snapshot.train_date
@@ -90,7 +82,20 @@ impl TrainQuery {
                         LIMIT 1
                     ),
                     (NOW() AT TIME ZONE 'Europe/Dublin')::date
-                )
+                ) AS day
+             )
+             SELECT DISTINCT ON (location_order)
+                train_code, train_date, location_code, location_full_name,
+                location_order, location_type, train_origin, train_destination,
+                scheduled_arrival, scheduled_departure,
+                expected_arrival, expected_departure,
+                actual_arrival, actual_departure,
+                NULLIF(stop_type, '-') AS stop_type, fetched_at
+             FROM train_movements
+             WHERE train_code = $1
+                AND train_date = (SELECT day FROM service)
+                AND fetched_at >= (SELECT day - 1 FROM service)
+                AND fetched_at < (SELECT day + 3 FROM service)
                 AND location_type <> 'T'
                 AND EXISTS (
                     SELECT 1 FROM stations s WHERE s.station_code = location_code
