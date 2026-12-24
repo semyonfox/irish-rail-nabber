@@ -267,7 +267,7 @@ mod tests {
                         arrival,
                         origin: None,
                         destination: None,
-                        cancelled: false,
+                        cancelled: None,
                     }),
                     reports: vec![],
                 }
