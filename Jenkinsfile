@@ -341,6 +341,16 @@ pipeline {
               | grep -Fqx t
           }
 
+          # the bus daemon holds this lock while it imports a timetable, up to 40 minutes on
+          # a busy server, and migrations need the same tables
+          if ! compose exec -T db psql -U irish_data -d ireland_public -v ON_ERROR_STOP=1 -qtA \
+            -c "SET lock_timeout = '60min'" \
+            -c "SELECT pg_advisory_lock(hashtext('irish-rail-nabber:nta-static-feed'))" >/dev/null; then
+            echo "[deploy] a bus timetable import is still running, nothing was changed" >&2
+            restore_previous_tags
+            exit 1
+          fi
+
           if ! timeout 180 docker compose --env-file stack.env -f stack.yaml \
             run --rm --no-deps migrate; then
             restore_previous_tags
