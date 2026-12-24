@@ -131,6 +131,12 @@ function feedIsStale(value: unknown, endpoint: string) {
   return feeds?.find((feed) => feed.endpoint === endpoint)?.stale ?? false;
 }
 
+function unreachable(): never {
+  throw new Error(
+    "Could not reach Traein. Check your connection and try again.",
+  );
+}
+
 type Limits = {
   anonymous: { until: number };
   signedIn: { until: number };
@@ -177,7 +183,7 @@ async function request(
       body,
       signal: controller.signal,
       credentials: "omit",
-    });
+    }).catch(unreachable);
     if (response.status === 429) {
       if (path === "/graphql") {
         const reset = Number(response.headers.get("X-RateLimit-Reset")) * 1000;
@@ -197,15 +203,10 @@ async function request(
     }
     if (!response.ok)
       throw new Error("Traein could not load this data. Try again.");
-    return await response.json();
+    return JSON.parse(await response.text().catch(unreachable));
   } catch (error) {
     if (controller.signal.aborted && !signal.aborted) {
       throw new Error("Traein took too long to respond. Try again.");
-    }
-    if (error instanceof TypeError) {
-      throw new Error(
-        "Could not reach Traein. Check your connection and try again.",
-      );
     }
     if (error instanceof SyntaxError)
       throw new Error("Traein returned an unreadable response.");
