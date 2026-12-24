@@ -69,8 +69,11 @@ export function railStops(stops: Movement[], from?: string): JourneyStop[] {
     const time = actual || (leaving ? stop.expectedDeparture : stop.expectedArrival);
     const name = stop.locationFullName || stop.locationCode || "Unnamed stop";
     const delay = railDelaySeconds(scheduled, time);
-    const difference = previous && delay !== null ? delay - previous.delay : null;
-    const delta = change(difference === null ? null : Math.trunc(difference / 60), previous?.name);
+    // subtract the rounded delays, so the change matches the two on screen
+    const delta =
+      previous && delay !== null && Math.abs(delay - previous.delay) >= 60
+        ? change(Math.round(delay / 60) - Math.round(previous.delay / 60), previous.name)
+        : null;
     if (delay !== null) previous = { name, delay };
     return {
       sequence: stop.locationOrder,

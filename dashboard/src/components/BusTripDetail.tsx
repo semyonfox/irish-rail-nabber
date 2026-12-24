@@ -22,7 +22,7 @@ export default function BusTripDetail({
   const [{ data, fetching, error }, retry] = usePollingQuery<{ busTripStops: BusTripStops | null }>(
     {
       query: BUS_TRIP_STOPS,
-      variables: { tripId: bus.tripId, serviceDate: bus.serviceDate },
+      variables: { tripId: bus.tripId, serviceDate: bus.serviceDate, to: trip.to },
       requestPolicy: "network-only",
       pollInterval: 30_000,
     },

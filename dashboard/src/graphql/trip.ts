@@ -147,8 +147,8 @@ export interface BusTrip {
 }
 
 export const BUS_TRIP_STOPS = gql`
-  query BusTripStops($tripId: String!, $serviceDate: String!) {
-    busTripStops(tripId: $tripId, serviceDate: $serviceDate) {
+  query BusTripStops($tripId: String!, $serviceDate: String!, $to: String) {
+    busTripStops(tripId: $tripId, serviceDate: $serviceDate, to: $to) {
       routeShortName
       headsign
       operatorName
