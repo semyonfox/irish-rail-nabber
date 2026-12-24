@@ -30,3 +30,8 @@ minimumReleaseAgeExclude:
   - "@expo/plist@0.10.3"
   - expo-modules-autolinking@58.1.1
   - expo-linking@58.0.18
+overrides:
+  css-select: ^7.0.0
+  jayson: ^5.1.0
+  "minimatch@>=10": ^11.0.10
+  "viem>ws": ^8.23.0
