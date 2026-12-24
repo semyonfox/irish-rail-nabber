@@ -218,7 +218,19 @@ test("stale live times hide both the range and the similar-run verdict", () => {
   expect(arrivalWindow(live, now, false)).toBe("Likely 01:38 to 01:47 · 52 similar runs");
   expect(arrivalWindow(live, now, true)).toBeNull();
   expect(arrivalAdvice(live, train.scheduledArrival, true, now)).toBeNull();
-  expect(arrivalAdvice(train, train.scheduledArrival, false, now)?.label).toBe(
+});
+
+test("uses a fresh estimate even when there are no comparable runs", () => {
+  expect(arrivalAdvice(train, train.scheduledArrival, false, beforeDeparture)?.label).toBe(
+    "Expected after your deadline",
+  );
+  const scheduled = {
+    ...train,
+    expectedArrival: null,
+    departureDelayMinutes: null,
+    arrivalDelayMinutes: null,
+  };
+  expect(arrivalAdvice(scheduled, train.scheduledArrival, false, beforeDeparture)?.label).toBe(
     "Not enough data to judge.",
   );
 });
@@ -247,6 +259,7 @@ test("explains a withheld verdict and only names the stretch without a deadline"
   });
   expect(arrivalAdvice(affected, undefined, false, beforeDeparture)?.label).toBe(warning);
   expect(arrivalAdvice(affected, undefined, true, beforeDeparture)).toBeNull();
+  expect(arrivalAdvice(affected, deadline, true, beforeDeparture)).toBeNull();
   expect(
     arrivalAdvice(affected, undefined, false, Date.parse(train.scheduledDeparture)),
   ).toBeNull();
