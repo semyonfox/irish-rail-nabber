@@ -1,24 +1,19 @@
 """Replay stored Irish Rail calls and score arrival forecasts on held-out dates."""
 
 import argparse
-import csv
-import gzip
 import json
 import os
 from collections import Counter, defaultdict
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date
 from functools import cache
-from itertools import groupby
-from operator import attrgetter
 from pathlib import Path
-from typing import NamedTuple
-from zoneinfo import ZoneInfo
 
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 import numpy as np
 
+from arrival_replay import delta, movement, outcomes, read_day, seconds, snapshots
 
-DUBLIN = ZoneInfo("Europe/Dublin")
+
 HORIZONS = ("under 10", "10-29", "30-59", "60+")
 DEADLINES = (0, 300, 600)
 CHRISTMAS = {date(2026, 12, day) for day in (21, 22, 23)}
@@ -36,117 +31,6 @@ EXAMPLE = np.dtype([
     ("remaining", "i4"), ("unchanged", "i4"), ("irish_rail", "i4"),
     ("actual", "i4"), ("automatic", "?"),
 ])
-
-
-class Call(NamedTuple):
-    fetched: datetime
-    order: int
-    station: str
-    kind: str
-    sa: str
-    sd: str
-    expected: str
-    arrival: str
-    departure: str
-    auto: str
-
-
-@cache
-def seconds(clock):
-    h, m, s = map(int, clock.split(":"))
-    return h * 3600 + m * 60 + s
-
-
-def delta(a, b):
-    return (a - b + 43200) % 86400 - 43200
-
-
-def movement(call):
-    if call.kind == "T" and not call.departure:
-        return call.arrival, call.sa
-    return call.departure, call.sd
-
-
-def read_day(path, day, audit):
-    start = datetime.combine(day, time(4), DUBLIN).astimezone(UTC)
-    end = datetime.combine(day + timedelta(days=1), time(4), DUBLIN).astimezone(UTC)
-    trains = defaultdict(list)
-    with gzip.open(path, "rt", newline="") as stream:
-        for row in csv.reader(stream):
-            train, order, station, kind, sa, sd, ea, _, aa, ad, auto, stamp = row
-            fetched = datetime.fromisoformat(stamp)
-            if fetched.tzinfo is None:
-                fetched = fetched.replace(tzinfo=UTC)
-            if fetched >= end:
-                audit["after_close"] += 1
-                continue
-            if not train or not station or auto not in ("t", "f", ""):
-                raise ValueError(f"{path}: invalid train, station or AutoArrival")
-            if kind == "O":
-                sa = ea = aa = ""
-            elif kind == "D":
-                sd = ad = ""
-            trains[train].append(Call(fetched, int(order), station, kind, sa, sd, ea, aa, ad, auto))
-            audit[kind] += 1
-    for train, rows in trains.items():
-        yield train, sorted(rows, key=attrgetter("fetched")), start
-
-
-def snapshots(rows, start, state):
-    seen = set()
-    for fetched, batch in groupby(rows, attrgetter("fetched")):
-        changed = []
-        for call in batch:
-            old = state.get(call.order)
-            if old and old.fetched == fetched and old != call:
-                raise ValueError(f"ambiguous call at {fetched}, order {call.order}")
-            state[call.order] = call
-            if call.kind in ("O", "S", "T") and movement(call)[0] and call.order not in seen:
-                seen.add(call.order)
-                changed.append(call)
-        if not changed or fetched < start:
-            continue
-
-        # all edits in this fetch are visible, including the new estimate at Y
-        origin = next((c.station for c in state.values() if c.kind == "O"), "?")
-        dest = next((c.station for c in state.values() if c.kind == "D"), "?")
-        now = fetched.astimezone(DUBLIN)
-        clock = now.hour * 3600 + now.minute * 60 + now.second
-        furthest = max(c.order for c in state.values() if c.arrival or c.departure)
-        targets = [c for c in state.values() if c.order > furthest and c.kind in ("S", "D")]
-        for x in changed:
-            actual, scheduled = movement(x)
-            if not scheduled:
-                continue
-            delay = delta(seconds(actual), seconds(scheduled))
-            for y in targets:
-                if y.sa and y.expected:
-                    yield origin, dest, x, y, delay, delta(seconds(y.sa), clock)
-
-
-def outcomes(state):
-    """Check final observations independently of the snapshots used as features."""
-    last_auto = previous = None
-    valid = {}
-    for order, call in sorted(state.items()):
-        if call.kind in ("S", "D") and call.arrival and call.auto:
-            arrival = seconds(call.arrival)
-            plausible = last_auto is None or delta(arrival, last_auto) > 0
-            if previous is not None and call.sa:
-                run = delta(arrival, previous[0])
-                scheduled = delta(seconds(call.sa), previous[1])
-                plausible &= run > 0 and abs(run - scheduled) <= 3600
-            if plausible:
-                valid[order] = (call.station, arrival, call.auto == "t")
-
-        if call.kind in ("O", "S", "T"):
-            actual, scheduled = movement(call)
-            previous = (seconds(actual), seconds(scheduled)) if actual and scheduled else None
-            if call.auto == "t":
-                for clock in (call.arrival, actual):
-                    if clock and (last_auto is None or delta(seconds(clock), last_auto) > 0):
-                        last_auto = seconds(clock)
-    return valid
 
 
 class Replay:
@@ -200,8 +84,6 @@ GROUPS = {
     "line_time": ("line", "horizon", "band", "hour", "kind"),
     "distance_delay": ("horizon", "band"),
 }
-# pack a group and a signed residual in sort order. two wrapped delays
-# differ by less than 86400 seconds
 STRIDE = 200000
 RADIX = {"train": 2**16, "band": 4, "horizon": 4, "hour": 6, "kind": 3}
 
@@ -330,7 +212,6 @@ def improvements(errors, dates):
         totals = np.column_stack([np.bincount(index, weights=e) for e in errors.T])
         draws = date_weights(len(days))
         samples = (draws @ totals) / (draws @ counts)[:, None]
-        # reselect the stronger baseline inside each paired date resample
         gains = samples[:, :2].min(axis=1, keepdims=True) - samples[:, 2:]
         intervals = np.quantile(gains, [0.025, 0.975], axis=0).T.tolist()
     return len(days), means, intervals
