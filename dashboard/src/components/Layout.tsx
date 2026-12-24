@@ -26,7 +26,7 @@ const popoverSupported =
   typeof HTMLElement !== "undefined" && Object.hasOwn(HTMLElement.prototype, "popover");
 
 export default function Layout() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const online = useSyncExternalStore(
     subscribeConnection,
     () => navigator.onLine,
@@ -35,7 +35,7 @@ export default function Layout() {
   const { user, signedIn, loading, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const name = user ? user.display_name || user.email : "";
-  const pathMode = transportModeForPath(pathname);
+  const pathMode = transportModeForPath(pathname, search);
   const [lastTransportMode, setLastTransportMode] = useState(pathMode ?? "rail");
   const transportMode = pathMode ?? lastTransportMode;
   const isAdmin = user?.role === "admin";
@@ -206,7 +206,7 @@ export default function Layout() {
 
         <nav className="transport-modes" aria-label="Transport mode">
           <Link
-            to={transportModePath(pathname, "rail")}
+            to={transportModePath(pathname, "rail", search)}
             className={`transport-mode${transportMode === "rail" ? " is-active" : ""}`}
             data-transport="rail"
             aria-current={transportMode === "rail" ? "true" : undefined}
@@ -214,7 +214,7 @@ export default function Layout() {
             Rail
           </Link>
           <Link
-            to={transportModePath(pathname, "bus")}
+            to={transportModePath(pathname, "bus", search)}
             className={`transport-mode${transportMode === "bus" ? " is-active" : ""}`}
             data-transport="bus"
             aria-current={transportMode === "bus" ? "true" : undefined}

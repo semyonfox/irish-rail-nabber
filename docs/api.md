@@ -41,17 +41,21 @@ api/src/
     ├── types.rs     scalar mappings
     ├── station.rs   station resolvers
     ├── train.rs     train + movement resolvers
+    ├── rail_trip.rs direct trains, live reports and usual arrivals
     ├── bus.rs       bus stop boards + route delay resolvers
     └── analytics.rs gated analytics resolvers
 ```
 
 ## GraphQL schema
 
-The root `Query` is a `MergedObject` over four concerns:
+The root `Query` is a `MergedObject`:
 
 ```rust
 #[derive(MergedObject, Default)]
-pub struct Query(StationQuery, TrainQuery, AnalyticsQuery, BusQuery);
+pub struct Query(
+    StationQuery, TrainQuery, RailTripQuery, AnalyticsQuery, BusQuery,
+    BusHistoryQuery, BusLiveQuery, BusPublishedQuery, BusTripQuery, InsightsQuery,
+);
 ```
 
 Examples:
@@ -198,6 +202,7 @@ bypass the service's query-cost limits:
 | Field | Inclusive range |
 |---|---|
 | `stationBoard.limit` | 1–200 |
+| `railTrip.limit` | 1–12 |
 | `trainHistory.hours` | 1–168 |
 | `hourlyDelays.hours` | 1–168 |
 | `stationDelayStats.hours` | 1–168 |
@@ -249,6 +254,10 @@ Raw IP addresses are hashed before usage storage and are not logged here.
 GET `/graphql` serves only the playground HTML, so it remains unmetered.
 GraphQL queries execute via POST and count towards the quota. OPTIONS remains
 unmetered for CORS preflight.
+
+## My trip
+
+`railTrip`, `busTrip` and the stops behind them are in [my-trip.md](my-trip.md).
 
 ## Which trains a board shows
 

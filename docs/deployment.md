@@ -233,6 +233,8 @@ docker exec -i irish_rail_db psql -v ON_ERROR_STOP=1 -U irish_data -d ireland_pu
   < migrations/<NNN>_<name>.sql
 ```
 
+Jenkins rebuilds an image only when its files changed since the commit the running container was built from (`scripts/build-image.sh`), so a failed deploy never hides a change. If none changed, for example after a docs or app change, it skips the smoke test and the deploy, and nothing restarts. To apply a changed `stack.env`, run `docker compose up -d` in the operator stack.
+
 Run migrations before switching the API image. New API code may query a column added by the same release, so starting API and daemon together can create a temporary 500-error window. The Jenkins deployment runs the candidate daemon once with `/bin/true`, waits for every SQL file to succeed, and only then recreates the services.
 
 `schema.sql` (in the daemon image) idempotently creates the initial set on first boot. Anything past the initial schema is a numbered migration. The daemon invokes `psql` with `ON_ERROR_STOP`, so a failed statement aborts deployment instead of being reported as complete.

@@ -1,5 +1,6 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
+use chrono::NaiveDate;
 use moka::future::Cache;
 use sqlx::PgPool;
 
@@ -10,6 +11,10 @@ use crate::schema::bus_history::{
 use crate::schema::bus_live::{BusBunch, BusServiceNotice, ShapeKey};
 use crate::schema::bus_published::{BusPublishedDataset, BusPublishedPage};
 use crate::schema::rail_freshness::RailFeedStatus;
+use crate::schema::rail_trip::{
+    trouble::{Normal, Passing},
+    RailTrip, TripKey,
+};
 use crate::schema::types::{
     BusDeparture, BusRealtimeStatus, BusRouteDelay, BusRouteShape, BusStop, BusVehicle,
     DelayHistoryPoint, NetworkSummary, RouteReliability, StationDelayStats,
@@ -30,6 +35,7 @@ pub struct QueryCache {
     pub station_delay_stats: Cache<String, Arc<Vec<StationDelayStats>>>,
     pub network_summary: Cache<(), Arc<NetworkSummary>>,
     pub route_reliability: Cache<String, Arc<Vec<RouteReliability>>>,
+    pub live_bus_operators: Cache<(), Arc<HashSet<String>>>,
     pub bus_stops: Cache<String, Arc<Vec<BusStop>>>,
     pub bus_stop_boards: Cache<String, Arc<Vec<BusDeparture>>>,
     pub bus_route_delays: Cache<String, Arc<Vec<BusRouteDelay>>>,
@@ -40,6 +46,9 @@ pub struct QueryCache {
     pub bus_bunching: Cache<(), Arc<Vec<BusBunch>>>,
     pub bus_service_notices: Cache<(), Arc<Vec<BusServiceNotice>>>,
     pub bus_realtime_status: Cache<(), Arc<BusRealtimeStatus>>,
+    pub rail_passings: Cache<(), Arc<Vec<Passing>>>,
+    pub rail_normals: Cache<NaiveDate, Arc<Vec<Normal>>>,
+    pub rail_trips: Cache<TripKey, Arc<RailTrip>>,
     pub rail_feed_status: Cache<(), Arc<Vec<RailFeedStatus>>>,
 }
 
@@ -59,6 +68,7 @@ impl QueryCache {
             station_delay_stats: cache(Duration::from_secs(60), 32),
             network_summary: cache(Duration::from_secs(10), 1),
             route_reliability: cache(Duration::from_secs(60), 32),
+            live_bus_operators: cache(Duration::from_secs(21_600), 1),
             bus_stops: cache(Duration::from_secs(900), 256),
             bus_stop_boards: cache(Duration::from_secs(20), 1_024),
             bus_route_delays: cache(Duration::from_secs(60), 128),
@@ -71,6 +81,9 @@ impl QueryCache {
             bus_bunching: cache(Duration::from_secs(30), 1),
             bus_service_notices: cache(Duration::from_secs(60), 1),
             bus_realtime_status: cache(Duration::from_secs(15), 1),
+            rail_passings: cache(Duration::from_secs(30), 1),
+            rail_normals: cache(Duration::from_secs(10_800), 2),
+            rail_trips: cache(Duration::from_secs(8), 512),
             rail_feed_status: cache(Duration::from_secs(15), 1),
         }
     }

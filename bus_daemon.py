@@ -46,6 +46,7 @@ from bus.cleanup import prune_working_tables
 from bus.common import FEED_SOURCE, STATIC_IMPORT_LOCK, UTC, FeedFormatError
 from bus.filtering import ActiveBusIds, filter_bus_realtime_feed, load_active_bus_ids
 from bus.gtfs_archive import select_static_feed_file
+from bus.rail_cancellations import store_rail_cancellations
 from bus.realtime import (
     ParsedStopUpdate,
     ParsedTripFreshness,
@@ -548,6 +549,13 @@ class NtaBusDaemon:
                         bus_feed.trip_freshness,
                         fetched_at,
                     )
+                    try:
+                        async with asyncio.timeout(5):
+                            await store_rail_cancellations(
+                                self.pool, parsed_feed.trip_freshness, fetched_at
+                            )
+                    except Exception as error:
+                        logger.warning("rail cancellations unavailable: %s", error)
                     accepted_count = len(bus_feed.stop_updates)
                     source_count = len(parsed_feed.stop_updates)
                     kind = "bus stop updates"

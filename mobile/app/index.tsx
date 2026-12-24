@@ -1,90 +1,363 @@
-import { useMemo } from "react";
+import { useEffect, useState } from "react";
+import { View } from "react-native";
 
-import type { MapPoint } from "../src/map-data";
-import { MapPanel } from "../src/map-panel";
-import { useApi } from "../src/session";
-import { TrainJourney } from "../src/train-journey";
-import { Notice, Screen } from "../src/ui";
-import { useResource } from "../src/use-resource";
+import type { BusStop } from "../src/api";
+import { BusStopSearch, stopLabel } from "../src/bus-stops";
+import type { SavedStation } from "../src/saved-stations";
+import {
+  loadSavedTrips,
+  reverse,
+  storeTrips,
+  tripKey,
+  type Trip,
+} from "../src/saved-trips";
+import { StationSearch, useStations } from "../src/station-search";
+import { usePalette } from "../src/theme";
+import { returnDirection } from "../src/trip";
+import { TripBoard } from "../src/trip-board";
+import {
+  Button,
+  Card,
+  Copy,
+  Notice,
+  Row,
+  Screen,
+  Skeleton,
+  useBack,
+} from "../src/ui";
 
-const trainId = (train: { trainCode: string; trainDate: string | null }) =>
-  `${train.trainCode}:${train.trainDate ?? ""}`;
+function Back({ onBack }: { onBack: () => void }) {
+  useBack(onBack);
+  return <Button label="Back" onPress={onBack} />;
+}
 
-const statuses = new Map([
-  ["R", "Running"],
-  ["N", "Not started"],
-  ["T", "Finished"],
-]);
+function endpoints(trip: Trip) {
+  return trip.mode === "bus"
+    ? [stopLabel(trip.from), stopLabel(trip.to)]
+    : [trip.from.stationDesc, trip.to.stationDesc];
+}
 
-export default function Live() {
-  const { trains } = useApi();
-  const live = useResource(trains, { interval: 45_000 });
-  const records = live.data?.trains;
-  const points = useMemo(
-    () =>
-      (records ?? []).flatMap<MapPoint>((train) => {
-        const { latitude, longitude } = train;
-        if (
-          latitude == null ||
-          longitude == null ||
-          (latitude === 0 && longitude === 0)
-        )
-          return [];
-        return [
-          {
-            id: trainId(train),
-            latitude,
-            longitude,
-            label: `Train ${train.trainCode}`,
-            detail: [
-              train.trainType,
-              statuses.get(train.trainStatus ?? "") ?? train.trainStatus,
-              train.direction,
-            ]
-              .filter(Boolean)
-              .join(" · "),
-          },
-        ];
-      }),
-    [records],
-  );
-  const unmapped = (records?.length ?? 0) - points.length;
+type Picking =
+  { mode: "rail"; from?: SavedStation } | { mode: "bus"; from?: BusStop };
 
+function Picker({
+  initialMode,
+  saved,
+  onPick,
+  onBack,
+}: {
+  initialMode?: Trip["mode"];
+  saved: Trip[];
+  onPick: (trip: Trip) => void;
+  onBack?: () => void;
+}) {
+  const [pick, setPick] = useState<Picking>({ mode: initialMode ?? "rail" });
+  const [search, setSearch] = useState("");
+  const bus = pick.mode === "bus";
+  const list = useStations(!bus);
+  const from = bus ? pick.from && stopLabel(pick.from) : pick.from?.stationDesc;
+  function start(mode: Picking["mode"]) {
+    setPick({ mode });
+    setSearch("");
+  }
+  const back = from ? () => start(pick.mode) : onBack;
+  const field = { label: from ? "To" : "From", search, setSearch };
   return (
     <Screen
-      title="Live trains"
-      refresh={live.refresh}
-      refreshing={live.refreshing}
-      pull={false}
+      key={from ?? "start"}
+      title="My trip"
+      refresh={bus ? undefined : list.refresh}
+      refreshing={!bus && list.refreshing}
     >
-      <MapPanel
-        points={points}
-        mode="rail"
-        caption={unmapped > 0 ? `${unmapped} without a position` : null}
-        loading={live.kind === "loading"}
-        error={live.error}
-        empty={
-          records?.length
-            ? "No trains have reported a position."
-            : "No train positions reported."
-        }
-        retry={live.refresh}
-        details={(id) => {
-          const train = records?.find((record) => trainId(record) === id);
-          return train ? (
-            <TrainJourney
-              key={id}
-              trainCode={train.trainCode}
-              trainDate={train.trainDate}
-            />
-          ) : null;
-        }}
-      />
-      {live.data?.stale && !live.error ? (
-        <Notice title="Train positions may be out of date" retry={live.refresh}>
-          The Irish Rail position feed has stopped updating.
-        </Notice>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <Copy variant="section" accessibilityRole="header" style={{ flex: 1 }}>
+          {from ? `From ${from}` : "Where are you travelling from?"}
+        </Copy>
+        {back ? <Back onBack={back} /> : null}
+      </View>
+      {!from && !search && saved.length ? (
+        <View style={{ gap: 8 }}>
+          <Copy variant="label" tone="brand">
+            Saved trips
+          </Copy>
+          <Card>
+            {saved.map((trip, index) => (
+              <Row
+                key={tripKey(trip)}
+                first={index === 0}
+                onPress={() => onPick(trip)}
+              >
+                <Copy variant="label" style={{ flex: 1 }}>
+                  {trip.mode === "bus" ? "Bus · " : ""}
+                  {endpoints(trip).join(" to ")}
+                </Copy>
+              </Row>
+            ))}
+          </Card>
+        </View>
       ) : null}
+      {!from ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Button label="Train" selected={!bus} onPress={() => start("rail")} />
+          <Button label="Bus" selected={bus} onPress={() => start("bus")} />
+        </View>
+      ) : null}
+      {bus ? (
+        <BusStopSearch
+          {...field}
+          exclude={pick.from?.stopId}
+          onSelect={(stop) => {
+            if (pick.from) onPick({ mode: "bus", from: pick.from, to: stop });
+            else {
+              setPick({ mode: "bus", from: stop });
+              setSearch("");
+            }
+          }}
+        />
+      ) : (
+        <StationSearch
+          {...field}
+          list={list}
+          exclude={pick.from?.stationCode}
+          onSelect={(station) => {
+            if (pick.from) onPick({ from: pick.from, to: station });
+            else {
+              setPick({ mode: "rail", from: station });
+              setSearch("");
+            }
+          }}
+        />
+      )}
     </Screen>
+  );
+}
+
+function Direction({
+  trip,
+  onSwap,
+  saving,
+}: {
+  trip: Trip;
+  onSwap?: () => void;
+  saving: boolean;
+}) {
+  const colours = usePalette();
+  const names = endpoints(trip);
+  const colour = trip.mode === "bus" ? colours.busDeep : colours.brand;
+  const dot = {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderColor: colour,
+    borderWidth: 2,
+  };
+  return (
+    <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
+      <View
+        style={{ flex: 1, gap: 8 }}
+        accessible
+        accessibilityLabel={`From ${names.join(" to ")}`}
+      >
+        {names.map((name, index) => (
+          <View
+            key={index}
+            style={{ flexDirection: "row", gap: 10, alignItems: "flex-start" }}
+          >
+            {index === 0 ? (
+              <View
+                style={{
+                  position: "absolute",
+                  left: 4,
+                  width: 2,
+                  top: 13,
+                  bottom: -21,
+                  backgroundColor: colour,
+                }}
+              />
+            ) : null}
+            <View
+              style={[
+                dot,
+                {
+                  marginTop: 8,
+                  backgroundColor: index === 0 ? colours.paper : colour,
+                },
+              ]}
+            />
+            <Copy variant="section" style={{ flex: 1 }}>
+              {name}
+            </Copy>
+          </View>
+        ))}
+      </View>
+      {onSwap ? (
+        <Button
+          label="Swap stations"
+          icon="swap"
+          disabled={saving}
+          onPress={onSwap}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function isReturn(original: Trip, current: Trip) {
+  return (
+    original.mode !== "bus" &&
+    current.mode !== "bus" &&
+    original.from.stationCode !== current.from.stationCode
+  );
+}
+
+type SavedTrip = { original: Trip; current: Trip };
+
+export default function MyTrip() {
+  const [saved, setSaved] = useState<SavedTrip[]>();
+  const [active, setActive] = useState<Trip>();
+  const [picking, setPicking] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    void loadSavedTrips().then((trips) => {
+      const returning = returnDirection(Date.now());
+      const initial = trips.map((original) => ({
+        original,
+        current:
+          returning && original.mode !== "bus" ? reverse(original) : original,
+      }));
+      setActive(initial[0]?.current);
+      setSaved(initial);
+    });
+  }, []);
+
+  if (!saved)
+    return (
+      <Screen title="My trip">
+        <Skeleton label="Loading saved trips" />
+      </Screen>
+    );
+
+  function select(route: Trip) {
+    const original = saved?.find(
+      (item) => tripKey(item.original) === tripKey(route),
+    )?.original;
+    const trip =
+      original && original.mode !== "bus" && isReturn(original, route)
+        ? reverse(original)
+        : (original ?? route);
+    setError(false);
+    setSaved((entries) =>
+      entries?.map((entry) =>
+        tripKey(entry.original) === tripKey(trip)
+          ? { ...entry, current: trip }
+          : entry,
+      ),
+    );
+    setActive(trip);
+    setPicking(false);
+  }
+
+  if (!active || picking)
+    return (
+      <Picker
+        initialMode={active?.mode}
+        saved={saved.map(({ current }) => current)}
+        onPick={select}
+        onBack={active ? () => setPicking(false) : undefined}
+      />
+    );
+
+  const key = tripKey(active);
+  const entry = saved.find(({ original }) => tripKey(original) === key);
+  const reversed = entry && isReturn(entry.original, active);
+
+  async function save(next: SavedTrip[], updated?: Trip) {
+    setSaving(true);
+    try {
+      await storeTrips(next.map(({ original }) => original));
+      setSaved(next);
+      if (updated) setActive(updated);
+      setError(false);
+    } catch {
+      setError(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <TripBoard
+      key={key}
+      trip={active}
+      saving={saving}
+      onTime={(arriveBy) => {
+        if (active.mode === "bus") return;
+        const current = { ...active, arriveBy };
+        if (!entry) {
+          setActive(current);
+          return;
+        }
+        const original = reversed ? reverse(current) : current;
+        void save(
+          saved.map((item) => (item === entry ? { original, current } : item)),
+          current,
+        );
+      }}
+      direction={
+        <View style={{ gap: 4 }}>
+          <Direction
+            trip={active}
+            saving={saving}
+            onSwap={
+              active.mode === "bus" ? undefined : () => select(reverse(active))
+            }
+          />
+          {active.mode === "bus" ? (
+            !entry && (
+              <Copy variant="small" tone="secondary">
+                Save each direction separately.
+              </Copy>
+            )
+          ) : (
+            <Copy variant="small" tone={entry ? "brand" : "secondary"}>
+              {entry
+                ? reversed
+                  ? "Return direction"
+                  : "Saved direction"
+                : "Save this trip to see the return journey from 13:00."}
+            </Copy>
+          )}
+        </View>
+      }
+    >
+      <View style={{ gap: 8 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Button
+            label="Change trip"
+            disabled={saving}
+            onPress={() => setPicking(true)}
+          />
+          <Button
+            label={entry ? "Remove trip" : "Save trip"}
+            primary={!entry}
+            busy={saving}
+            onPress={() =>
+              void save(
+                entry
+                  ? saved.filter((item) => item !== entry)
+                  : [{ original: active, current: active }, ...saved],
+              )
+            }
+          />
+        </View>
+        {error ? (
+          <Notice title="Could not update saved trips" darken>
+            Try again in a moment.
+          </Notice>
+        ) : null}
+      </View>
+    </TripBoard>
   );
 }

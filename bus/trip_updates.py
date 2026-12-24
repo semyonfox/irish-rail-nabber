@@ -132,15 +132,16 @@ DELAY_LOOKUP_SQL = """WITH incoming
 
 FRESHNESS_SQL = """INSERT INTO bus_trip_update_freshness
     (feed_version_id, trip_instance_key, last_seen_at, source_timestamp,
-     schedule_relationship)
-    VALUES (%s, %s, %s, %s, %s)
+     schedule_relationship, trip_id)
+    VALUES (%s, %s, %s, %s, %s, %s)
     ON CONFLICT (feed_version_id, trip_instance_key) DO UPDATE SET
         last_seen_at = EXCLUDED.last_seen_at,
         source_timestamp = COALESCE(
             EXCLUDED.source_timestamp,
             bus_trip_update_freshness.source_timestamp
         ),
-        schedule_relationship = EXCLUDED.schedule_relationship"""
+        schedule_relationship = EXCLUDED.schedule_relationship,
+        trip_id = EXCLUDED.trip_id"""
 
 STOP_OBSERVATION_SQL = """INSERT INTO bus_stop_observations
     (feed_version_id, entity_id, trip_id, route_id, service_date,
@@ -293,7 +294,11 @@ async def _store_changes(
             trip.database_row(feed_version_id, fetched_at)
             for trip in trip_freshness
         ]
-        for batch in in_batches(freshness_rows, INSERT_BATCH_ROWS):
+        live_rows = [
+            (*row, trip.trip_id)
+            for row, trip in zip(freshness_rows, trip_freshness)
+        ]
+        for batch in in_batches(live_rows, INSERT_BATCH_ROWS):
             await cursor.executemany(FRESHNESS_SQL, batch)
 
         trip_relationships = {

@@ -10,7 +10,6 @@ import {
   BUS_LIVE_CONDITIONS,
   BUS_LIVE_OVERVIEW,
   BUS_SCHEDULED_ROUTE_SHAPES,
-  BUS_STOPS,
 } from "../graphql/queries";
 import { noticeCategoryLabel, type BusBunch, type BusServiceNotice } from "../utils/busConditions";
 import {
@@ -22,15 +21,8 @@ import {
 import { busRoutePath } from "../utils/busHistory";
 import type { BusRouteShape } from "../utils/busShapes";
 import { busVehicleKey, busVehicleRoute, type BusVehicle } from "../utils/busVehicles";
+import { stopMeta, stopName, useBusStops, type BusStop } from "../utils/useBusStops";
 import { usePollingQuery } from "../utils/usePollingQuery";
-
-interface BusStop {
-  stopId: string;
-  stopCode: string | null;
-  stopName: string | null;
-  latitude: number | null;
-  longitude: number | null;
-}
 
 interface BusDeparture {
   entityId: string | null;
@@ -58,10 +50,6 @@ interface BusRouteDelay {
   onTimePct: number;
   sampleCount: number;
   lastUpdated: string | null;
-}
-
-interface BusStopsData {
-  busStops: BusStop[];
 }
 
 interface BusLiveOverviewData {
@@ -120,21 +108,8 @@ function routeLabel(routeShortName: string | null, routeId: string | null) {
   return routeShortName?.trim() || routeId?.trim() || "Bus";
 }
 
-function stopMeta(stop: BusStop) {
-  if (stop.stopCode) return `Stop ${stop.stopCode}`;
-  if (stop.latitude != null && stop.longitude != null) {
-    return `${stop.latitude.toFixed(4)}, ${stop.longitude.toFixed(4)}`;
-  }
-  return "NTA stop";
-}
-
-function stopName(stop: BusStop) {
-  return stop.stopName?.trim() || stop.stopCode?.trim() || stop.stopId;
-}
-
 export default function Buses({ view = "live" }: { view?: "live" | "stops" | "network" }) {
   const [search, setSearch] = useState("");
-  const [settledSearch, setSettledSearch] = useState("");
   const [selectedStop, setSelectedStop] = useState<BusStop | null>(null);
   const selectedStopId = selectedStop?.stopId ?? null;
   const changeStopRef = useRef<HTMLButtonElement>(null);
@@ -166,17 +141,13 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
   }
   const expectedHours = view === "network" ? hours : 24;
 
-  useEffect(() => {
-    const id = setTimeout(() => setSettledSearch(search.trim()), 250);
-    return () => clearTimeout(id);
-  }, [search]);
-
-  const [{ data: stopsData, fetching: stopsFetching, error: stopsError }, retryStops] =
-    usePollingQuery<BusStopsData>({
-      query: BUS_STOPS,
-      pause: view !== "stops",
-      variables: { search: settledSearch || null, limit: 60 },
-    });
+  const {
+    data: stopsData,
+    fetching: stopsFetching,
+    error: stopsError,
+    retry: retryStops,
+    settledSearch,
+  } = useBusStops(search, view !== "stops");
 
   const [
     { data: scheduledShapesData, fetching: scheduledShapesFetching, error: scheduledShapesError },

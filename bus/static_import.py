@@ -14,6 +14,7 @@ from typing import Any
 
 from bus.common import FEED_SOURCE, DatabaseRow
 from bus.gtfs_archive import (
+    BusCalendar,
     StaticFeedSelection,
     iter_bus_shape_points,
     iter_bus_stop_times,
@@ -45,6 +46,7 @@ class StaticImportResult:
     stop_times: int = 0
     shape_points: int = 0
     pruned_stop_times: int = 0
+    service_dates: int = 0
 
 
 def _prefixed_rows(
@@ -175,6 +177,26 @@ async def _copy_shape_points(
     return count
 
 
+async def _copy_calendar(
+    connection: Any, version_id: int, calendar: BusCalendar | None
+) -> int:
+    if calendar is None:
+        return 0
+    cursor = await connection.execute(
+        """UPDATE transit_feed_versions SET calendar_start = %s, calendar_end = %s
+           WHERE id = %s AND calendar_start IS NULL RETURNING id""",
+        (calendar.start, calendar.end, version_id),
+    )
+    if await cursor.fetchone() is None:
+        return 0
+    return await _copy_rows(
+        connection,
+        "bus_service_dates",
+        ("feed_version_id", "service_id", "service_date"),
+        _prefixed_rows(version_id, calendar.dates),
+    )
+
+
 async def restore_version(
     connection: Any,
     archive: zipfile.ZipFile,
@@ -206,10 +228,12 @@ async def restore_version(
             (version_id,),
         )
 
+    date_count = await _copy_calendar(connection, version_id, selection.calendar)
     return StaticImportResult(
         version_id,
-        imported=not (has_stop_times and has_shapes),
-        row_count=stop_time_count + shape_point_count,
+        imported=bool(date_count) or not (has_stop_times and has_shapes),
+        row_count=date_count + stop_time_count + shape_point_count,
+        service_dates=date_count,
         stop_times=stop_time_count,
         shape_points=shape_point_count,
     )
@@ -235,6 +259,7 @@ async def load_new_version(
         raise RuntimeError("database did not return a feed version ID")
     version_id = int(version_row[0])
 
+    date_count = await _copy_calendar(connection, version_id, selection.calendar)
     agency_count = await _copy_rows(
         connection,
         "bus_agencies",
@@ -308,13 +333,15 @@ async def load_new_version(
         feed_version_id=version_id,
         imported=True,
         row_count=(
-            agency_count
+            date_count
+            + agency_count
             + route_count
             + stop_count
             + trip_count
             + stop_time_count
             + shape_point_count
         ),
+        service_dates=date_count,
         agencies=agency_count,
         routes=route_count,
         stops=stop_count,

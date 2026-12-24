@@ -1,0 +1,122 @@
+import { dublinTime, type TripTrain } from "./api";
+import { delayStatus, type DelayStatus } from "./delay";
+
+const calendar = new Intl.DateTimeFormat("en-IE", {
+  timeZone: "Europe/Dublin",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
+const fullDay = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Dublin",
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+});
+
+export function dublinHour(now: number) {
+  return Number(dublinTime.format(now).slice(0, 2)) % 24;
+}
+
+export function returnDirection(now: number) {
+  return dublinHour(now) >= 13;
+}
+
+export function dayLabel(instant: string, now: number) {
+  const day = calendar.format(Date.parse(instant));
+  if (day === calendar.format(now)) return "";
+  const tomorrowNoon = now + (36 - dublinHour(now)) * 3_600_000;
+  return day === calendar.format(tomorrowNoon)
+    ? "Tomorrow"
+    : fullDay.format(Date.parse(instant));
+}
+
+export function tripTime(instant: string, now: number, departureDay = "") {
+  const day = dayLabel(instant, now);
+  return [day !== departureDay && day, dublinTime.format(Date.parse(instant))]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function departure(train: TripTrain) {
+  return train.state === "CANCELLED"
+    ? train.scheduledDeparture
+    : (train.expectedDeparture ?? train.scheduledDeparture);
+}
+
+export function orderTrains(trains: TripTrain[], now: number) {
+  const upcoming: TripTrain[] = [];
+  const earlier: TripTrain[] = [];
+  for (const train of trains) {
+    const gone =
+      train.state === "DEPARTED" ||
+      train.state === "ARRIVED" ||
+      (train.state !== "CANCELLED" &&
+        Date.parse(departure(train)) + 60_000 <= now);
+    (gone ? earlier : upcoming).push(train);
+  }
+  upcoming.sort((a, b) => Date.parse(departure(a)) - Date.parse(departure(b)));
+  const next = upcoming.find((train) => train.state !== "CANCELLED");
+  const split = next ? upcoming.indexOf(next) + 1 : upcoming.length;
+  return {
+    headline: upcoming.slice(0, split),
+    later: upcoming.slice(split),
+    earlier,
+    next,
+    noMoreToday: next
+      ? dayLabel(departure(next), now) !== ""
+      : trains.length > 0,
+  };
+}
+
+export function tripStatus(
+  train: TripTrain,
+  stale: boolean,
+  now: number,
+): DelayStatus {
+  const {
+    state,
+    expectedDeparture,
+    expectedArrival,
+    departureDelayMinutes: delay,
+  } = train;
+  if (state === "CANCELLED") return { label: "Cancelled", tone: "bad" };
+  if (state === "ARRIVED" || state === "DEPARTED") {
+    const arrived = state === "ARRIVED";
+    const actual = arrived ? expectedArrival : expectedDeparture;
+    return {
+      label: [arrived ? "Arrived" : "Left", actual && tripTime(actual, now)]
+        .filter(Boolean)
+        .join(" "),
+      tone: "secondary",
+    };
+  }
+  if (
+    state === "SCHEDULED" ||
+    !expectedDeparture ||
+    delay === null ||
+    (!expectedArrival && delay === 0)
+  )
+    return { label: "No live time yet", tone: "secondary" };
+  if (delay === 0) {
+    if (stale) return { label: "Live time out of date", tone: "secondary" };
+    if (!train.tracked)
+      return { label: "No delay reported", tone: "secondary" };
+  }
+  const status = delayStatus(delay);
+  return stale ? { ...status, label: `Last report: ${status.label}` } : status;
+}
+
+export const days = {
+  WEEKDAY: "weekdays",
+  SATURDAY: "Saturdays",
+  SUNDAY: "Sundays",
+};
+
+export function usualRecord(usual: TripTrain["usual"], later: boolean) {
+  if (later && (!usual || usual.over10 * 4 < usual.runs)) return null;
+  return usual
+    ? `Over 10 min late on ${usual.over10} of its last ${usual.runs} ${days[usual.dayKind]}`
+    : "Too few recorded arrivals to compare";
+}

@@ -9,10 +9,11 @@ export interface TransportLink {
   paid?: boolean;
 }
 
-const railPaths = ["/stations", "/analytics", "/history", "/chat"];
+const railPaths = ["/trip", "/stations", "/analytics", "/history", "/chat"];
 
 export const transportLinks: Record<TransportMode, TransportLink[]> = {
   rail: [
+    { to: "/trip?mode=rail", label: "My trip", icon: "bookmark" },
     { to: "/", label: "Live", icon: "map" },
     { to: "/stations", label: "Stations", icon: "pin" },
     { to: "/analytics", label: "Network", icon: "activity", paid: true },
@@ -20,6 +21,7 @@ export const transportLinks: Record<TransportMode, TransportLink[]> = {
     { to: "/chat", label: "Assistant", icon: "chat", paid: true },
   ],
   bus: [
+    { to: "/trip?mode=bus", label: "My trip", icon: "bookmark" },
     { to: "/buses", label: "Live", icon: "map" },
     { to: "/buses/stops", label: "Stops", icon: "pin" },
     { to: "/buses/routes", label: "Routes", icon: "bus" },
@@ -28,7 +30,8 @@ export const transportLinks: Record<TransportMode, TransportLink[]> = {
   ],
 };
 
-export function transportModeForPath(pathname: string): TransportMode | null {
+export function transportModeForPath(pathname: string, search = ""): TransportMode | null {
+  if (pathname === "/trip" && new URLSearchParams(search).get("mode") === "bus") return "bus";
   if (pathname === "/buses" || pathname.startsWith("/buses/")) return "bus";
   if (
     pathname === "/" ||
@@ -39,7 +42,11 @@ export function transportModeForPath(pathname: string): TransportMode | null {
   return null;
 }
 
-export function transportModePath(pathname: string, mode: TransportMode): string {
+export function transportModePath(pathname: string, mode: TransportMode, search = ""): string {
+  if (pathname === "/trip") {
+    if (search && transportModeForPath(pathname, search) === mode) return pathname + search;
+    return `/trip?mode=${mode}`;
+  }
   if (pathname === "/stations" || pathname === "/buses/stops") {
     return mode === "bus" ? "/buses/stops" : "/stations";
   }

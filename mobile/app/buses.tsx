@@ -1,17 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Linking, View } from "react-native";
+import { useCallback, useMemo, useState } from "react";
+import { View } from "react-native";
 
 import { clock, type BusStop } from "../src/api";
+import {
+  BusAttribution,
+  BusRoute,
+  BusStopSearch,
+  stopName,
+} from "../src/bus-stops";
 import type { MapPoint } from "../src/map-data";
 import { MapPanel } from "../src/map-panel";
 import { useApi } from "../src/session";
-import { usePalette } from "../src/theme";
 import {
   Button,
   Card,
   Copy,
   Delay,
-  Field,
   Figures,
   Notice,
   Row,
@@ -24,8 +28,6 @@ import {
 } from "../src/ui";
 import { useResource } from "../src/use-resource";
 
-const stopName = (stop: BusStop) =>
-  stop.stopName || stop.stopCode || stop.stopId;
 // gtfs can send a realtime time without a delay, so derive it when it's missing
 function busDelay(bus: {
   delaySeconds: number | null;
@@ -43,25 +45,6 @@ function busDelay(bus: {
 
 const routeName = (shortName: string | null, routeId: string | null) =>
   shortName || routeId || "Bus";
-
-function Attribution() {
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 8 }}>
-      <Button
-        label="NTA bus data"
-        onPress={() =>
-          void Linking.openURL("https://data.gov.ie/dataset/nta-gtfs")
-        }
-      />
-      <Button
-        label="CC BY 4.0"
-        onPress={() =>
-          void Linking.openURL("https://creativecommons.org/licenses/by/4.0/")
-        }
-      />
-    </View>
-  );
-}
 
 function LiveBuses({ onStops }: { onStops: () => void }) {
   const { busPositions } = useApi();
@@ -137,58 +120,8 @@ function LiveBuses({ onStops }: { onStops: () => void }) {
             : "You can still look up a stop."}
         </Notice>
       ) : null}
-      <Attribution />
+      <BusAttribution />
     </Screen>
-  );
-}
-
-function StopResults({
-  search,
-  onSelect,
-}: {
-  search: string;
-  onSelect: (stop: BusStop) => void;
-}) {
-  const api = useApi();
-  const load = useCallback(
-    (signal: AbortSignal) => api.busStops(search, signal),
-    [api, search],
-  );
-  const stops = useResource(load, { maxAge: 300_000 });
-  return (
-    <>
-      {stops.error ? (
-        <Notice title="Stop search unavailable" darken retry={stops.refresh}>
-          {stops.error}
-        </Notice>
-      ) : null}
-      {stops.kind === "loading" ? <Skeleton label="Finding stops" /> : null}
-      {stops.data?.length === 0 ? (
-        <Notice title="No matching stops">
-          Try a different stop name or number.
-        </Notice>
-      ) : null}
-      {stops.data?.length ? (
-        <Card>
-          {stops.data.map((stop, index) => (
-            <Row
-              key={stop.stopId}
-              first={index === 0}
-              onPress={() => onSelect(stop)}
-            >
-              <Copy variant="label" style={{ flex: 1 }}>
-                {stopName(stop)}
-              </Copy>
-              {stop.stopCode ? (
-                <Figures variant="small" tone="secondary">
-                  {stop.stopCode}
-                </Figures>
-              ) : null}
-            </Row>
-          ))}
-        </Card>
-      ) : null}
-    </>
   );
 }
 
@@ -204,45 +137,22 @@ function StopSearch({
   onSelect: (stop: BusStop) => void;
 }) {
   useBack(onMap);
-  const needle = search.trim();
-  const [settled, setSettled] = useState(needle);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(needle), 450);
-    return () => clearTimeout(timer);
-  }, [needle]);
-
   return (
     <Screen title="Buses">
       <View style={{ alignItems: "flex-start" }}>
         <Button label="Back to map" onPress={onMap} />
       </View>
-      <Field
-        label="Find a stop"
-        placeholder="Stop name or number"
-        value={search}
-        onChangeText={setSearch}
-        // the api rejects searches over 100 characters
-        maxLength={100}
-        returnKeyType="search"
+      <BusStopSearch
+        search={search}
+        setSearch={setSearch}
+        onSelect={onSelect}
       />
-      {needle.length < 2 ? (
-        <Copy variant="small" tone="secondary">
-          Enter at least two characters.
-        </Copy>
-      ) : settled !== needle ? (
-        <Skeleton label="Finding stops" />
-      ) : (
-        <StopResults search={settled} onSelect={onSelect} />
-      )}
-      <Attribution />
     </Screen>
   );
 }
 
 function BusBoard({ stop, onBack }: { stop: BusStop; onBack: () => void }) {
   useBack(onBack);
-  const colours = usePalette();
   const api = useApi();
   const load = useCallback(
     (signal: AbortSignal) => api.busBoard(stop.stopId, signal),
@@ -318,18 +228,7 @@ function BusBoard({ stop, onBack }: { stop: BusStop; onBack: () => void }) {
                   ) : null}
                 </View>
                 <View style={{ flex: 1, gap: 3 }}>
-                  <View
-                    style={{
-                      alignSelf: "flex-start",
-                      backgroundColor: colours.busSoft,
-                      borderRadius: 4,
-                      paddingHorizontal: 6,
-                    }}
-                  >
-                    <Figures variant="small" tone="busDeep">
-                      {route}
-                    </Figures>
-                  </View>
+                  <BusRoute route={route} />
                   <Copy variant="label">
                     {bus.headsign ||
                       bus.routeLongName ||
@@ -357,7 +256,7 @@ function BusBoard({ stop, onBack }: { stop: BusStop; onBack: () => void }) {
           })}
         </Card>
       ) : null}
-      <Attribution />
+      <BusAttribution />
     </Screen>
   );
 }
@@ -365,6 +264,7 @@ function BusBoard({ stop, onBack }: { stop: BusStop; onBack: () => void }) {
 export default function Buses() {
   const [finding, setFinding] = useState(false);
   const [stop, setStop] = useState<BusStop | null>(null);
+  // keep the query when returning from a stop board
   const [search, setSearch] = useState("");
 
   if (stop) return <BusBoard stop={stop} onBack={() => setStop(null)} />;

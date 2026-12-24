@@ -60,72 +60,23 @@ pipeline {
         stage('Daemon') {
           steps {
             sh '''
-              set -eu
-              SHORT_COMMIT=$(git rev-parse --short=7 HEAD)
-              IMAGE="${DAEMON_IMAGE_REPO}:${SHORT_COMMIT}"
-              CACHE_DIR="${CACHE_ROOT}/irish-rail-prod-daemon"
-
-              rm -rf "${CACHE_DIR}-new"
-              mkdir -p "$CACHE_DIR"
-              docker buildx build --builder jenkins-cache --load \
-                --cache-from type=local,src="$CACHE_DIR" \
-                --cache-to type=local,dest="${CACHE_DIR}-new",mode=max \
-                --label app=irish-rail-nabber-daemon \
-                --label environment=prod \
-                --label git-commit="$(git rev-parse HEAD)" \
-                --label jenkins-build="$BUILD_TAG" \
-                -t "$IMAGE" .
-              rm -rf "$CACHE_DIR"
-              mv "${CACHE_DIR}-new" "$CACHE_DIR"
-              docker tag "$IMAGE" "${DAEMON_IMAGE_REPO}:latest"
+              scripts/build-image.sh daemon "$DAEMON_IMAGE_REPO" . "irish_rail_daemon irish_bus_daemon" \
+                . ':!dashboard' ':!mobile' ':!docs' ':!tools' ':!scripts' ':!.github' ':!*.md' \
+                ':!test_*.py' ':!Jenkinsfile' ':!api/src' ':!api/Cargo.toml' ':!api/Cargo.lock' ':!api/Dockerfile'
             '''
           }
         }
         stage('API') {
           steps {
             sh '''
-              set -eu
-              SHORT_COMMIT=$(git rev-parse --short=7 HEAD)
-              IMAGE="${API_IMAGE_REPO}:${SHORT_COMMIT}"
-              CACHE_DIR="${CACHE_ROOT}/irish-rail-prod-api"
-
-              rm -rf "${CACHE_DIR}-new"
-              mkdir -p "$CACHE_DIR"
-              docker buildx build --builder jenkins-cache --load \
-                --cache-from type=local,src="$CACHE_DIR" \
-                --cache-to type=local,dest="${CACHE_DIR}-new",mode=max \
-                --label app=irish-rail-nabber-api \
-                --label environment=prod \
-                --label git-commit="$(git rev-parse HEAD)" \
-                --label jenkins-build="$BUILD_TAG" \
-                -t "$IMAGE" ./api
-              rm -rf "$CACHE_DIR"
-              mv "${CACHE_DIR}-new" "$CACHE_DIR"
-              docker tag "$IMAGE" "${API_IMAGE_REPO}:latest"
+              scripts/build-image.sh api "$API_IMAGE_REPO" ./api irish_rail_api api
             '''
           }
         }
         stage('Dashboard') {
           steps {
             sh '''
-              set -eu
-              SHORT_COMMIT=$(git rev-parse --short=7 HEAD)
-              IMAGE="${DASHBOARD_IMAGE_REPO}:${SHORT_COMMIT}"
-              CACHE_DIR="${CACHE_ROOT}/irish-rail-prod-dashboard"
-
-              rm -rf "${CACHE_DIR}-new"
-              mkdir -p "$CACHE_DIR"
-              docker buildx build --builder jenkins-cache --load \
-                --cache-from type=local,src="$CACHE_DIR" \
-                --cache-to type=local,dest="${CACHE_DIR}-new",mode=max \
-                --label app=irish-rail-nabber-dashboard \
-                --label environment=prod \
-                --label git-commit="$(git rev-parse HEAD)" \
-                --label jenkins-build="$BUILD_TAG" \
-                -t "$IMAGE" ./dashboard
-              rm -rf "$CACHE_DIR"
-              mv "${CACHE_DIR}-new" "$CACHE_DIR"
-              docker tag "$IMAGE" "${DASHBOARD_IMAGE_REPO}:latest"
+              scripts/build-image.sh dashboard "$DASHBOARD_IMAGE_REPO" ./dashboard irish_rail_dashboard dashboard
             '''
           }
         }
@@ -133,6 +84,9 @@ pipeline {
     }
 
     stage('Candidate smoke') {
+      when {
+        expression { sh(returnStatus: true, script: 'ls .changed-*') == 0 }
+      }
       steps {
         sh '''
           set -eu
@@ -253,6 +207,9 @@ pipeline {
     }
 
     stage('Deploy with rollback') {
+      when {
+        expression { sh(returnStatus: true, script: 'ls .changed-*') == 0 }
+      }
       environment {
         DOCKER_HOST = "${env.DEPLOY_DOCKER_HOST}"
       }
@@ -357,7 +314,7 @@ pipeline {
             exit 1
           fi
 
-          if ! compose up -d --no-build --no-deps --force-recreate daemon bus-daemon api dashboard; then
+          if ! compose up -d --no-build --no-deps daemon bus-daemon api dashboard; then
             rollback
             exit 1
           fi

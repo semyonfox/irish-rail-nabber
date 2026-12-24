@@ -37,6 +37,61 @@ export const STATION_BOARD = `
   }
 `;
 
+const railTrip = (trouble: string) => `
+  query RailTrip($from: String!, $to: String!, $arriveBy: String) {
+    railTrip(from: $from, to: $to, arriveBy: $arriveBy) {
+      from { code name }
+      to { code name }
+      hasTimetable
+      timetableUpdatedAt
+      liveUpdatedAt
+      liveStale
+      trains {
+        trainCode
+        trainDate
+        origin
+        destination
+        state
+        tracked
+        scheduledDeparture
+        expectedDeparture
+        departureDelayMinutes
+        scheduledArrival
+        expectedArrival
+        arrivalDelayMinutes
+        lastLocation
+        lastSeenAt
+        arrivalRange {
+          earliest
+          likely
+          latest
+          runs
+        }
+        ${trouble}
+        arriveBy {
+          inTime
+          runs
+          basis
+        }
+        usual {
+          runs
+          since
+          dayKind
+          within5
+          late6to10
+          over10
+          medianDelayMinutes
+        }
+      }
+    }
+  }
+`;
+
+export const RAIL_TRIP = railTrip(
+  "trouble { fromName toName trains lostMinutes until }",
+);
+export const LEGACY_RAIL_TRIP = railTrip("");
+
 export const TRAIN_JOURNEY = `
   query TrainJourney($trainCode: String!, $trainDate: String) {
     trainJourney(trainCode: $trainCode, trainDate: $trainDate) {
@@ -57,6 +112,69 @@ export const TRAIN_JOURNEY = `
       endpoint
       lastSuccessAt
       stale
+    }
+  }
+`;
+
+const busTrip = (operatorFields: string) => `
+  query BusTrip($fromStopId: String!, $toStopId: String!) {
+    busTrip(fromStopId: $fromStopId, toStopId: $toStopId) {
+      from { stopId name }
+      to { stopId name }
+      hasTimetable
+      timetableUpdatedAt
+      liveUpdatedAt
+      liveStale
+      buses {
+        tripId
+        serviceDate
+        ${operatorFields}
+        routeShortName
+        headsign
+        origin
+        destination
+        state
+        scheduledDeparture
+        expectedDeparture
+        departureDelayMinutes
+        departureSource
+        scheduledArrival
+        expectedArrival
+        arrivalDelayMinutes
+        arrivalSource
+        lastSeenAt
+        tracked
+      }
+    }
+  }
+`;
+
+export const BUS_TRIP = busTrip("operatorName operatorHasLive");
+export const LEGACY_BUS_TRIP = busTrip("");
+
+export const BUS_TRIP_STOPS = `
+  query BusTripStops($tripId: String!, $serviceDate: String!, $to: String) {
+    busTripStops(tripId: $tripId, serviceDate: $serviceDate, to: $to) {
+      tripId
+      serviceDate
+      routeShortName
+      headsign
+      operatorName
+      operatorHasLive
+      state
+      lastSeenAt
+      liveStale
+      stops {
+        sequence
+        stopId
+        name
+        scheduled
+        expected
+        delayMinutes
+        source
+        skipped
+        changeMinutes
+      }
     }
   }
 `;

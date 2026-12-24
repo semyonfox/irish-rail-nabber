@@ -3,15 +3,22 @@ import { View } from "react-native";
 
 import { journeyCalls } from "./journey";
 import { useApi } from "./session";
-import { Card, Copy, Delay, Figures, Notice, Row, Skeleton } from "./ui";
+import { spokenDelay, StopList } from "./stop-list";
+import { Copy, Notice, Skeleton } from "./ui";
 import { useResource } from "./use-resource";
 
 export function TrainJourney({
   trainCode,
   trainDate,
+  cancelled = false,
+  from,
+  to,
 }: {
   trainCode: string;
   trainDate: string | null;
+  cancelled?: boolean;
+  from?: string;
+  to?: string;
 }) {
   const api = useApi();
   const load = useCallback(
@@ -21,12 +28,17 @@ export function TrainJourney({
   // the collector reads each train's stops once a minute
   const journey = useResource(load, { interval: 60_000 });
   const stops = journey.data?.stops ?? [];
-  const { calls, next } = journeyCalls(stops);
-  const arrived = next >= calls.length;
-  const current = calls[arrived ? calls.length - 1 : next];
+  const list = journeyCalls(stops, from, cancelled);
+  const current = list.calls[list.position];
+  const stale = !!journey.error || !!journey.data?.stale;
 
   return (
     <View style={{ gap: 12 }}>
+      {cancelled ? (
+        <Copy variant="section" tone="bad">
+          Cancelled
+        </Copy>
+      ) : null}
       {journey.error ? (
         <Notice
           title={
@@ -44,54 +56,36 @@ export function TrainJourney({
         </Notice>
       ) : null}
       {journey.kind === "loading" ? <Skeleton label="Loading stops" /> : null}
-      {journey.data && !current ? (
-        <Notice title="No stops yet" retry={journey.refresh}>
-          A train’s stops appear here shortly before it sets off.
+      {journey.data && !stops.length ? (
+        <Notice
+          title={cancelled ? "No stops available" : "No stops yet"}
+          retry={journey.refresh}
+        >
+          {cancelled
+            ? undefined
+            : "A train’s stops appear here shortly before it sets off."}
         </Notice>
       ) : null}
-      {current ? (
+      {stops.length ? (
         <>
           <Copy variant="section" accessibilityRole="header">
             {stops[0].trainOrigin && stops[0].trainDestination
               ? `${stops[0].trainOrigin} to ${stops[0].trainDestination}`
               : "Stops"}
           </Copy>
-          <Card>
-            <Row first>
-              <View style={{ flex: 1 }}>
-                <Copy variant="small" tone="secondary">
-                  {arrived
-                    ? "Arrived"
-                    : next === 0
-                      ? "Leaves from"
-                      : "Next stop"}
-                </Copy>
-                <Copy variant="label">{current.name}</Copy>
-              </View>
-              <Figures>{current.time ?? "–"}</Figures>
-              <Delay minutes={current.delay} />
-            </Row>
-          </Card>
-          <Card>
-            {calls.map((call, index) => {
-              const tone = index < next ? "muted" : "ink";
-              return (
-                <Row key={call.order} first={index === 0}>
-                  <Figures tone={tone} style={{ minWidth: 48 }}>
-                    {call.time ?? "–"}
-                  </Figures>
-                  <Copy
-                    variant={index === next ? "label" : "body"}
-                    tone={tone}
-                    style={{ flex: 1 }}
-                  >
-                    {call.name}
-                  </Copy>
-                  <Delay minutes={call.delay} />
-                </Row>
-              );
-            })}
-          </Card>
+          {!from && !stale && current ? (
+            <Copy variant="label" tone="brand">
+              {[
+                list.marker,
+                current.name,
+                current.time ?? current.scheduled,
+                current.delay !== null && spokenDelay(current.delay),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Copy>
+          ) : null}
+          <StopList {...list} from={from} to={to} stale={stale} />
         </>
       ) : null}
     </View>
