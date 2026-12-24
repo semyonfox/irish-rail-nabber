@@ -19,6 +19,12 @@ pub(super) struct ArriveBy {
     basis: ArriveByBasis,
 }
 
+impl ArriveBy {
+    pub(super) fn positive(&self) -> bool {
+        self.in_time * 4 >= self.runs * 3
+    }
+}
+
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
 enum ArriveByBasis {
     Usual,
@@ -212,5 +218,108 @@ mod tests {
             0
         );
         assert!(forecast.predict(scheduled, None).1.is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
+    async fn trouble_on_the_remaining_route_withholds_the_range_and_positive_promises() {
+        use super::super::{trouble, Journey, Timetable};
+        use crate::state::QueryCache;
+        use sqlx::postgres::PgPoolOptions;
+
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&std::env::var("TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("rail_trip/trouble_test.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let at = |s: &str| {
+            format!("2026-10-22T{s}+01:00")
+                .parse::<DateTime<Utc>>()
+                .unwrap()
+        };
+        for (train, time, found) in [
+            ("E208", "08:34:21", true),
+            ("E205", "07:48:15", false),
+            ("E212", "09:34:57", true),
+            ("E213", "09:44:03", false),
+            ("E213", "09:44:40", false),
+            ("E907", "08:37:35", false),
+            ("E207", "08:15:31", false),
+            ("E208", "08:21:22", true),
+            ("next", "08:34:21", true),
+            ("next", "08:24:59", false),
+        ] {
+            let now = at(time);
+            let departure = at("09:25:00");
+            let arrival = at("09:30:00");
+            let mut runs = Vec::new();
+            for in_time in [29, 30, 40] {
+                let mut run = Journey {
+                    timetable: Some(Timetable {
+                        trip_id: train.into(),
+                        train_code: train.into(),
+                        service_date: now.date_naive(),
+                        departure,
+                        arrival,
+                        origin: None,
+                        destination: None,
+                        cancelled: false,
+                    }),
+                    reports: vec![],
+                }
+                .merge(train.into(), now.date_naive(), at("06:00:00"))
+                .unwrap();
+                let changes = [vec![0; in_time], vec![60; 40 - in_time]].concat();
+                if train == "next" {
+                    run.train.arrive_by = usual_count(&changes, arrival, Some(arrival));
+                } else {
+                    run.train.state = TripTrainState::Departed;
+                    let forecast = Forecast {
+                        ordinal: 1,
+                        delay_s: 0,
+                        padding_s: 0,
+                        changes_s: changes,
+                        runs: 40,
+                    };
+                    let (range, count) = forecast.predict(arrival, Some(arrival));
+                    run.train.arrival_range = Some(range);
+                    run.train.arrive_by = count;
+                }
+                runs.push(run);
+            }
+            let target = if train == "E907" { "GCDK" } else { "LDWNE" };
+            trouble::check(&pool, &QueryCache::new(), &mut runs, &[target], now)
+                .await
+                .unwrap();
+            for (i, run) in runs.iter().enumerate() {
+                let t = &run.train;
+                assert_eq!(t.trouble.is_some(), found, "{train} {time}");
+                assert_eq!(t.arrive_by.is_some(), !found || i == 0, "{train} {time}");
+                assert_eq!(t.arrival_range.is_some(), train != "next" && !found);
+            }
+            if train == "E208" && time == "08:34:21" {
+                use async_graphql::{EmptyMutation, EmptySubscription, Schema};
+                let schema = Schema::new(runs.remove(1).train, EmptyMutation, EmptySubscription);
+                let result = schema
+                    .execute(
+                        "{ trouble { fromName toName trains lostMinutes until }
+                                arriveBy { inTime } arrivalRange { likely } }",
+                    )
+                    .await;
+                assert!(result.errors.is_empty(), "{:?}", result.errors);
+                assert_eq!(
+                    result.data.into_json().unwrap(),
+                    serde_json::json!({
+                        "trouble": {"fromName":"Grand Canal Dock","toName":"Lansdowne Road","trains":3,
+                                    "lostMinutes":13,"until":"2026-10-22T08:21:22Z"},
+                        "arriveBy": null, "arrivalRange": null
+                    })
+                );
+            }
+        }
     }
 }

@@ -273,6 +273,7 @@ query MyTrip($from: String!, $to: String!, $after: String, $limit: Int = 6, $arr
       lastLocation lastSeenAt
       arrivalRange { earliest likely latest runs }
       arriveBy { inTime runs basis }
+      trouble { fromName toName trains lostMinutes until }
       usual { runs since dayKind within5 late6to10 over10 medianDelayMinutes }
     }
   }
@@ -358,6 +359,26 @@ When the range is null, use Irish Rail's estimate if available. Stale live feeds
 suppress the range and the LIVE count. A USUAL count can still be available.
 Counts describe recorded journeys. They cannot account for missing observations
 or guarantee a connection.
+
+### Trouble ahead
+
+`trouble` names the first stretch before your stop where at least two different
+trains each lost five minutes more than usual in the past hour. We compare
+consecutive booked stops, so an express and a stopping train can differ.
+On selected single-track lines, two trains going the other way also count.
+The usual change in delay is the median of at least 20 automatic observations
+over the previous 28 days.
+
+`lostMinutes` is the median extra time lost, rounded down. The warning expires
+at `until` unless another report keeps it active. Before departure we check from
+the first station, only within an hour of leaving. The study covered running
+trains only.
+
+While there is trouble, `arrivalRange` is null, because the range held only 63%
+of the time in trouble. `arriveBy` is null if at least 75% of the runs would
+have met the deadline. Show the warning and Irish Rail's estimate. Lower counts
+and Irish Rail's times stay unchanged. A null `trouble` can mean missing
+history, stale feeds or no recent reports. It does not guarantee a clear route.
 
 ## Which trains a board shows
 
