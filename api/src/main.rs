@@ -30,13 +30,18 @@ const MAX_GRAPHQL_BODY_BYTES: usize = 128 * 1024;
 async fn graphql_handler(
     State(state): State<AppState>,
     Extension(auth_user): Extension<Option<AuthUser>>,
-    req: GraphQLRequest,
-) -> GraphQLResponse {
-    state
-        .schema
-        .execute(req.into_inner().data(auth_user))
-        .await
-        .into()
+    Extension(ip): Extension<rate_limit::AlertIp>,
+    req: Result<GraphQLRequest, async_graphql_axum::rejection::GraphQLRejection>,
+) -> Result<GraphQLResponse, StatusCode> {
+    let req = req.map_err(|_| StatusCode::BAD_REQUEST)?.into_inner();
+    let sensitive = req.query.contains("mutation") || req.query.contains("AlertDevice");
+    let mut response = state.schema.execute(req.data(auth_user).data(ip)).await;
+    if sensitive {
+        for error in &mut response.errors {
+            schema::redact_alert_error(error);
+        }
+    }
+    Ok(response.into())
 }
 
 async fn graphql_playground() -> impl IntoResponse {

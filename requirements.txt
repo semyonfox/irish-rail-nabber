@@ -5,3 +5,5 @@ python-dotenv==1.2.4
 networkx==3.6
 pyproj==3.7.2; python_version < "3.15"
 pyproj==3.8.0; python_version >= "3.15"
+pywebpush==2.5.0
+py-vapid==1.9.6
