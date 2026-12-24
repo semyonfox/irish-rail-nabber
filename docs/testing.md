@@ -13,6 +13,18 @@ docker exec irish_rail_db psql -U irish_data -d ireland_public \
 
 If `stations` is 0 the daemon failed its startup `getAllStationsXML` fetch. Most common cause: nftables blocking the docker bridge — see [scraper.md](scraper.md#nftables-blocks-docker-bridge).
 
+## A second copy on the same machine
+
+The local compose file uses fixed names and port 8001 unless told otherwise. Give each worktree its own name and port:
+
+```bash
+export STACK_NAME=mybranch COMPOSE_PROJECT_NAME=mybranch API_PORT=8101
+docker compose up -d db migrate api
+cd dashboard && vp dev   # proxies to API_PORT, and picks a free port itself
+```
+
+Leave the daemons and `cloudflared` out unless you need them. Each daemon polls the live feeds, and the tunnel is public.
+
 ## Data collection check
 
 ```sql

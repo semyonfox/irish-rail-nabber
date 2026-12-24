@@ -1,7 +1,7 @@
 services:
   db:
     image: timescale/timescaledb:2.25.2-pg18
-    container_name: irish_rail_db
+    container_name: ${STACK_NAME:-irish}_rail_db
     environment:
       - POSTGRES_USER=irish_data
       - POSTGRES_PASSWORD
@@ -19,7 +19,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: irish_rail_migrate
+    container_name: ${STACK_NAME:-irish}_rail_migrate
     command: ["/bin/true"]
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
@@ -33,7 +33,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: irish_rail_daemon
+    container_name: ${STACK_NAME:-irish}_rail_daemon
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
       SKIP_DB_MIGRATIONS: "1"
@@ -69,7 +69,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: irish_bus_daemon
+    container_name: ${STACK_NAME:-irish}_bus_daemon
     command: ["python", "bus_daemon.py"]
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
@@ -106,7 +106,7 @@ services:
     build:
       context: ./api
       dockerfile: Dockerfile
-    container_name: irish_rail_api
+    container_name: ${STACK_NAME:-irish}_rail_api
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
       CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY:-}
@@ -145,7 +145,7 @@ services:
       migrate:
         condition: service_completed_successfully
     ports:
-      - "127.0.0.1:8001:8000"
+      - "127.0.0.1:${API_PORT:-8001}:8000"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -159,14 +159,14 @@ services:
     build:
       context: ./dashboard
       dockerfile: Dockerfile
-    container_name: irish_rail_dashboard
+    container_name: ${STACK_NAME:-irish}_rail_dashboard
     depends_on:
       - api
     restart: unless-stopped
 
   cloudflared:
     image: cloudflare/cloudflared:latest
-    container_name: irish_rail_cloudflared
+    container_name: ${STACK_NAME:-irish}_rail_cloudflared
     command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
     depends_on:
       - dashboard
