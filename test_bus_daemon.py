@@ -21,6 +21,7 @@ from bus.gtfs_archive import (
     _select_static_feed,
 )
 from bus.identity import ARCHIVE_HASH_SQL
+from bus.rail_cancellations import cancelled_trips
 from bus.realtime import (
     parse_realtime_feed,
     parse_realtime_feed as _parse_trip_updates_feed,
@@ -123,6 +124,18 @@ class ParseGtfsTimeTests(unittest.TestCase):
 
 
 class ParseTripUpdatesTests(unittest.TestCase):
+    def test_withdrawn_rail_cancellation_leaves_the_next_snapshot(self):
+        def snapshot(relationship):
+            trip = {
+                "trip_id": "6141_4230", "start_date": "20261224",
+                "schedule_relationship": relationship,
+            }
+            feed = parse_realtime_feed({"entity": [{"trip_update": {"trip": trip}}]})
+            return cancelled_trips(feed.trip_freshness)
+
+        self.assertEqual(snapshot("CANCELED"), {(date(2026, 12, 24), "6141_4230")})
+        self.assertEqual(snapshot("SCHEDULED"), set())
+
     def setUp(self) -> None:
         self.camel_payload = {
             "header": {"gtfsRealtimeVersion": "2.0", "timestamp": "1789286400"},
