@@ -267,7 +267,7 @@ query MyTrip($from: String!, $to: String!, $after: String, $limit: Int = 6) {
     liveUpdatedAt
     liveStale
     trains {
-      trainCode trainDate origin destination state
+      trainCode trainDate origin destination state tracked
       scheduledDeparture expectedDeparture departureDelayMinutes
       scheduledArrival expectedArrival arrivalDelayMinutes
       lastLocation lastSeenAt
@@ -283,12 +283,22 @@ A delayed departure can still qualify on its live time. Unknown codes and two co
 for the same station give an error. Valid stations with no direct trains return an
 empty list. Results are cached for eight seconds.
 
-Instants are UTC. Display them in Europe/Dublin. `trainDate` is the service date,
-which can differ from the date after midnight. The public timetable sets the
-scheduled times. Each end uses its latest Irish Rail report, with an actual time
-taking precedence over an estimate. Without a live time the expected time and delay
-are null. Positive minutes mean late. States are `SCHEDULED`, `LIVE`, `DEPARTED`,
-`ARRIVED` and `CANCELLED`. An NTA cancellation takes precedence.
+Instants are UTC. Display them in Europe/Dublin. Show the date too, since the next
+train may be several days away. `trainDate` is the service date, which can differ
+from the calendar date after midnight.
+
+`scheduledDeparture` and `scheduledArrival` show the public timetable. Each end uses
+its latest Irish Rail report, with an actual time taking precedence over an estimate.
+Delay minutes use Irish Rail's working schedule for that stop when available and
+fall back to the public time. A train advertised for 08:00 and due to leave at its
+working time of 08:02 has zero reported delay. Positive minutes mean late. Without
+a live time the expected time and delay are null.
+
+`tracked` is true once Irish Rail records an actual arrival or departure anywhere
+on that train's journey for the service date, including timing points. Some trains
+only report estimates that match the schedule. When `tracked` is false and there
+is no reported delay, show “No delay reported”. States are `SCHEDULED`, `LIVE`,
+`DEPARTED`, `ARRIVED` and `CANCELLED`. An NTA cancellation takes precedence.
 
 If no timetable covers today, `hasTimetable` is false and only live trains with
 both calls are available. `liveUpdatedAt` is the most recent successful board or

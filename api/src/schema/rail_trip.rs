@@ -31,6 +31,7 @@ struct TripTrain {
     origin: Option<String>,
     destination: Option<String>,
     state: TripTrainState,
+    tracked: bool,
     scheduled_departure: String,
     expected_departure: Option<String>,
     departure_delay_minutes: Option<i32>,
@@ -152,8 +153,10 @@ impl Journey {
                 .filter(|r| r.departing == departing)
                 .find_map(|r| r.scheduled)
         };
-        let departure = timetable.map(|t| t.departure).or_else(|| scheduled(true))?;
-        let arrival = timetable.map(|t| t.arrival).or_else(|| scheduled(false))?;
+        let working_departure = scheduled(true);
+        let working_arrival = scheduled(false);
+        let departure = timetable.map(|t| t.departure).or(working_departure)?;
+        let arrival = timetable.map(|t| t.arrival).or(working_arrival)?;
         let order = |departing| {
             reports
                 .iter()
@@ -205,12 +208,15 @@ impl Journey {
                 .and_then(|t| t.destination.clone())
                 .or_else(|| reports.iter().find_map(|r| r.destination.clone())),
             state,
+            tracked: left || arrived,
             scheduled_departure: instant(departure),
             expected_departure: expected_departure.map(instant),
-            departure_delay_minutes: expected_departure.map(|at| minutes(at, departure)),
+            departure_delay_minutes: expected_departure
+                .map(|at| minutes(at, working_departure.unwrap_or(departure))),
             scheduled_arrival: instant(arrival),
             expected_arrival: expected_arrival.map(instant),
-            arrival_delay_minutes: expected_arrival.map(|at| minutes(at, arrival)),
+            arrival_delay_minutes: expected_arrival
+                .map(|at| minutes(at, working_arrival.unwrap_or(arrival))),
             last_location: reports.iter().find_map(|r| r.last_location.clone()),
             last_seen_at: latest.map(|r| instant(r.fetched_at.and_utc())),
             usual: None,
@@ -259,22 +265,37 @@ struct History {
     median: i32,
 }
 
-async fn add_history(pool: &PgPool, runs: &mut [Run], to: &[&str]) -> sqlx::Result<()> {
-    if runs.is_empty() {
+async fn add_run_details(
+    pool: &PgPool,
+    runs: &mut [Run],
+    to: &[&str],
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    let Some(first) = runs.iter().map(|r| r.day).min() else {
         return Ok(());
-    }
+    };
+    let codes: Vec<_> = runs.iter().map(|r| r.train.train_code.as_str()).collect();
+    let days: Vec<_> = runs.iter().map(|r| r.day).collect();
+    let start = first.and_time(chrono::NaiveTime::MIN) - Duration::days(1);
+    let tracked = sqlx::query_scalar::<_, i64>(include_str!("rail_trip/tracked.sql"))
+        .bind(&codes)
+        .bind(&days)
+        .bind(start)
+        .bind(now.naive_utc())
+        .persistent(false)
+        .fetch_all(pool)
+        .await?;
     let rows = sqlx::query_as::<_, History>(include_str!("rail_trip/usual.sql"))
-        .bind(
-            runs.iter()
-                .map(|r| r.train.train_code.as_str())
-                .collect::<Vec<_>>(),
-        )
-        .bind(runs.iter().map(|r| r.day).collect::<Vec<_>>())
+        .bind(&codes)
+        .bind(&days)
         .bind(runs.iter().map(|r| r.arrival).collect::<Vec<_>>())
         .bind(to)
         .persistent(false)
         .fetch_all(pool)
         .await?;
+    for ordinal in tracked {
+        runs[ordinal as usize - 1].train.tracked = true;
+    }
     for row in rows {
         let run = &mut runs[row.ordinal as usize - 1];
         run.train.usual = Some(UsualRun {
@@ -335,7 +356,7 @@ async fn load_trip(pool: &PgPool, cache: &QueryCache, key: TripKey) -> Result<Ar
         vec![]
     };
     let mut runs = merge_trains(timetable, reports, after, limit as usize);
-    add_history(pool, &mut runs, &to_codes).await?;
+    add_run_details(pool, &mut runs, &to_codes, now).await?;
     let status = rail_feed_status(pool, cache).await.unwrap_or_default();
     let feeds: Vec<_> = status
         .iter()
@@ -468,9 +489,29 @@ mod tests {
         let train = &runs[0].train;
         assert_eq!(train.state, TripTrainState::Departed);
         assert_eq!(train.scheduled_departure, instant(at(0)));
-        assert_eq!(train.departure_delay_minutes, Some(4));
+        assert!(train.tracked);
+        assert_eq!(train.departure_delay_minutes, Some(2));
         assert_eq!(train.arrival_delay_minutes, Some(10));
         assert_eq!(train.last_seen_at, Some(instant(at(7))));
+    }
+
+    #[test]
+    fn delay_uses_the_working_time_at_each_stop_when_available() {
+        let from = report(true, 0, Some(2));
+        let mut to = report(false, 0, Some(32));
+        to.scheduled = Some(at(31));
+        let runs = merge_trains(vec![schedule()], vec![from, to], at(-5), 6);
+        let train = &runs[0].train;
+        assert!(!train.tracked);
+        assert_eq!(train.scheduled_departure, instant(at(0)));
+        assert_eq!(train.scheduled_arrival, instant(at(29)));
+        assert_eq!(train.departure_delay_minutes, Some(0));
+        assert_eq!(train.arrival_delay_minutes, Some(1));
+
+        let mut from = report(true, 0, Some(2));
+        from.scheduled = None;
+        let runs = merge_trains(vec![schedule()], vec![from], at(-5), 6);
+        assert_eq!(runs[0].train.departure_delay_minutes, Some(2));
     }
 
     #[test]
