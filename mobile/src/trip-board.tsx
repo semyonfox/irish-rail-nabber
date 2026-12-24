@@ -79,6 +79,7 @@ function Stops({
         <BusJourney bus={service} from={from} to={to} />
       ) : (
         <TrainJourney
+          cancelled={service.state === "CANCELLED"}
           trainCode={service.trainCode}
           trainDate={service.trainDate}
           from={from}

@@ -43,7 +43,11 @@ function minutesUntil(hhmm: string, at: number) {
   return ((minutesOf(hhmm) - now + 1440 + 60) % 1440) - 60;
 }
 
-type Train = { trainCode: string; trainDate: string | null };
+type Train = {
+  trainCode: string;
+  trainDate: string | null;
+  cancelled: boolean;
+};
 
 function TrainScreen({ train, onBack }: { train: Train; onBack: () => void }) {
   useBack(onBack);
@@ -176,7 +180,13 @@ function RailBoard({
               <Row
                 key={event.trainCode}
                 first={index === 0}
-                onPress={() => setTrain(event)}
+                onPress={() =>
+                  setTrain({
+                    trainCode: event.trainCode,
+                    trainDate: event.trainDate,
+                    cancelled,
+                  })
+                }
               >
                 {/* the delay label already says how late, so the second line
                     is the countdown rather than the scheduled time */}
