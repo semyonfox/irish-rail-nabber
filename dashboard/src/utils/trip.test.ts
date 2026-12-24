@@ -1,7 +1,8 @@
 import { arrivalAdvice, arrivalWindow } from "./arriveBy";
 import { expect, test } from "vite-plus/test";
 import { busStatus } from "./tripBus";
-import type { TripBus, TripTrain } from "../graphql/trip";
+import { busStops, railStops, type Movement } from "./journeyStops";
+import type { BusTripStop, TripBus, TripTrain } from "../graphql/trip";
 import {
   arrivalDeadline,
   dayLabel,
@@ -284,4 +285,90 @@ test("an unreported timetable bus stays neutral even beyond the live window", ()
   expect(busStatus({ ...scheduled, operatorHasLive: false }, time - 3_600_000, true)?.label).toBe(
     "Timetable only",
   );
+});
+
+test("train changes use actual times across midnight and ignore changes under a minute", () => {
+  const origin: Movement = {
+    locationCode: "ATHLN",
+    locationFullName: "Athlone",
+    locationOrder: 1,
+    locationType: "O",
+    trainOrigin: "Athlone",
+    trainDestination: "Dublin",
+    scheduledArrival: "00:00:00",
+    scheduledDeparture: "23:55:00",
+    actualArrival: null,
+    actualDeparture: "00:00:40",
+    expectedArrival: null,
+    expectedDeparture: "23:57:00",
+    stopType: null,
+  };
+  const middle = {
+    ...origin,
+    locationCode: "CLARA",
+    locationFullName: "Clara",
+    locationOrder: 2,
+    locationType: "S",
+    scheduledArrival: "00:10:00",
+    actualArrival: "00:16:00",
+    actualDeparture: null,
+  };
+  const end = {
+    ...middle,
+    locationCode: "HSTON",
+    locationFullName: "Dublin",
+    locationOrder: 3,
+    locationType: "D",
+    scheduledArrival: "01:00:00",
+    scheduledDeparture: "00:00:00",
+    actualArrival: null,
+    expectedArrival: "01:04:00",
+  };
+  const rows = railStops([origin, middle, end]);
+  expect(rows[0]).toMatchObject({ label: "Left", time: "00:00", change: null });
+  expect(rows[1]).toMatchObject({ label: "Arrived", time: "00:16", change: null });
+  expect(rows[2]).toMatchObject({ label: "Expected", delay: 4, change: "−2 since Clara" });
+});
+
+test("bus changes refer to the previous report, skipping predictions carried forward and missed stops", () => {
+  const first: BusTripStop = {
+    stopId: "1",
+    name: "Eyre Square",
+    sequence: 1,
+    scheduled: "2026-07-14T16:00:00Z",
+    expected: "2026-07-14T16:03:00Z",
+    delayMinutes: 3,
+    source: "REPORTED",
+    changeMinutes: null,
+    skipped: false,
+  };
+  const stops: BusTripStop[] = [
+    first,
+    {
+      ...first,
+      stopId: "2",
+      sequence: 2,
+      name: "Cathedral",
+      source: "CARRIED_FORWARD",
+      expected: "2026-07-14T16:08:00Z",
+    },
+    { ...first, stopId: "3", sequence: 3, name: "Hospital", skipped: true },
+    {
+      ...first,
+      stopId: "4",
+      sequence: 4,
+      name: "University",
+      expected: "2026-07-14T16:12:00Z",
+      delayMinutes: 5,
+      changeMinutes: 2,
+    },
+  ];
+  const now = Date.parse("2026-07-14T16:05:00Z");
+  const journey = { ...bus, stops, liveStale: false };
+  const list = busStops(journey, now, false);
+  expect(list.next).toMatchObject({ name: "Cathedral", time: "17:08", change: null });
+  expect(list.stops[2]).toMatchObject({ skipped: true, time: null, delay: null, change: null });
+  expect(list.stops[3].change).toBe("+2 since Eyre Square");
+  expect(busStops(journey, now, true).next).toBeUndefined();
+  expect(busStops({ ...journey, state: "CANCELLED" }, now, false).stops[0].time).toBeNull();
 });

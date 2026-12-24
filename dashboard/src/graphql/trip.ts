@@ -145,3 +145,47 @@ export interface BusTrip {
   hasTimetable: boolean;
   buses: TripBus[];
 }
+
+export const BUS_TRIP_STOPS = gql`
+  query BusTripStops($tripId: String!, $serviceDate: String!) {
+    busTripStops(tripId: $tripId, serviceDate: $serviceDate) {
+      routeShortName
+      headsign
+      operatorName
+      operatorHasLive
+      state
+      liveStale
+      stops {
+        sequence
+        stopId
+        name
+        scheduled
+        expected
+        delayMinutes
+        source
+        skipped
+        changeMinutes
+      }
+    }
+  }
+`;
+
+export interface BusTripStop {
+  sequence: number;
+  stopId: string;
+  name: string;
+  scheduled: string;
+  expected: string | null;
+  delayMinutes: number | null;
+  source: BusTimeSource;
+  skipped: boolean;
+  changeMinutes: number | null;
+}
+
+export type BusTripStops = Pick<
+  TripBus,
+  "routeShortName" | "headsign" | "operatorName" | "operatorHasLive" | "state"
+> & {
+  liveStale: boolean;
+  stops: BusTripStop[];
+};

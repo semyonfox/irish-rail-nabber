@@ -154,3 +154,71 @@
 .bus-page .trip-times > div {
   align-self: start;
 }
+.trip-service {
+  position: relative;
+}
+.trip-open {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 5px;
+  color: var(--color-brand);
+  font-weight: 600;
+  cursor: pointer;
+}
+.bus-page .trip-open {
+  color: var(--color-bus-deep);
+}
+.trip-open::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  border-radius: 14px;
+}
+.trip-open:focus-visible::after {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+.trip-open:hover {
+  text-decoration: underline;
+}
+.trip-sheet {
+  width: min(460px, calc(100% - 24px));
+  height: min(800px, calc(var(--visual-viewport-height, 100dvh) - 24px));
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  border: 0;
+  border-radius: 22px;
+  padding: 0;
+  background: var(--color-card);
+  color: var(--color-ink);
+  overflow: hidden;
+}
+.trip-sheet::backdrop {
+  background: rgb(0 0 0 / 48%);
+}
+.trip-sheet .sheet {
+  position: static;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+}
+.trip-sheet .sheet-head {
+  max-height: 48%;
+  overflow: auto;
+  flex: none;
+}
+.trip-sheet .sheet-title {
+  font-size: 28px;
+}
+.trip-sheet .sheet-body {
+  padding: 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.trip-sheet .icon-btn {
+  width: 44px;
+  height: 44px;
+  flex: none;
+}

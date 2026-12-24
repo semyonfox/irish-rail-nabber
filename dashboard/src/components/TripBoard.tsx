@@ -1,3 +1,6 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import BusTripDetail from "./BusTripDetail";
+import TrainDetail from "./TrainDetail";
 import { arrivalAdvice, arrivalWindow, days } from "../utils/arriveBy";
 import { busStatus, scheduledOnly } from "../utils/tripBus";
 import type { BusTrip, TripBus, RailTrip, TripTrain } from "../graphql/trip";
@@ -96,7 +99,7 @@ function Train({
   const advice = headline || section === "later" ? arrivalAdvice(train, deadline, stale) : null;
   const Heading = headline || section === "cancelled" ? "h2" : "h3";
   return (
-    <article className={headline ? "trip-service headline" : "trip-service"}>
+    <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Heading className="eyebrow">
           {headline ? `Next train · ${nextDepartureLabel(leaves, now, stale)}` : train.trainCode}
@@ -153,7 +156,7 @@ function Train({
       {!usual && section !== "later" && !(headline && deadline) && (
         <p className="text-muted">Too few recorded arrivals to compare.</p>
       )}
-    </article>
+    </>
   );
 }
 
@@ -175,7 +178,7 @@ function Bus({
   const status = busStatus(bus, now, stale);
   const Heading = headline || section === "cancelled" ? "h2" : "h3";
   return (
-    <article className={headline ? "trip-service headline" : "trip-service"}>
+    <>
       <Heading className="flex items-center gap-2 font-semibold">
         <span className="bus-route-chip shrink-0">{bus.routeShortName?.trim() || "Bus"}</span>
         {bus.headsign?.trim() || bus.destination?.trim() || "Destination unavailable"}
@@ -209,7 +212,53 @@ function Bus({
       {headline && !scheduled && bus.lastSeenAt && (
         <p className="text-muted">Last report {reportAge(bus.lastSeenAt, now)}</p>
       )}
-    </article>
+    </>
+  );
+}
+
+function StopSheet({
+  service,
+  trip,
+  now,
+  stale,
+  onClose,
+}: {
+  service: TripBus | TripTrain;
+  trip: RailTrip | BusTrip;
+  now: number;
+  stale: boolean;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  const route = { from: trip.from.code, to: trip.to.code };
+  return (
+    <dialog
+      ref={ref}
+      className="trip-sheet"
+      aria-label="Journey stops"
+      onCancel={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      {"tripId" in service ? (
+        <BusTripDetail bus={service} trip={route} now={now} stale={stale} onClose={onClose} />
+      ) : (
+        <TrainDetail
+          trainCode={service.trainCode}
+          trainDate={service.trainDate}
+          trip={route}
+          stale={stale}
+          cancelled={service.state === "CANCELLED"}
+          onClose={onClose}
+        />
+      )}
+    </dialog>
   );
 }
 
@@ -224,6 +273,7 @@ export default function TripBoard({
   now: number;
   deadline?: string;
 }) {
+  const [selected, setSelected] = useState<TripBus | TripTrain>();
   const { liveUpdatedAt, liveStale } = trip;
   const bus = "buses" in trip;
   const unavailable = !bus && !trip.hasTimetable;
@@ -233,29 +283,58 @@ export default function TripBoard({
   const lastLikely = later.findLast(
     (train) => "trainCode" in train && arrivalAdvice(train, deadline, stale)?.veryLikely,
   );
-  const row = (service: TripBus | TripTrain, section: Section) =>
-    "tripId" in service ? (
-      <Bus
-        key={`${service.tripId}-${service.serviceDate}`}
-        bus={service}
-        section={section}
-        stale={stale}
-        now={now}
-      />
-    ) : (
-      <Train
-        key={`${service.trainCode}-${service.trainDate}`}
-        train={service}
-        now={now}
-        stale={stale}
-        section={section}
-        deadline={deadline}
-        lastLikely={service === lastLikely}
-      />
+  const row = (service: TripBus | TripTrain, section: Section) => {
+    const isBus = "tripId" in service;
+    const id = isBus
+      ? `${service.tripId}-${service.serviceDate}`
+      : `${service.trainCode}-${service.trainDate}`;
+    const name = isBus
+      ? `bus ${service.routeShortName ?? ""} to ${service.headsign || service.destination || trip.to.name}`
+      : `train ${service.trainCode}`;
+    return (
+      <article
+        key={id}
+        className={section === "headline" ? "trip-service headline" : "trip-service"}
+      >
+        {isBus ? (
+          <Bus bus={service} section={section} stale={stale} now={now} />
+        ) : (
+          <Train
+            train={service}
+            now={now}
+            stale={stale}
+            section={section}
+            deadline={deadline}
+            lastLikely={service === lastLikely}
+          />
+        )}
+        <button
+          type="button"
+          className="trip-open"
+          aria-haspopup="dialog"
+          aria-label={`View stops for the ${tripTime(service.scheduledDeparture)} ${name}`}
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            setSelected(service);
+          }}
+        >
+          View stops <Icon name="arrow" className="size-4" />
+        </button>
+      </article>
     );
+  };
 
   return (
     <>
+      {selected && (
+        <StopSheet
+          service={selected}
+          trip={trip}
+          now={now}
+          stale={stale}
+          onClose={() => setSelected(undefined)}
+        />
+      )}
       {(stale || unavailable) && (
         <div className="tone-block p-4 text-sm" data-tone="warn" role="status">
           {stale && (
