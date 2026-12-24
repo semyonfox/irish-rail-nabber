@@ -1,9 +1,12 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { View } from "react-native";
 
-import { dublinTime, type TripTrain } from "./api";
+import { dublinTime, type TripBus, type TripTrain } from "./api";
 import { arrivalText, assessment, deadlineFor } from "./arrive-by";
 import { ArriveByField } from "./arrive-by-field";
+import { BusAttribution, BusRoute } from "./bus-stops";
+import { busArrival, busDeparture, busStatus, orderBuses } from "./bus-trip";
+import type { DelayStatus } from "./delay";
 import type { Trip } from "./saved-trips";
 import { useApi } from "./session";
 import { TrainJourney } from "./train-journey";
@@ -48,6 +51,44 @@ function Stops({ train, onBack }: { train: TripTrain; onBack: () => void }) {
       </View>
       <TrainJourney trainCode={train.trainCode} trainDate={train.trainDate} />
     </Screen>
+  );
+}
+
+function DepartureTime({
+  time,
+  headline,
+  cancelled,
+  label,
+  tone,
+}: DelayStatus & {
+  time: string;
+  headline: boolean;
+  cancelled: boolean;
+}) {
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        columnGap: 12,
+        rowGap: 4,
+      }}
+    >
+      <Figures
+        style={[
+          headline
+            ? { fontSize: 36, lineHeight: 43 }
+            : { fontSize: 22, lineHeight: 28 },
+          cancelled && { textDecorationLine: "line-through" },
+        ]}
+      >
+        {time}
+      </Figures>
+      <Copy variant={headline ? "section" : "label"} tone={tone}>
+        {label}
+      </Copy>
+    </View>
   );
 }
 
@@ -131,29 +172,13 @@ function TrainRow({
             {day}
           </Copy>
         ) : null}
-        <View
-          style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            alignItems: "center",
-            columnGap: 12,
-            rowGap: 4,
-          }}
-        >
-          <Figures
-            style={[
-              headline
-                ? { fontSize: 36, lineHeight: 43 }
-                : { fontSize: 22, lineHeight: 28 },
-              cancelled && { textDecorationLine: "line-through" },
-            ]}
-          >
-            {time}
-          </Figures>
-          <Copy variant={headline ? "section" : "label"} tone={tone}>
-            {label}
-          </Copy>
-        </View>
+        <DepartureTime
+          time={time}
+          headline={headline}
+          cancelled={cancelled}
+          label={label}
+          tone={tone}
+        />
         <View style={{ gap: 2 }}>
           <Copy variant="small" tone="secondary">
             {details}
@@ -195,6 +220,76 @@ function TrainRow({
   );
 }
 
+function BusRow({
+  bus,
+  first,
+  headline,
+  now,
+  stale,
+}: {
+  bus: TripBus;
+  first: boolean;
+  headline: boolean;
+  now: number;
+  stale: boolean;
+}) {
+  const route = bus.routeShortName || "Bus";
+  const destination = bus.headsign || bus.destination;
+  const leaving = busDeparture(bus, now);
+  const time = tripTime(leaving, now);
+  const { label, tone } = busStatus(bus, now, stale);
+  const arrival = busArrival(bus, now, stale);
+  const details = [
+    leaving !== bus.scheduledDeparture &&
+      `Scheduled ${tripTime(bus.scheduledDeparture, now)}`,
+    `Last report ${tripTime(bus.lastSeenAt, now)}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <Row first={first}>
+      <View
+        style={{
+          flex: 1,
+          gap: headline ? 8 : 4,
+          paddingVertical: headline ? 6 : 2,
+        }}
+        accessible
+        accessibilityLabel={[
+          route,
+          destination,
+          `Departure ${time}`,
+          label,
+          arrival,
+          details,
+        ]
+          .filter(Boolean)
+          .join(", ")}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <BusRoute route={route} />
+          {destination ? (
+            <Copy variant={headline ? "section" : "label"} style={{ flex: 1 }}>
+              {destination}
+            </Copy>
+          ) : null}
+        </View>
+        <DepartureTime
+          time={time}
+          headline={headline}
+          cancelled={bus.state === "CANCELLED"}
+          label={label}
+          tone={tone}
+        />
+        {arrival ? <Copy variant="label">{arrival}</Copy> : null}
+        <Copy variant="small" tone="secondary">
+          {details}
+        </Copy>
+      </View>
+    </Row>
+  );
+}
+
 export function TripBoard({
   trip,
   direction,
@@ -210,21 +305,28 @@ export function TripBoard({
 }) {
   const [selected, setSelected] = useState<TripTrain>();
   const api = useApi();
-  const from = trip.from.stationCode;
-  const to = trip.to.stationCode;
+  const bus = trip.mode === "bus";
+  const from = bus ? trip.from.stopId : trip.from.stationCode;
+  const to = bus ? trip.to.stopId : trip.to.stationCode;
   const now = useNow();
-  const deadline = deadlineFor(trip.arriveBy, now);
+  const deadline = bus ? null : deadlineFor(trip.arriveBy, now);
   const load = useCallback(
-    (signal: AbortSignal) => api.railTrip(from, to, deadline, signal),
-    [api, from, to, deadline],
+    async (signal: AbortSignal) =>
+      bus
+        ? api.busTrip(from, to, signal)
+        : api.railTrip(from, to, deadline, signal),
+    [api, bus, from, to, deadline],
   );
-  const board = useResource(load, { interval: 45_000 });
+  const board = useResource(load, { interval: bus ? 60_000 : 45_000 });
   const data = board.data;
   if (selected)
     return <Stops train={selected} onBack={() => setSelected(undefined)} />;
 
+  const buses =
+    data && "buses" in data ? orderBuses(data.buses, now) : undefined;
+  const rail = data && "trains" in data ? data : undefined;
   const { headline, later, earlier, next, noMoreToday } = orderTrains(
-    data?.trains ?? [],
+    rail?.trains ?? [],
     now,
   );
 
@@ -233,7 +335,7 @@ export function TripBoard({
     (train) =>
       assessment(train, deadline, stale)?.label === "Very likely in time",
   );
-  const finished = data?.hasTimetable && noMoreToday;
+  const finished = rail?.hasTimetable && noMoreToday;
   const cancelled = !next || headline.length > 1;
   const title = finished
     ? "No more trains today"
@@ -241,28 +343,39 @@ export function TripBoard({
       ? "Next departure"
       : "Next train";
 
-  function group(title: string, trains: TripTrain[]) {
-    if (!trains.length) return null;
+  function group(title: string, rows: TripTrain[] | TripBus[]) {
+    if (!rows.length) return null;
     return (
       <View style={{ gap: 8 }}>
         <Copy variant="section" accessibilityRole="header">
           {title}
         </Copy>
         <Card>
-          {trains.map((train, index) => (
-            <TrainRow
-              key={`${train.trainCode}:${train.trainDate}`}
-              train={train}
-              headline={train === next}
-              later={trains === later}
-              stale={stale}
-              deadline={trains === earlier ? null : deadline}
-              lastLikely={train === lastLikely}
-              now={now}
-              first={index === 0}
-              onPress={() => setSelected(train)}
-            />
-          ))}
+          {rows.map((row, index) =>
+            "tripId" in row ? (
+              <BusRow
+                key={`${row.tripId}:${row.serviceDate}`}
+                bus={row}
+                first={index === 0}
+                headline={row === buses?.next}
+                now={now}
+                stale={stale}
+              />
+            ) : (
+              <TrainRow
+                key={`${row.trainCode}:${row.trainDate}`}
+                train={row}
+                headline={row === next}
+                later={rows === later}
+                stale={stale}
+                deadline={rows === earlier ? null : deadline}
+                lastLikely={row === lastLikely}
+                now={now}
+                first={index === 0}
+                onPress={() => setSelected(row)}
+              />
+            ),
+          )}
         </Card>
       </View>
     );
@@ -276,14 +389,16 @@ export function TripBoard({
     >
       <View style={{ gap: 10 }}>
         {direction}
-        <ArriveByField
-          key={from}
-          time={trip.arriveBy}
-          deadline={deadline}
-          now={now}
-          saving={saving}
-          onTime={onTime}
-        />
+        {!bus ? (
+          <ArriveByField
+            key={from}
+            time={trip.arriveBy}
+            deadline={deadline}
+            now={now}
+            saving={saving}
+            onTime={onTime}
+          />
+        ) : null}
       </View>
       {board.error ? (
         <Notice
@@ -296,7 +411,9 @@ export function TripBoard({
           {board.error}
         </Notice>
       ) : null}
-      {board.kind === "loading" ? <Skeleton label="Loading trains" /> : null}
+      {board.kind === "loading" ? (
+        <Skeleton label={bus ? "Loading buses" : "Loading trains"} />
+      ) : null}
       {data?.liveStale ? (
         <Notice title="Live times may be out of date">
           {data.liveUpdatedAt
@@ -304,33 +421,57 @@ export function TripBoard({
             : "No live update received yet."}
         </Notice>
       ) : null}
-      {data && !data.hasTimetable ? (
-        <Notice title="Timetable unavailable">
-          {data.trains.length
-            ? "Only trains with live reports are shown."
-            : "No live trains reported for this trip."}
-        </Notice>
-      ) : null}
-      {data?.hasTimetable && !data.trains.length ? (
-        <Notice title="No direct trains">
-          No direct services found between these stations.
-        </Notice>
-      ) : null}
-      {finished && cancelled ? <Copy variant="label">{title}</Copy> : null}
-      {group(
-        !next
-          ? "Cancelled trains"
-          : cancelled
-            ? "Cancelled service and next train"
-            : title,
-        headline,
+      {bus ? (
+        <>
+          {buses && !buses.headline.length ? (
+            <Notice title="No live buses found on this trip right now">
+              This list only covers buses the NTA is reporting.
+            </Notice>
+          ) : null}
+          {buses &&
+            group(
+              !buses.next
+                ? "Cancelled buses"
+                : buses.headline.length > 1
+                  ? "Cancelled service and next bus"
+                  : "Next bus",
+              buses.headline,
+            )}
+          {children}
+          {buses && group("Later buses", buses.later)}
+          <BusAttribution />
+        </>
+      ) : (
+        <>
+          {rail && !rail.hasTimetable ? (
+            <Notice title="Timetable unavailable">
+              {rail.trains.length
+                ? "Only trains with live reports are shown."
+                : "No live trains reported for this trip."}
+            </Notice>
+          ) : null}
+          {rail?.hasTimetable && !rail.trains.length ? (
+            <Notice title="No direct trains">
+              No direct services found between these stations.
+            </Notice>
+          ) : null}
+          {finished && cancelled ? <Copy variant="label">{title}</Copy> : null}
+          {group(
+            !next
+              ? "Cancelled trains"
+              : cancelled
+                ? "Cancelled service and next train"
+                : title,
+            headline,
+          )}
+          {children}
+          {group("Later trains", later)}
+          {group("Earlier trains", earlier)}
+          <Copy variant="small" tone="secondary">
+            Timetable: National Transport Authority, CC BY 4.0
+          </Copy>
+        </>
       )}
-      {children}
-      {group("Later trains", later)}
-      {group("Earlier trains", earlier)}
-      <Copy variant="small" tone="secondary">
-        Timetable: National Transport Authority, CC BY 4.0
-      </Copy>
     </Screen>
   );
 }

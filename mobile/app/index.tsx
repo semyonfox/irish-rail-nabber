@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 
+import type { BusStop } from "../src/api";
+import { BusStopSearch, stopLabel } from "../src/bus-stops";
 import type { SavedStation } from "../src/saved-stations";
 import {
   loadSavedTrips,
@@ -29,34 +31,47 @@ function Back({ onBack }: { onBack: () => void }) {
   return <Button label="Back" onPress={onBack} />;
 }
 
+function endpoints(trip: Trip) {
+  return trip.mode === "bus"
+    ? [stopLabel(trip.from), stopLabel(trip.to)]
+    : [trip.from.stationDesc, trip.to.stationDesc];
+}
+
+type Picking =
+  { mode: "rail"; from?: SavedStation } | { mode: "bus"; from?: BusStop };
+
 function Picker({
+  initialMode,
   saved,
   onPick,
   onBack,
 }: {
+  initialMode?: Trip["mode"];
   saved: Trip[];
   onPick: (trip: Trip) => void;
   onBack?: () => void;
 }) {
-  const list = useStations();
-  const [from, setFrom] = useState<SavedStation>();
+  const [pick, setPick] = useState<Picking>({ mode: initialMode ?? "rail" });
   const [search, setSearch] = useState("");
-  const back = from
-    ? () => {
-        setFrom(undefined);
-        setSearch("");
-      }
-    : onBack;
+  const bus = pick.mode === "bus";
+  const list = useStations(!bus);
+  const from = bus ? pick.from && stopLabel(pick.from) : pick.from?.stationDesc;
+  function start(mode: Picking["mode"]) {
+    setPick({ mode });
+    setSearch("");
+  }
+  const back = from ? () => start(pick.mode) : onBack;
+  const field = { label: from ? "To" : "From", search, setSearch };
   return (
     <Screen
-      key={from?.stationCode ?? "start"}
+      key={from ?? "start"}
       title="My trip"
-      refresh={list.refresh}
-      refreshing={list.refreshing}
+      refresh={bus ? undefined : list.refresh}
+      refreshing={!bus && list.refreshing}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <Copy variant="section" accessibilityRole="header" style={{ flex: 1 }}>
-          {from ? `From ${from.stationDesc}` : "Where are you travelling from?"}
+          {from ? `From ${from}` : "Where are you travelling from?"}
         </Copy>
         {back ? <Back onBack={back} /> : null}
       </View>
@@ -73,27 +88,46 @@ function Picker({
                 onPress={() => onPick(trip)}
               >
                 <Copy variant="label" style={{ flex: 1 }}>
-                  {trip.from.stationDesc} to {trip.to.stationDesc}
+                  {trip.mode === "bus" ? "Bus · " : ""}
+                  {endpoints(trip).join(" to ")}
                 </Copy>
               </Row>
             ))}
           </Card>
         </View>
       ) : null}
-      <StationSearch
-        label={from ? "To" : "From"}
-        list={list}
-        exclude={from?.stationCode}
-        search={search}
-        setSearch={setSearch}
-        onSelect={(station) => {
-          if (from) onPick({ from, to: station });
-          else {
-            setFrom(station);
-            setSearch("");
-          }
-        }}
-      />
+      {!from ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Button label="Train" selected={!bus} onPress={() => start("rail")} />
+          <Button label="Bus" selected={bus} onPress={() => start("bus")} />
+        </View>
+      ) : null}
+      {bus ? (
+        <BusStopSearch
+          {...field}
+          exclude={pick.from?.stopId}
+          onSelect={(stop) => {
+            if (pick.from) onPick({ mode: "bus", from: pick.from, to: stop });
+            else {
+              setPick({ mode: "bus", from: stop });
+              setSearch("");
+            }
+          }}
+        />
+      ) : (
+        <StationSearch
+          {...field}
+          list={list}
+          exclude={pick.from?.stationCode}
+          onSelect={(station) => {
+            if (pick.from) onPick({ from: pick.from, to: station });
+            else {
+              setPick({ mode: "rail", from: station });
+              setSearch("");
+            }
+          }}
+        />
+      )}
     </Screen>
   );
 }
@@ -104,15 +138,17 @@ function Direction({
   saving,
 }: {
   trip: Trip;
-  onSwap: () => void;
+  onSwap?: () => void;
   saving: boolean;
 }) {
   const colours = usePalette();
+  const names = endpoints(trip);
+  const colour = trip.mode === "bus" ? colours.busDeep : colours.brand;
   const dot = {
     width: 10,
     height: 10,
     borderRadius: 5,
-    borderColor: colours.brand,
+    borderColor: colour,
     borderWidth: 2,
   };
   return (
@@ -120,11 +156,11 @@ function Direction({
       <View
         style={{ flex: 1, gap: 8 }}
         accessible
-        accessibilityLabel={`From ${trip.from.stationDesc} to ${trip.to.stationDesc}`}
+        accessibilityLabel={`From ${names.join(" to ")}`}
       >
-        {[trip.from, trip.to].map((station, index) => (
+        {names.map((name, index) => (
           <View
-            key={station.stationCode}
+            key={index}
             style={{ flexDirection: "row", gap: 10, alignItems: "flex-start" }}
           >
             {index === 0 ? (
@@ -135,7 +171,7 @@ function Direction({
                   width: 2,
                   top: 13,
                   bottom: -21,
-                  backgroundColor: colours.brand,
+                  backgroundColor: colour,
                 }}
               />
             ) : null}
@@ -144,23 +180,33 @@ function Direction({
                 dot,
                 {
                   marginTop: 8,
-                  backgroundColor: index === 0 ? colours.paper : colours.brand,
+                  backgroundColor: index === 0 ? colours.paper : colour,
                 },
               ]}
             />
             <Copy variant="section" style={{ flex: 1 }}>
-              {station.stationDesc}
+              {name}
             </Copy>
           </View>
         ))}
       </View>
-      <Button
-        label="Swap stations"
-        icon="swap"
-        disabled={saving}
-        onPress={onSwap}
-      />
+      {onSwap ? (
+        <Button
+          label="Swap stations"
+          icon="swap"
+          disabled={saving}
+          onPress={onSwap}
+        />
+      ) : null}
     </View>
+  );
+}
+
+function isReturn(original: Trip, current: Trip) {
+  return (
+    original.mode !== "bus" &&
+    current.mode !== "bus" &&
+    original.from.stationCode !== current.from.stationCode
   );
 }
 
@@ -178,7 +224,8 @@ export default function MyTrip() {
       const returning = returnDirection(Date.now());
       const initial = trips.map((original) => ({
         original,
-        current: returning ? reverse(original) : original,
+        current:
+          returning && original.mode !== "bus" ? reverse(original) : original,
       }));
       setActive(initial[0]?.current);
       setSaved(initial);
@@ -197,7 +244,7 @@ export default function MyTrip() {
       (item) => tripKey(item.original) === tripKey(route),
     )?.original;
     const trip =
-      original && original.from.stationCode !== route.from.stationCode
+      original && original.mode !== "bus" && isReturn(original, route)
         ? reverse(original)
         : (original ?? route);
     setError(false);
@@ -215,6 +262,7 @@ export default function MyTrip() {
   if (!active || picking)
     return (
       <Picker
+        initialMode={active?.mode}
         saved={saved.map(({ current }) => current)}
         onPick={select}
         onBack={active ? () => setPicking(false) : undefined}
@@ -223,8 +271,7 @@ export default function MyTrip() {
 
   const key = tripKey(active);
   const entry = saved.find(({ original }) => tripKey(original) === key);
-  const reversed =
-    entry && entry.original.from.stationCode !== active.from.stationCode;
+  const reversed = entry && isReturn(entry.original, active);
 
   async function save(next: SavedTrip[], updated?: Trip) {
     setSaving(true);
@@ -246,6 +293,7 @@ export default function MyTrip() {
       trip={active}
       saving={saving}
       onTime={(arriveBy) => {
+        if (active.mode === "bus") return;
         const current = { ...active, arriveBy };
         if (!entry) {
           setActive(current);
@@ -262,15 +310,25 @@ export default function MyTrip() {
           <Direction
             trip={active}
             saving={saving}
-            onSwap={() => select(reverse(active))}
+            onSwap={
+              active.mode === "bus" ? undefined : () => select(reverse(active))
+            }
           />
-          <Copy variant="small" tone={entry ? "brand" : "secondary"}>
-            {entry
-              ? reversed
-                ? "Return direction"
-                : "Saved direction"
-              : "Save this trip to see the return journey from 13:00."}
-          </Copy>
+          {active.mode === "bus" ? (
+            !entry && (
+              <Copy variant="small" tone="secondary">
+                Save each direction separately.
+              </Copy>
+            )
+          ) : (
+            <Copy variant="small" tone={entry ? "brand" : "secondary"}>
+              {entry
+                ? reversed
+                  ? "Return direction"
+                  : "Saved direction"
+                : "Save this trip to see the return journey from 13:00."}
+            </Copy>
+          )}
         </View>
       }
     >

@@ -133,6 +133,40 @@ const busStop = z.object({
   longitude: longitude.nullable(),
 });
 
+const busTimeSource = z.enum(["REPORTED", "CARRIED_FORWARD", "NONE"]);
+const tripBus = z.object({
+  tripId: z.string(),
+  serviceDate: z.iso.date(),
+  routeShortName: text,
+  headsign: text,
+  origin: text,
+  destination: text,
+  state: z.enum(["LIVE", "CANCELLED"]),
+  scheduledDeparture: instant,
+  expectedDeparture: instant.nullable(),
+  departureDelayMinutes: z.int().nullable(),
+  departureSource: busTimeSource,
+  scheduledArrival: instant,
+  expectedArrival: instant.nullable(),
+  arrivalDelayMinutes: z.int().nullable(),
+  arrivalSource: busTimeSource,
+  lastSeenAt: instant,
+  tracked: z.boolean(),
+});
+
+const tripStop = z.object({ stopId: z.string(), name: z.string() });
+const busTrip = z.object({
+  from: tripStop,
+  to: tripStop,
+  buses: z.array(tripBus),
+  hasTimetable: z.boolean(),
+  timetableUpdatedAt: instant.nullable(),
+  liveUpdatedAt: instant.nullable(),
+  liveStale: z.boolean(),
+});
+
+export type TripBus = z.infer<typeof tripBus>;
+
 const busVehicle = z.object({
   entityId: text,
   vehicleId: text,
@@ -384,6 +418,14 @@ export function createApi(getToken: TokenGetter) {
         lastSuccess: status.vehiclesLastSuccessAt,
         receivedAt: Date.now(),
       };
+    },
+    async busTrip(fromStopId: string, toStopId: string, signal: AbortSignal) {
+      const field = await query(
+        queries.BUS_TRIP,
+        { fromStopId, toStopId },
+        signal,
+      );
+      return decode(busTrip, field("busTrip"));
     },
     async busStops(search: string, signal: AbortSignal) {
       const field = await query(

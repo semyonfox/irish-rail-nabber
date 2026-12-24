@@ -5,9 +5,9 @@ import { useApi } from "./session";
 import { Card, Copy, Field, Figures, Notice, Row, Skeleton } from "./ui";
 import { useResource } from "./use-resource";
 
-export function useStations() {
+export function useStations(enabled = true) {
   const { stations } = useApi();
-  return useResource(stations, { maxAge: 1_800_000 });
+  return useResource(stations, { enabled, maxAge: 1_800_000 });
 }
 
 export function StationSearch({

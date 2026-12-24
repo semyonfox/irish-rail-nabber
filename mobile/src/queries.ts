@@ -110,6 +110,38 @@ export const TRAIN_JOURNEY = `
   }
 `;
 
+export const BUS_TRIP = `
+  query BusTrip($fromStopId: String!, $toStopId: String!) {
+    busTrip(fromStopId: $fromStopId, toStopId: $toStopId) {
+      from { stopId name }
+      to { stopId name }
+      hasTimetable
+      timetableUpdatedAt
+      liveUpdatedAt
+      liveStale
+      buses {
+        tripId
+        serviceDate
+        routeShortName
+        headsign
+        origin
+        destination
+        state
+        scheduledDeparture
+        expectedDeparture
+        departureDelayMinutes
+        departureSource
+        scheduledArrival
+        expectedArrival
+        arrivalDelayMinutes
+        arrivalSource
+        lastSeenAt
+        tracked
+      }
+    }
+  }
+`;
+
 export const BUS_STOPS = `
   query BusStops($search: String, $limit: Int) {
     busStops(search: $search, limit: $limit) {
