@@ -1,5 +1,5 @@
 use async_graphql::{Context, Error, Object, Result};
-use chrono::{Duration, NaiveDate};
+use chrono::{Duration, NaiveDate, NaiveDateTime};
 use sqlx::PgPool;
 
 use super::bounds::{clamp_i32, TRAIN_HISTORY_HOURS};
@@ -68,6 +68,7 @@ impl TrainQuery {
             })
             .transpose()?;
 
+        let batch = latest_trains_at(pool, Duration::minutes(2)).await?;
         let rows = sqlx::query_as::<_, TrainMovementRow>(
             "SELECT DISTINCT ON (location_order)
                 train_code, train_date, location_code, location_full_name,
@@ -85,8 +86,7 @@ impl TrainQuery {
                         FROM train_snapshots snapshot
                         WHERE snapshot.train_code = $1
                             AND snapshot.train_date IS NOT NULL
-                            AND snapshot.fetched_at > $3
-                        ORDER BY snapshot.fetched_at DESC
+                            AND snapshot.fetched_at = $3
                         LIMIT 1
                     ),
                     (NOW() AT TIME ZONE 'Europe/Dublin')::date
@@ -99,7 +99,7 @@ impl TrainQuery {
         )
         .bind(&train_code)
         .bind(date)
-        .bind(rail_cutoff(Duration::minutes(2)))
+        .bind(batch)
         .persistent(false)
         .fetch_all(pool)
         .await?;
@@ -233,13 +233,45 @@ pub(crate) async fn fetch_live_trains(
     pool: &PgPool,
     train_type: Option<&str>,
 ) -> sqlx::Result<Vec<TrainPositionRow>> {
-    let cutoff = rail_cutoff(Duration::minutes(2));
+    let Some(batch) = latest_trains_at(pool, Duration::minutes(2)).await? else {
+        return Ok(Vec::new());
+    };
     let query = match train_type {
-        Some(train_type) => sqlx::query_as(live_trains_sql!("fetched_at > $2 AND train_type = $1"))
+        Some(train_type) => sqlx::query_as(live_trains_sql!("fetched_at = $2 AND train_type = $1"))
             .bind(train_type)
-            .bind(cutoff),
-        None => sqlx::query_as(live_trains_sql!("fetched_at > $1")).bind(cutoff),
+            .bind(batch),
+        None => sqlx::query_as(live_trains_sql!("fetched_at = $1")).bind(batch),
     };
 
     query.persistent(false).fetch_all(pool).await
+}
+
+/// When the current list of trains was stored. The collector stores the whole
+/// list when any train moves and nothing while they all stand still, so a list
+/// of any age is current as long as a poll within `max_poll_age` still saw trains.
+pub(crate) async fn latest_trains_at(
+    pool: &PgPool,
+    max_poll_age: Duration,
+) -> sqlx::Result<Option<NaiveDateTime>> {
+    sqlx::query_scalar(
+        "SELECT batch.fetched_at
+         FROM (
+            SELECT fetched_at FROM train_snapshots
+            WHERE fetched_at > $1
+            ORDER BY fetched_at DESC LIMIT 1
+         ) batch
+         LEFT JOIN LATERAL (
+            SELECT record_count, fetched_at FROM fetch_history
+            WHERE endpoint = 'getCurrentTrainsXML' AND status = 'success'
+            ORDER BY fetched_at DESC LIMIT 1
+         ) poll ON TRUE
+         WHERE batch.fetched_at > $2
+            OR (poll.record_count > 0 AND poll.fetched_at > $3)",
+    )
+    .bind(rail_cutoff(Duration::days(1)))
+    .bind(rail_cutoff(Duration::minutes(2)))
+    .bind(rail_cutoff(max_poll_age))
+    .persistent(false)
+    .fetch_optional(pool)
+    .await
 }

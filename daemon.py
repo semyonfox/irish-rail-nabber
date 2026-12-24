@@ -363,8 +363,13 @@ class IrishRailDaemon:
 
             if content_hash == self.prev_trains_hash:
                 duration = elapsed_ms(start)
+                # the API reads this count to tell trains standing still from
+                # a feed with no trains, neither of which stores a snapshot
                 await self.record_fetch(
-                    "getCurrentTrainsXML", 0, "success", duration_ms=duration
+                    "getCurrentTrainsXML",
+                    len(parsed_trains),
+                    "success",
+                    duration_ms=duration,
                 )
                 return
 

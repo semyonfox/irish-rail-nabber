@@ -119,7 +119,7 @@ Irish Rail copies the previous departure as the arrival at Ashtown, Pelletstown 
 
 ### Audit
 
-`fetch_history` gets one row per poll with the endpoint, status (`success`, `skipped` or `failed`), rows stored, duration and error. Feed health reads it.
+`fetch_history` gets one row per poll with the endpoint, status (`success`, `skipped` or `failed`), rows stored, duration and error. Feed health reads it. When no train has moved, a `getCurrentTrainsXML` row holds the number of trains listed instead, so the API can keep showing trains that are standing still and still drop them once the feed is empty.
 
 ### Compression and retention
 
