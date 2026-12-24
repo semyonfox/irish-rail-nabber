@@ -83,7 +83,13 @@ const tripTrain = z.object({
   trainDate: z.iso.date(),
   origin: text,
   destination: text,
-  state: z.enum(["SCHEDULED", "LIVE", "DEPARTED", "ARRIVED", "CANCELLED"]),
+  state: z
+    .string()
+    .pipe(
+      z
+        .enum(["SCHEDULED", "LIVE", "DEPARTED", "ARRIVED", "CANCELLED"])
+        .catch("SCHEDULED"),
+    ),
   tracked: z.boolean(),
   scheduledDeparture: instant,
   expectedDeparture: instant.nullable(),
@@ -134,6 +140,9 @@ const busStop = z.object({
 });
 
 const busTimeSource = z.enum(["REPORTED", "CARRIED_FORWARD", "NONE"]);
+const busState = z
+  .string()
+  .pipe(z.enum(["LIVE", "CANCELLED", "SCHEDULED", "UNKNOWN"]).catch("UNKNOWN"));
 const tripBus = z.object({
   tripId: z.string(),
   serviceDate: z.iso.date(),
@@ -141,7 +150,9 @@ const tripBus = z.object({
   headsign: text,
   origin: text,
   destination: text,
-  state: z.enum(["LIVE", "CANCELLED"]),
+  operatorName: text.optional(),
+  operatorHasLive: z.boolean().optional(),
+  state: busState,
   scheduledDeparture: instant,
   expectedDeparture: instant.nullable(),
   departureDelayMinutes: z.int().nullable(),
@@ -150,7 +161,7 @@ const tripBus = z.object({
   expectedArrival: instant.nullable(),
   arrivalDelayMinutes: z.int().nullable(),
   arrivalSource: busTimeSource,
-  lastSeenAt: instant,
+  lastSeenAt: instant.nullable(),
   tracked: z.boolean(),
 });
 
@@ -319,6 +330,7 @@ const envelope = z.object({
   errors: z
     .array(
       z.object({
+        message: z.string().optional(),
         path: z.array(z.union([z.string(), z.number()])).optional(),
       }),
     )
@@ -327,11 +339,12 @@ const envelope = z.object({
 
 export function createApi(getToken: TokenGetter) {
   const limits: Limits = { anonymous: { until: 0 }, signedIn: { until: 0 } };
+  let legacyBusTrip = false;
   async function query(
     document: string,
     variables: Record<string, string | number | null>,
     signal: AbortSignal,
-  ) {
+  ): Promise<(field: string) => unknown> {
     const response = await request(
       "/graphql",
       getToken,
@@ -343,6 +356,17 @@ export function createApi(getToken: TokenGetter) {
       }),
     );
     const parsed = decode(envelope, response);
+    const missingOperator =
+      document === queries.BUS_TRIP &&
+      parsed.errors?.some(({ message }) =>
+        /(?:unknown field|cannot query field) ["']operator(?:Name|HasLive)["']/i.test(
+          message ?? "",
+        ),
+      );
+    if (missingOperator) {
+      legacyBusTrip = true;
+      return query(queries.LEGACY_BUS_TRIP, variables, signal);
+    }
     return (field: string) => {
       if (
         parsed.errors?.some(({ path }) => path == null || path[0] === field)
@@ -421,7 +445,7 @@ export function createApi(getToken: TokenGetter) {
     },
     async busTrip(fromStopId: string, toStopId: string, signal: AbortSignal) {
       const field = await query(
-        queries.BUS_TRIP,
+        legacyBusTrip ? queries.LEGACY_BUS_TRIP : queries.BUS_TRIP,
         { fromStopId, toStopId },
         signal,
       );

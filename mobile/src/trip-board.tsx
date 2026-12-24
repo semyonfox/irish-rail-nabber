@@ -5,7 +5,13 @@ import { dublinTime, type TripBus, type TripTrain } from "./api";
 import { arrivalText, assessment, deadlineFor } from "./arrive-by";
 import { ArriveByField } from "./arrive-by-field";
 import { BusAttribution, BusRoute } from "./bus-stops";
-import { busArrival, busDeparture, busStatus, orderBuses } from "./bus-trip";
+import {
+  busArrival,
+  busDeparture,
+  busStatus,
+  operatorInfo,
+  orderBuses,
+} from "./bus-trip";
 import type { DelayStatus } from "./delay";
 import type { Trip } from "./saved-trips";
 import { useApi } from "./session";
@@ -242,7 +248,8 @@ function BusRow({
   const details = [
     leaving !== bus.scheduledDeparture &&
       `Scheduled ${tripTime(bus.scheduledDeparture, now)}`,
-    `Last report ${tripTime(bus.lastSeenAt, now)}`,
+    bus.lastSeenAt && `Last report ${tripTime(bus.lastSeenAt, now)}`,
+    operatorInfo(bus),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -282,9 +289,11 @@ function BusRow({
           tone={tone}
         />
         {arrival ? <Copy variant="label">{arrival}</Copy> : null}
-        <Copy variant="small" tone="secondary">
-          {details}
-        </Copy>
+        {details ? (
+          <Copy variant="small" tone="secondary">
+            {details}
+          </Copy>
+        ) : null}
       </View>
     </Row>
   );
@@ -424,9 +433,15 @@ export function TripBoard({
       {bus ? (
         <>
           {buses && !buses.headline.length ? (
-            <Notice title="No live buses found on this trip right now">
-              This list only covers buses the NTA is reporting.
-            </Notice>
+            data?.hasTimetable ? (
+              <Notice title="No direct buses found">
+                No direct services found between these stops.
+              </Notice>
+            ) : (
+              <Notice title="No live buses found on this trip right now">
+                This list only covers buses the NTA is reporting.
+              </Notice>
+            )
           ) : null}
           {buses &&
             group(

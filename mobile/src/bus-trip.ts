@@ -3,7 +3,10 @@ import { delayStatus, type DelayStatus } from "./delay";
 import { dayLabel, tripTime } from "./trip";
 
 function scheduledOnly(bus: TripBus, now: number) {
-  return Date.parse(bus.scheduledDeparture) - now > 45 * 60_000;
+  return (
+    bus.state !== "LIVE" ||
+    Date.parse(bus.scheduledDeparture) - now > 45 * 60_000
+  );
 }
 
 function hasDeparture(bus: TripBus) {
@@ -16,11 +19,7 @@ function hasDeparture(bus: TripBus) {
 }
 
 export function busDeparture(bus: TripBus, now: number) {
-  if (
-    bus.state === "CANCELLED" ||
-    scheduledOnly(bus, now) ||
-    !hasDeparture(bus)
-  )
+  if (scheduledOnly(bus, now) || !hasDeparture(bus))
     return bus.scheduledDeparture;
   return bus.expectedDeparture ?? bus.scheduledDeparture;
 }
@@ -31,6 +30,10 @@ export function busStatus(
   stale: boolean,
 ): DelayStatus {
   if (bus.state === "CANCELLED") return { label: "Cancelled", tone: "bad" };
+  if (bus.state === "SCHEDULED")
+    return { label: "Timetable only", tone: "secondary" };
+  if (bus.state === "UNKNOWN")
+    return { label: "Live status unavailable", tone: "secondary" };
   if (scheduledOnly(bus, now)) return { label: "Scheduled", tone: "secondary" };
   const delay = bus.departureDelayMinutes;
   if (!hasDeparture(bus) || delay === null)
@@ -41,6 +44,14 @@ export function busStatus(
   const source =
     bus.departureSource === "CARRIED_FORWARD" ? " from an earlier stop" : "";
   return { label: (stale ? "Last report: " : "") + label + source, tone };
+}
+
+export function operatorInfo(
+  bus: Pick<TripBus, "operatorName" | "operatorHasLive" | "state">,
+) {
+  if (bus.state === "SCHEDULED" && bus.operatorHasLive === false)
+    return `${bus.operatorName || "This operator"} doesn't share live times`;
+  return bus.operatorName;
 }
 
 export function busArrival(bus: TripBus, now: number, stale: boolean) {

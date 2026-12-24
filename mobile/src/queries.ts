@@ -110,7 +110,7 @@ export const TRAIN_JOURNEY = `
   }
 `;
 
-export const BUS_TRIP = `
+const busTrip = (operatorFields: string) => `
   query BusTrip($fromStopId: String!, $toStopId: String!) {
     busTrip(fromStopId: $fromStopId, toStopId: $toStopId) {
       from { stopId name }
@@ -122,6 +122,7 @@ export const BUS_TRIP = `
       buses {
         tripId
         serviceDate
+        ${operatorFields}
         routeShortName
         headsign
         origin
@@ -141,6 +142,9 @@ export const BUS_TRIP = `
     }
   }
 `;
+
+export const BUS_TRIP = busTrip("operatorName operatorHasLive");
+export const LEGACY_BUS_TRIP = busTrip("");
 
 export const BUS_STOPS = `
   query BusStops($search: String, $limit: Int) {
