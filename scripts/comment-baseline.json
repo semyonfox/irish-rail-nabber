@@ -52,6 +52,7 @@
   "dashboard/src/components/BusVehicleMap.tsx": 10,
   "dashboard/src/components/HistoryCharts.tsx": 1,
   "dashboard/src/components/Layout.tsx": 4,
+  "dashboard/src/components/TrainDetail.tsx": 2,
   "dashboard/src/components/TrainMap.tsx": 1,
   "dashboard/src/components/transitMap.ts": 2,
   "dashboard/src/graphql/GraphqlProvider.tsx": 2,

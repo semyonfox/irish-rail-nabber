@@ -10,6 +10,7 @@ interface Movement {
   locationCode: string | null;
   locationFullName: string | null;
   locationOrder: number;
+  locationType: string | null;
   trainOrigin: string | null;
   trainDestination: string | null;
   scheduledArrival: string | null;
@@ -38,34 +39,42 @@ function timeToMinutes(time: string | null | undefined) {
   return hours * 60 + minutes;
 }
 
+// the feed fills the arrival at an origin and the departure at a destination
+// with 00:00, so only the other side of those two calls is real
+function stopCall(stop: Movement) {
+  const arrival = {
+    kind: "Arr",
+    scheduled: stop.scheduledArrival,
+    actual: stop.actualArrival,
+    expected: stop.expectedArrival,
+  };
+  const departure = {
+    kind: "Dep",
+    scheduled: stop.scheduledDeparture,
+    actual: stop.actualDeparture,
+    expected: stop.expectedDeparture,
+  };
+  if (stop.locationType === "O") return departure;
+  if (stop.locationType === "D") return arrival;
+  if (arrival.actual) return arrival;
+  if (departure.actual) return departure;
+  return arrival.scheduled || arrival.expected ? arrival : departure;
+}
+
+function stopTime(stop: Movement) {
+  const call = stopCall(stop);
+  return call.actual || call.expected;
+}
+
 function stopDelay(stop: Movement) {
-  const scheduled = stop.scheduledArrival || stop.scheduledDeparture;
-  const observed =
-    stop.actualArrival || stop.actualDeparture || stop.expectedArrival || stop.expectedDeparture;
-  const scheduledMinutes = timeToMinutes(scheduled);
-  const observedMinutes = timeToMinutes(observed);
+  const scheduledMinutes = timeToMinutes(stopCall(stop).scheduled);
+  const observedMinutes = timeToMinutes(stopTime(stop));
   if (scheduledMinutes == null || observedMinutes == null) return null;
 
   let diff = observedMinutes - scheduledMinutes;
   if (diff < -720) diff += 1440;
   if (diff > 720) diff -= 1440;
   return diff;
-}
-
-function stopTime(stop: Movement) {
-  return (
-    stop.actualArrival || stop.actualDeparture || stop.expectedArrival || stop.expectedDeparture
-  );
-}
-
-function scheduledTime(stop: Movement) {
-  return stop.scheduledArrival || stop.scheduledDeparture;
-}
-
-function stopKind(stop: Movement) {
-  if (stop.scheduledDeparture || stop.expectedDeparture || stop.actualDeparture) return "Dep";
-  if (stop.scheduledArrival || stop.expectedArrival || stop.actualArrival) return "Arr";
-  return "Stop";
 }
 
 export default function TrainDetail({ trainCode, trainDate, onClose }: Props) {
@@ -180,8 +189,8 @@ export default function TrainDetail({ trainCode, trainDate, onClose }: Props) {
                         {stop.locationFullName || stop.locationCode}
                       </div>
                       <div className="code mt-0.5">
-                        {stopKind(stop)} {formatTime(stopTime(stop))} · sched{" "}
-                        {formatTime(scheduledTime(stop))}
+                        {stopCall(stop).kind} {formatTime(stopTime(stop))} · sched{" "}
+                        {formatTime(stopCall(stop).scheduled)}
                         {stop.stopType ? ` · ${stop.stopType}` : ""}
                       </div>
                     </div>
