@@ -1,7 +1,7 @@
 services:
   db:
     image: timescale/timescaledb:2.25.2-pg18
-    container_name: ${STACK_NAME:-irish}_rail_db
+    container_name: irish_rail_db
     environment:
       - POSTGRES_USER=irish_data
       - POSTGRES_PASSWORD
@@ -15,15 +15,13 @@ services:
       retries: 5
 
   migrate:
-    image: ${STACK_NAME:-irish}-rail-nabber-daemon:latest
+    image: irish-rail-nabber-daemon:latest
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: ${STACK_NAME:-irish}_rail_migrate
+    container_name: irish_rail_migrate
     command: ["/bin/true"]
     environment:
-      # a named copy must only ever write to its own database
-      OWN_DB_ONLY: ${STACK_NAME:-}
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
     depends_on:
       db:
@@ -31,11 +29,11 @@ services:
     restart: "no"
 
   daemon:
-    image: ${STACK_NAME:-irish}-rail-nabber-daemon:latest
+    image: irish-rail-nabber-daemon:latest
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: ${STACK_NAME:-irish}_rail_daemon
+    container_name: irish_rail_daemon
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
       SKIP_DB_MIGRATIONS: "1"
@@ -67,11 +65,11 @@ services:
         max-file: "3"
 
   bus-daemon:
-    image: ${STACK_NAME:-irish}-rail-nabber-daemon:latest
+    image: irish-rail-nabber-daemon:latest
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: ${STACK_NAME:-irish}_bus_daemon
+    container_name: irish_bus_daemon
     command: ["python", "bus_daemon.py"]
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
@@ -104,11 +102,11 @@ services:
         max-file: "3"
 
   api:
-    image: ${STACK_NAME:-irish}-rail-nabber-api:latest
+    image: irish-rail-nabber-api:latest
     build:
       context: ./api
       dockerfile: Dockerfile
-    container_name: ${STACK_NAME:-irish}_rail_api
+    container_name: irish_rail_api
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
       CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY:-}
@@ -147,7 +145,7 @@ services:
       migrate:
         condition: service_completed_successfully
     ports:
-      - "127.0.0.1:${API_PORT:-8001}:8000"
+      - "127.0.0.1:8001:8000"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -157,21 +155,19 @@ services:
       start_period: 30s
 
   dashboard:
-    image: ${STACK_NAME:-irish}-rail-nabber-dashboard:latest
+    image: irish-rail-nabber-dashboard:latest
     build:
       context: ./dashboard
       dockerfile: Dockerfile
-    container_name: ${STACK_NAME:-irish}_rail_dashboard
+    container_name: irish_rail_dashboard
     depends_on:
       - api
     restart: unless-stopped
 
   cloudflared:
     image: cloudflare/cloudflared:latest
-    container_name: ${STACK_NAME:-irish}_rail_cloudflared
-    # a named copy with a copied .env would join the live tunnel and take real
-    # visitors, so the prefix spoils the token there
-    command: tunnel --no-autoupdate run --token ${STACK_NAME:+refused-in-a-copy-}${CLOUDFLARE_TUNNEL_TOKEN}
+    container_name: irish_rail_cloudflared
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
     depends_on:
       - dashboard
     restart: unless-stopped

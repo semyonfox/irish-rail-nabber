@@ -1,0 +1,41 @@
+# runs a second copy beside other checkouts, see docs/testing.md. it is a
+# separate file because compose can't fall back to its default project name.
+# everything below follows the project name, so a copy never shares containers,
+# images or volumes with another project
+name: ${STACK_NAME:?set STACK_NAME to a name for this copy}
+
+services:
+  db:
+    container_name: ${COMPOSE_PROJECT_NAME}_rail_db
+
+  migrate:
+    image: ${COMPOSE_PROJECT_NAME}-rail-nabber-daemon:latest
+    container_name: ${COMPOSE_PROJECT_NAME}_rail_migrate
+    environment:
+      # the entrypoint then refuses any database but this copy's own
+      OWN_DB_ONLY: ${COMPOSE_PROJECT_NAME}
+
+  daemon:
+    image: ${COMPOSE_PROJECT_NAME}-rail-nabber-daemon:latest
+    container_name: ${COMPOSE_PROJECT_NAME}_rail_daemon
+
+  bus-daemon:
+    image: ${COMPOSE_PROJECT_NAME}-rail-nabber-daemon:latest
+    container_name: ${COMPOSE_PROJECT_NAME}_bus_daemon
+
+  api:
+    image: ${COMPOSE_PROJECT_NAME}-rail-nabber-api:latest
+    container_name: ${COMPOSE_PROJECT_NAME}_rail_api
+    ports: !override
+      - "127.0.0.1:${API_PORT:?set API_PORT to a free port}:8000"
+
+  dashboard:
+    image: ${COMPOSE_PROJECT_NAME}-rail-nabber-dashboard:latest
+    container_name: ${COMPOSE_PROJECT_NAME}_rail_dashboard
+
+  # a copied .env holds the live tunnel's token, and joining that tunnel would
+  # take real visitors
+  cloudflared:
+    container_name: ${COMPOSE_PROJECT_NAME}_rail_cloudflared
+    profiles: [never-in-a-copy]
+    command: !override ["tunnel", "--no-autoupdate", "run", "--token", "refused-in-a-copy"]

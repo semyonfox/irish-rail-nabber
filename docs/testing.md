@@ -15,15 +15,16 @@ If `stations` is 0 the daemon failed its startup `getAllStationsXML` fetch. Most
 
 ## A second copy on the same machine
 
-The local compose file uses fixed names and port 8001 unless told otherwise. Give each worktree its own name and port:
+The local compose file uses fixed names and port 8001. To run another checkout beside it, add `docker-compose.copy.yml` and pick a name and a port:
 
 ```bash
-export STACK_NAME=mybranch COMPOSE_PROJECT_NAME=mybranch API_PORT=8101
-docker compose up -d db migrate api
+export COMPOSE_FILE=docker-compose.yml:docker-compose.copy.yml
+export STACK_NAME=mybranch API_PORT=8101
+docker compose up -d --build db migrate api
 cd dashboard && vp dev   # proxies to API_PORT, and picks a free port itself
 ```
 
-A named copy builds its own images and has its own database volume. It refuses to start when `DATABASE_URL` points anywhere but its own `db` service, and its tunnel never connects, so a copied `.env` can't reach production. Leave the daemons out unless you need them, because each one polls the live feeds.
+`STACK_NAME` becomes the compose project name, so the copy gets its own containers, images and database volume. The copy refuses to start when `DATABASE_URL` points anywhere but its own `db` service, and leaves the tunnel out, so a copied `.env` can't reach production. Don't set `COMPOSE_PROJECT_NAME` as well, because it wins over `STACK_NAME`. Leave the daemons out unless you need them, because each one polls the live feeds.
 
 ## Data collection check
 
