@@ -146,6 +146,33 @@ const busTrip = (operatorFields: string) => `
 export const BUS_TRIP = busTrip("operatorName operatorHasLive");
 export const LEGACY_BUS_TRIP = busTrip("");
 
+export const BUS_TRIP_STOPS = `
+  query BusTripStops($tripId: String!, $serviceDate: String!) {
+    busTripStops(tripId: $tripId, serviceDate: $serviceDate) {
+      tripId
+      serviceDate
+      routeShortName
+      headsign
+      operatorName
+      operatorHasLive
+      state
+      lastSeenAt
+      liveStale
+      stops {
+        sequence
+        stopId
+        name
+        scheduled
+        expected
+        delayMinutes
+        source
+        skipped
+        changeMinutes
+      }
+    }
+  }
+`;
+
 export const BUS_STOPS = `
   query BusStops($search: String, $limit: Int) {
     busStops(search: $search, limit: $limit) {

@@ -178,6 +178,36 @@ const busTrip = z.object({
 
 export type TripBus = z.infer<typeof tripBus>;
 
+const busTripStop = z.object({
+  sequence: z.int(),
+  stopId: z.string(),
+  name: z.string(),
+  scheduled: instant,
+  expected: instant.nullable(),
+  delayMinutes: z.int().nullable(),
+  source: busTimeSource,
+  skipped: z.boolean(),
+  changeMinutes: z.int().nullable(),
+});
+
+const busTripStops = tripBus
+  .pick({
+    tripId: true,
+    serviceDate: true,
+    routeShortName: true,
+    headsign: true,
+    state: true,
+    lastSeenAt: true,
+  })
+  .extend({
+    operatorName: text,
+    operatorHasLive: z.boolean(),
+    liveStale: z.boolean(),
+    stops: z.array(busTripStop),
+  });
+
+export type BusTripStops = z.infer<typeof busTripStops>;
+
 const busVehicle = z.object({
   entityId: text,
   vehicleId: text,
@@ -340,6 +370,7 @@ const envelope = z.object({
 export function createApi(getToken: TokenGetter) {
   const limits: Limits = { anonymous: { until: 0 }, signedIn: { until: 0 } };
   let legacyBusTrip = false;
+  let stopsUnsupported = false;
   async function query(
     document: string,
     variables: Record<string, string | number | null>,
@@ -356,14 +387,20 @@ export function createApi(getToken: TokenGetter) {
       }),
     );
     const parsed = decode(envelope, response);
-    const missingOperator =
-      document === queries.BUS_TRIP &&
-      parsed.errors?.some(({ message }) =>
-        /(?:unknown field|cannot query field) ["']operator(?:Name|HasLive)["']/i.test(
-          message ?? "",
-        ),
+    const missing = (name: string) =>
+      parsed.errors?.some(
+        ({ message }) =>
+          /(?:unknown field|cannot query field) ["'](\w+)["']/i.exec(
+            message ?? "",
+          )?.[1] === name,
       );
-    if (missingOperator) {
+    if (document === queries.BUS_TRIP_STOPS && missing("busTripStops")) {
+      stopsUnsupported = true;
+    }
+    if (
+      document === queries.BUS_TRIP &&
+      (missing("operatorName") || missing("operatorHasLive"))
+    ) {
       legacyBusTrip = true;
       return query(queries.LEGACY_BUS_TRIP, variables, signal);
     }
@@ -450,6 +487,20 @@ export function createApi(getToken: TokenGetter) {
         signal,
       );
       return decode(busTrip, field("busTrip"));
+    },
+    async busTripStops(
+      tripId: string,
+      serviceDate: string,
+      signal: AbortSignal,
+    ) {
+      if (stopsUnsupported) return undefined;
+      const field = await query(
+        queries.BUS_TRIP_STOPS,
+        { tripId, serviceDate },
+        signal,
+      );
+      if (stopsUnsupported) return undefined;
+      return decode(busTripStops.nullable(), field("busTripStops"));
     },
     async busStops(search: string, signal: AbortSignal) {
       const field = await query(

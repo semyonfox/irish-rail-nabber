@@ -4,6 +4,7 @@ import { View } from "react-native";
 import { dublinTime, type TripBus, type TripTrain } from "./api";
 import { arrivalText, assessment, deadlineFor } from "./arrive-by";
 import { ArriveByField } from "./arrive-by-field";
+import { BusJourney } from "./bus-journey";
 import { BusAttribution, BusRoute } from "./bus-stops";
 import {
   busArrival,
@@ -15,6 +16,7 @@ import {
 import type { DelayStatus } from "./delay";
 import type { Trip } from "./saved-trips";
 import { useApi } from "./session";
+import { spokenStatus } from "./stop-list";
 import { TrainJourney } from "./train-journey";
 import {
   dayLabel,
@@ -38,7 +40,18 @@ import {
 } from "./ui";
 import { useResource } from "./use-resource";
 
-function Stops({ train, onBack }: { train: TripTrain; onBack: () => void }) {
+function Stops({
+  service,
+  from,
+  to,
+  onBack,
+}: {
+  service: TripTrain | TripBus;
+  from: string;
+  to: string;
+  onBack: () => void;
+}) {
+  const bus = "tripId" in service;
   useBack(onBack);
   return (
     <Screen title="My trip">
@@ -51,11 +64,27 @@ function Stops({ train, onBack }: { train: TripTrain; onBack: () => void }) {
         }}
       >
         <Copy variant="section" accessibilityRole="header">
-          Train {train.trainCode}
+          {bus
+            ? [
+                service.routeShortName || "Bus",
+                service.headsign || service.destination,
+              ]
+                .filter(Boolean)
+                .join(" ")
+            : `Train ${service.trainCode}`}
         </Copy>
         <Button label="Back to trip" onPress={onBack} />
       </View>
-      <TrainJourney trainCode={train.trainCode} trainDate={train.trainDate} />
+      {bus ? (
+        <BusJourney bus={service} from={from} to={to} />
+      ) : (
+        <TrainJourney
+          trainCode={service.trainCode}
+          trainDate={service.trainDate}
+          from={from}
+          to={to}
+        />
+      )}
     </Screen>
   );
 }
@@ -152,7 +181,7 @@ function TrainRow({
   const accessible = [
     day,
     `Departure ${time}`,
-    label,
+    spokenStatus(label, train.departureDelayMinutes),
     details,
     arrival,
     verdict,
@@ -232,12 +261,14 @@ function BusRow({
   headline,
   now,
   stale,
+  onPress,
 }: {
   bus: TripBus;
   first: boolean;
   headline: boolean;
   now: number;
   stale: boolean;
+  onPress: () => void;
 }) {
   const route = bus.routeShortName || "Bus";
   const destination = bus.headsign || bus.destination;
@@ -249,29 +280,29 @@ function BusRow({
     leaving !== bus.scheduledDeparture &&
       `Scheduled ${tripTime(bus.scheduledDeparture, now)}`,
     bus.lastSeenAt && `Last report ${tripTime(bus.lastSeenAt, now)}`,
-    operatorInfo(bus),
+    bus.state === "SCHEDULED" && operatorInfo(bus),
   ]
     .filter(Boolean)
     .join(" · ");
+  const accessible = [
+    route,
+    destination,
+    `Departure ${time}`,
+    spokenStatus(label, bus.departureDelayMinutes),
+    arrival,
+    details,
+    "Show stops",
+  ]
+    .filter(Boolean)
+    .join(", ");
   return (
-    <Row first={first}>
+    <Row first={first} label={accessible} onPress={onPress}>
       <View
         style={{
           flex: 1,
           gap: headline ? 8 : 4,
           paddingVertical: headline ? 6 : 2,
         }}
-        accessible
-        accessibilityLabel={[
-          route,
-          destination,
-          `Departure ${time}`,
-          label,
-          arrival,
-          details,
-        ]
-          .filter(Boolean)
-          .join(", ")}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           <BusRoute route={route} />
@@ -312,7 +343,7 @@ export function TripBoard({
   saving: boolean;
   children: ReactNode;
 }) {
-  const [selected, setSelected] = useState<TripTrain>();
+  const [selected, setSelected] = useState<TripTrain | TripBus>();
   const api = useApi();
   const bus = trip.mode === "bus";
   const from = bus ? trip.from.stopId : trip.from.stationCode;
@@ -326,10 +357,20 @@ export function TripBoard({
         : api.railTrip(from, to, deadline, signal),
     [api, bus, from, to, deadline],
   );
-  const board = useResource(load, { interval: bus ? 60_000 : 45_000 });
+  const board = useResource(load, {
+    enabled: !selected,
+    interval: bus ? 60_000 : 45_000,
+  });
   const data = board.data;
   if (selected)
-    return <Stops train={selected} onBack={() => setSelected(undefined)} />;
+    return (
+      <Stops
+        service={selected}
+        from={from}
+        to={to}
+        onBack={() => setSelected(undefined)}
+      />
+    );
 
   const buses =
     data && "buses" in data ? orderBuses(data.buses, now) : undefined;
@@ -369,6 +410,7 @@ export function TripBoard({
                 headline={row === buses?.next}
                 now={now}
                 stale={stale}
+                onPress={() => setSelected(row)}
               />
             ) : (
               <TrainRow
