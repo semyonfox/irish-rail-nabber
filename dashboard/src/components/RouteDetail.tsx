@@ -1,7 +1,7 @@
 import type { MapRouteSelection } from "./TrainMap";
 import { STATION_BOARD, type StationBoardData, type StationEvent } from "../graphql/queries";
 import { usePollingQuery } from "../utils/usePollingQuery";
-import { formatTime, shortDelay } from "../utils/format";
+import { formatTime, parseRailTimestamp, shortDelay } from "../utils/format";
 import { DelayPill, Empty, MiniStat, Sheet } from "./ui";
 import RequestError from "./RequestError";
 
@@ -10,9 +10,16 @@ interface Props {
   onClose: () => void;
 }
 
+const lastSeenFormat = new Intl.DateTimeFormat("en-IE", {
+  timeZone: "Europe/Dublin",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
 function formatLastSeen(value: string | null) {
   if (!value) return "Unknown";
-  return value.replace("T", " ").slice(11, 16);
+  return lastSeenFormat.format(parseRailTimestamp(value));
 }
 
 function eventTime(event: StationEvent) {

@@ -451,6 +451,8 @@ fn system_prompt() -> &'static str {
     If user asks about delays/trends/predictions, use route_reliability, station_delay_stats, and/or hourly_delays. \
     For trip history use train_journey. \
     If user asks about current service quality use network_summary.\n\
+    Timestamps with a date, such as hour, fetchedAt, lastUpdated and lastFetched, are UTC. Give them in Irish time. \
+    Times without a date, such as scheduledArrival, are already Irish time.\n\
     Return concise plain language with short sentence answers."
 }
 

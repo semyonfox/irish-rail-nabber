@@ -162,6 +162,7 @@ export const TRAIN_JOURNEY = gql`
       locationCode
       locationFullName
       locationOrder
+      locationType
       trainOrigin
       trainDestination
       scheduledArrival

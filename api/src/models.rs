@@ -105,7 +105,7 @@ pub struct TrainMovementRow {
 pub struct HourlyDelayRow {
     pub hour: NaiveDateTime,
     pub station_code: Option<String>,
-    pub avg_late_minutes: Option<BigDecimal>,
+    pub avg_late_minutes: Option<f64>,
     pub max_late_minutes: Option<i32>,
     pub event_count: Option<i64>,
 }

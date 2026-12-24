@@ -180,8 +180,9 @@ measured, since every Insights query has a five-second statement timeout.
 
 Rail impact is measured for delay, disruption and works notices. `impactWindowEnd`
 is the earliest of the scheduled end, last sighting and 24 hours after the stated start.
-`impactEvents` counts station board readings during that window. Averages cover every
-train on the boards at the corridor stations, weighted by poll count. The earlier window
+`impactEvents` counts station calls during that window. For hours stored before the
+rollup counted calls, it counts every board reading. Averages cover every train on the
+boards at the corridor stations, weighted the same way. The earlier window
 covers the two hours before the notice's stated start.
 When impact processing marks a notice as never having run, `neverRan` is true and
 `impactWindowEnd` and the impact figures are null.

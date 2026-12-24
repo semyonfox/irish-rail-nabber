@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { COUNTRY_BOARD } from "../graphql/queries";
 import { usePollingQuery } from "../utils/usePollingQuery";
-import { delayTone, formatTime, shortDelay } from "../utils/format";
+import { delayTone, formatTime, parseRailTimestamp, shortDelay } from "../utils/format";
 import { Card, DelayPill, Empty, Icon, MiniStat, SearchInput, Segmented } from "./ui";
 
 interface BoardEvent {
@@ -47,6 +47,7 @@ const modes: { value: Mode; label: string }[] = [
 const windowOptions = [15, 30, 60, 90, 180];
 
 const updatedFormat = new Intl.DateTimeFormat("en-IE", {
+  timeZone: "Europe/Dublin",
   hour: "2-digit",
   minute: "2-digit",
   second: "2-digit",
@@ -126,7 +127,7 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
       return current;
     }, null);
     if (!latest) return null;
-    const parsed = new Date(latest);
+    const parsed = parseRailTimestamp(latest);
     return Number.isNaN(parsed.getTime()) ? null : parsed;
   }, [rows]);
   const trains = data?.trains ?? [];

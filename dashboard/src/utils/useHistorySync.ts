@@ -15,6 +15,13 @@ interface DelayHistoryData {
   delayHistory: StoredDelayPoint[];
 }
 
+type DelayHistoryVariables = {
+  stationCode?: string;
+  hours: number;
+  bucket: string;
+  since?: string;
+};
+
 const DB_NAME = "irish-rail-history";
 const STORE_NAME = "snapshots";
 
@@ -46,10 +53,14 @@ async function writeSnapshot(scope: string, points: StoredDelayPoint[]) {
   }).finally(() => database.close());
 }
 
-function mergePoints(current: StoredDelayPoint[], incoming: StoredDelayPoint[]) {
-  const byBucket = new Map(current.map((point) => [point.bucket, point]));
-  for (const point of incoming) byBucket.set(point.bucket, point);
-  return [...byBucket.values()].sort((a, b) => a.bucket.localeCompare(b.bucket));
+// the answer is complete from `since` on, so an hour missing from it is gone
+function mergePoints(
+  current: StoredDelayPoint[],
+  incoming: StoredDelayPoint[],
+  since: string | undefined,
+) {
+  if (since === undefined) return incoming;
+  return [...current.filter((point) => point.bucket < since), ...incoming];
 }
 
 export function useHistorySync(stationCode?: string) {
@@ -57,7 +68,8 @@ export function useHistorySync(stationCode?: string) {
   const [points, setPoints] = useState<StoredDelayPoint[]>([]);
   const [loadedScope, setLoadedScope] = useState<string>();
   const loaded = loadedScope === scope;
-  const cursor = loaded ? points.at(-1)?.bucket : undefined;
+  // the collector still changes the three latest hours, so ask for them again
+  const cursor = loaded ? points.at(-3)?.bucket : undefined;
 
   useEffect(() => {
     let active = true;
@@ -73,7 +85,10 @@ export function useHistorySync(stationCode?: string) {
     };
   }, [scope]);
 
-  const [{ data, fetching, error }, retry] = usePollingQuery<DelayHistoryData>({
+  const [{ data, operation, fetching, error }, retry] = usePollingQuery<
+    DelayHistoryData,
+    DelayHistoryVariables
+  >({
     query: DELAY_HISTORY,
     variables: { stationCode, hours: 0, bucket: "hour", since: cursor },
     pause: !loaded,
@@ -81,13 +96,16 @@ export function useHistorySync(stationCode?: string) {
   });
 
   useEffect(() => {
-    if (!loaded || !data?.delayHistory) return;
+    if (!loaded || !data?.delayHistory || !operation) return;
+    // urql keeps the last station's answer until the next one arrives
+    const asked = operation.variables;
+    if (asked.stationCode !== stationCode) return;
     let active = true;
     const incoming = data.delayHistory;
     void Promise.resolve().then(() => {
       if (!active) return;
       setPoints((current) => {
-        const merged = mergePoints(current, incoming);
+        const merged = mergePoints(current, incoming, asked.since);
         void writeSnapshot(scope, merged).catch(() => undefined);
         return merged;
       });
@@ -95,7 +113,7 @@ export function useHistorySync(stationCode?: string) {
     return () => {
       active = false;
     };
-  }, [data?.delayHistory, loaded, scope]);
+  }, [data?.delayHistory, loaded, operation, scope, stationCode]);
 
   return useMemo(
     () => ({ points: loaded ? points : [], fetching: !loaded || fetching, error, retry }),

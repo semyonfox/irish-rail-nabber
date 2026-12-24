@@ -30,6 +30,11 @@ export function formatTime(time: string | null | undefined): string {
   return time.slice(0, 5);
 }
 
+// rail timestamps are UTC without a zone, which Date would read as local time
+export function parseRailTimestamp(value: string): Date {
+  return new Date(`${value}Z`);
+}
+
 export function formatPct(value: number | null | undefined): string {
   if (value == null) return "-";
   return `${value.toFixed(1)}%`;
