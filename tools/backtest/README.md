@@ -116,3 +116,16 @@ development, with the highest threshold as fallback. Keep the frozen file
 for subsequent runs. For new dates, extend the daily cache and chronological
 pass and use `future` for dates from 25 December. The 24th is outside the
 evaluation splits. Notice matching only reads the event table after replay.
+
+After all three frozen runs, use `python3 disruption_warnings.py "$out"` to
+break down withdrawals by time to the rider's stop. The script checks
+counts against the original warning tables. It leaves dates without a
+same-type baseline out of normal-day firing rates. The original warning
+tables count those dates as normal. The extra-ahead row counts warnings
+that the train's own delay would miss.
+
+The separate notice comparison starts with the first observed notice.
+It requires an unedited delay, disruption or works notice naming a stop
+from the current position through the target, inside its recorded validity
+window and within an hour of first observation. Revisions are known only
+in retrospect. This comparison cannot establish performance in live use.
