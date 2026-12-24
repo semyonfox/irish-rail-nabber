@@ -271,6 +271,17 @@ export function TripAlerts({
   }
 
   if (alerts.kind === "hidden") return null;
+  if (alerts.kind === "unavailable")
+    return (
+      <View style={{ gap: 4 }}>
+        <Copy variant="section" accessibilityRole="header">
+          Delay alerts
+        </Copy>
+        <Copy variant="small" tone="secondary">
+          Not available in the app yet.
+        </Copy>
+      </View>
+    );
 
   const turnOff = (
     <Button

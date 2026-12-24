@@ -37,7 +37,7 @@ For browser development use `pnpm start --web`. Leaflet provides the web map. A 
 
 ## Delay alerts
 
-The app offers alerts only when `tripAlertConfig.enabled` is true and the build names an Expo project. Without the project it shows nothing, so a build made before the steps below still works.
+The app offers alerts only when `tripAlertConfig.enabled` is true and the build names an Expo project. Without the project a saved trip says alerts are not available in the app yet, and everything else works.
 
 Android push needs these once, from the person who owns the accounts:
 

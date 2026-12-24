@@ -40,13 +40,14 @@ export type AlertDevice = z.infer<typeof device>;
 
 type State =
   | { kind: "hidden" }
+  | { kind: "unavailable" }
   // the server stopped sending, but this phone is still registered
   | { kind: "paused" }
   | { kind: "error"; message: string }
   // forgotten means the server dropped this phone and its alerts
   | { kind: "ready"; device?: AlertDevice; forgotten?: boolean };
 
-let state: State = { kind: "hidden" };
+let state: State = { kind: pushSupported ? "hidden" : "unavailable" };
 let loadedAt = 0;
 let loading: Promise<void> | undefined;
 const listeners = new Set<() => void>();
