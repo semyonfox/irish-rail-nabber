@@ -1,0 +1,82 @@
+# Trip alerts
+
+[The API](api.md#saved-train-and-bus-alerts) ties rules to one device.
+The client knows which trips are saved locally. The server checks station codes
+or a direct bus journey on the active timetable and matches direct services only.
+
+## Rollout
+
+Apply migration 032 after 031. Configure both the API and the rail daemon.
+The bus daemon writes the trip ID and service date on its next NTA poll.
+
+- `TRIP_ALERTS` defaults to `off`. This still allows device deletion and hourly expiry.
+  In `log` the daemon records decisions without making push requests.
+  Only `send` contacts providers. A change of stage never replays old decisions.
+- Set `TRIP_ALERTS_ALLOW` on the rail daemon to a comma-separated list of device
+  UUIDs for a limited trial. An empty value blocks every device. Omitting the
+  variable allows all devices. The example file leaves it empty.
+- `TRIP_ALERTS_MAX_DEVICES` caps registrations on the API, initially at 5,000.
+  The daily limits are 100 operations and 20 registration attempts per IP,
+  and 30 operations per device. A device can have ten rules.
+- The rail daemon accepts an optional `EXPO_ACCESS_TOKEN`. Browser push needs
+  `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT`. Use the uncompressed
+  public key in unpadded base64url, a base64url private key accepted by py-vapid
+  and a contact URI. Only the public key goes to the client.
+- Use the existing `DATABASE_URL`, `API_RATE_LIMIT_IP_SALT`,
+  `API_RATE_LIMIT_TRUSTED_PROXIES` and optional `FEED_STALE_SECONDS` settings.
+
+The daemon checks once a minute. Rail predictions use recent station boards
+and movements. A cancellation needs a recent observation. Buses need an NTA
+trip update less than four minutes old, with a reported or carried-forward
+delay or a cancellation. A vehicle seen beyond the boarding stop can veto
+an alert. Its position never supplies the delay.
+
+One device can get two delay notices per vehicle and service day. The second
+needs another ten minutes of delay. A cancellation has a separate slot.
+A decision during quiet hours or the first five minutes after a stale feed
+or a long gap in checks consumes its slot without sending. The daemon checks
+the rule, feed, departure and quiet hours again at delivery.
+
+Only decisions from the current check that are at most five minutes old can
+be claimed. A committed claim survives a restart. A crash can lose a notice.
+One network or server error permits one retry. If the provider accepted a
+request before a timeout the retry can duplicate it. A batch that would
+exceed 200 attempts in ten minutes pauses delivery for ten minutes.
+
+Push messages expire after ten minutes. Expo uses the `trip-alerts` Android
+channel and batches of up to 100. The daemon checks receipts after 15 minutes.
+Both clients get `alertId`, `mode` (`rail` or `bus`), `from` and `to` in `data`.
+Browser JSON also contains `title` and `body`. Match the saved trip by mode
+and endpoints when a person taps the notice.
+
+Expo's DeviceNotRegistered or browser push HTTP 404 or 410 removes the device.
+Expiry removes devices after 90 days without a visit and records after 30 days.
+Removing a device deletes its rules and clears both references in the decision log.
+
+## Check the silent stage
+
+Run with read access to the collector database. Supply one service date
+or an inclusive range of up to 30 dates.
+
+```sh
+python -m rail.alert_audit 2026-12-01 2026-12-07
+```
+
+The CSV counts outcomes by day, mode and source. Each proposed notice gets
+one outcome. Compare the predicted delay with the automatic rail departure
+at the boarding stop, measured against its working schedule.
+
+- `right` is within three minutes either way.
+- `early` means the predicted departure was more than three minutes too early.
+  `late` means more than three minutes too late.
+- `cancelled_but_ran` means an automatic departure followed a cancellation.
+- `unverified` means there is no automatic departure to check. This includes
+  all bus notices. The NTA estimates cannot independently prove departure.
+- `missed` counts a device once per train when a departure reached the
+  threshold without a notice. A silent check must have run between 30 minutes
+  before the scheduled departure and the actual departure. The rule must
+  still exist and predate the trip. Edits and deletions limit this count.
+  `no_report` means there was no matching decision.
+- `quiet` and `recovery` count deliberate suppressions separately.
+
+The report cannot measure bus misses or confirm a cancellation from silence.

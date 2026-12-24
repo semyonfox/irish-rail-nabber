@@ -8,6 +8,8 @@
 rail/*
 !rail/*.py
 !rail/trip_alerts.sql
+!rail/alert_matches.sql
+!rail/bus_alerts.sql
 !api/
 api/*
 !api/feed-stale-seconds.json

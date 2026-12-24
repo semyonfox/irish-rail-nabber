@@ -1,31 +1,29 @@
-WITH direct AS MATERIALIZED (
-    SELECT a.id AS alert_id, a.subscriber_id, a.from_codes, a.to_codes, a.days,
-           a.starts_at, a.ends_at, a.min_delay_minutes, f.service_date,
-           f.train_code, f.departure, c.last_seen AS cancelled_at
-    FROM rail_trip_alerts a
-    JOIN rail_timetable_calls f ON f.station_code = ANY(a.from_codes)
+recent AS MATERIALIZED (
+    SELECT train_code, train_date, location_code AS code FROM train_movements
+    WHERE fetched_at >= %(since)s AND fetched_at < %(until)s AND location_type IS DISTINCT FROM 'T'
+    UNION
+    SELECT train_code, train_date, station_code FROM station_events
+    WHERE fetched_at >= %(since)s AND fetched_at < %(until)s AND location_type IS DISTINCT FROM 'T'
+), direct AS MATERIALIZED (
+    SELECT p.*, f.service_date, f.train_code, f.departure, c.last_seen AS cancelled_at,
+           dest.station_desc AS label
+    FROM pairs p
+    JOIN rail_timetable_calls f ON f.station_code = ANY(p.from_codes)
         AND f.departure >= %(now)s - INTERVAL '12 hours'
         AND f.departure < %(now)s + INTERVAL '24 hours'
+    JOIN stations dest ON dest.station_code = p.to_codes[1]
     LEFT JOIN rail_trip_cancellations c USING (service_date, trip_id)
-    WHERE EXISTS (
+    WHERE (c.last_seen IS NOT NULL
+        OR (f.train_code,f.service_date,p.from_codes[1]) IN (SELECT * FROM recent)
+        OR (cardinality(p.from_codes)>1 AND (f.train_code,f.service_date,p.from_codes[2]) IN (SELECT * FROM recent))
+    ) AND EXISTS (
         SELECT 1 FROM rail_timetable_calls t
         WHERE t.service_date = f.service_date AND t.trip_id = f.trip_id
-          AND t.stop_order > f.stop_order AND t.station_code = ANY(a.to_codes)
+          AND t.stop_order > f.stop_order AND t.station_code = ANY(p.to_codes)
     )
-), feeds AS (
-    SELECT
-        (SELECT fetched_at AT TIME ZONE 'UTC' FROM fetch_history
-         WHERE endpoint = 'getStationDataByCodeXML' AND status = 'success'
-         ORDER BY fetched_at DESC LIMIT 1) AS board_poll,
-        (SELECT fetched_at AT TIME ZONE 'UTC' FROM fetch_history
-         WHERE endpoint = 'getTrainMovementsXML' AND status = 'success'
-         ORDER BY fetched_at DESC LIMIT 1) AS movement_poll
-)
-SELECT d.*, feeds.*, live.*, prior.alert_number, prior.delay_minutes AS prior_delay,
-       prior.cancelled AS prior_cancelled,
-       last.last_decision, last.last_delay
+), observations AS MATERIALIZED (
+SELECT d.*, live.*, NULL::bigint AS seconds
 FROM direct d
-CROSS JOIN feeds
 CROSS JOIN LATERAL (
     WITH movements AS MATERIALIZED (
         SELECT location_code, location_order, actual_departure, actual_arrival,
@@ -67,19 +65,6 @@ CROSS JOIN LATERAL (
     FROM (SELECT 1) seed
     LEFT JOIN LATERAL (SELECT * FROM reports ORDER BY fetched_at DESC LIMIT 1) r ON true
 ) live
-LEFT JOIN LATERAL (
-    SELECT alert_number, delay_minutes, cancelled
-    FROM rail_trip_alert_log
-    WHERE subscriber_id = d.subscriber_id AND service_date = d.service_date
-      AND train_code = d.train_code AND alert_number IS NOT NULL
-    ORDER BY alert_number DESC LIMIT 1
-) prior ON true
-LEFT JOIN LATERAL (
-    SELECT decision AS last_decision, delay_minutes AS last_delay
-    FROM rail_trip_alert_log
-    WHERE subscriber_id = d.subscriber_id AND service_date = d.service_date
-      AND train_code = d.train_code AND alert_id = d.alert_id
-    ORDER BY id DESC LIMIT 1
-) last ON true
-WHERE d.cancelled_at IS NOT NULL OR live.expected_departure IS NOT NULL
-ORDER BY d.departure, d.min_delay_minutes, d.alert_id
+WHERE (d.cancelled_at IS NOT NULL OR live.expected_departure IS NOT NULL)
+    AND (NOT live.departed OR d.departure > %(now)s)
+)

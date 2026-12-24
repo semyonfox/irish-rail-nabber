@@ -259,33 +259,49 @@ unmetered for CORS preflight.
 
 `railTrip`, `busTrip` and the stops behind them are in [my-trip.md](my-trip.md).
 
-## Saved train alerts
+## Saved train and bus alerts
 
-These anonymous mutations run in log-only mode. There is no network sender.
-Pass secrets in GraphQL variables and keep the returned token on the device.
+Use POST /graphql. Pass the device token and subscription as variables.
+Only offer alerts on a saved direct trip when `tripAlertConfig.enabled` is true.
+Hide browser push if `webPushPublicKey` is null.
 
 ```graphql
-createTripAlert(input: TripAlertInput!, subscription: WebPushSubscription, token: String): CreatedTripAlert!
-listTripAlerts(token: String!): [TripAlert!]!
-deleteTripAlert(token: String!, id: String!): Boolean!
+extend type Query { tripAlertConfig: TripAlertConfig! }
+type TripAlertConfig { enabled: Boolean!, webPushPublicKey: String }
+type Mutation {
+ registerAlertDevice(input: AlertDeviceInput!): RegisteredAlertDevice!
+ alertDevice(token: String!): AlertDevice!
+ setAlertQuietHours(token: String!, startsAt: String!, endsAt: String!): Boolean!
+ saveTripAlert(token: String!, input: TripAlertInput!, id: String): TripAlert!
+ deleteTripAlert(token: String!, id: String!): Boolean!
+ deleteAlertDevice(token: String!): Boolean!
+}
+enum AlertDeviceKind { EXPO WEB }
+enum AlertMode { RAIL BUS }
+input AlertDeviceInput { kind: AlertDeviceKind!, endpoint: String!, keys: PushKeys }
+input PushKeys { p256dh: String!, auth: String! }
+input TripAlertInput { mode: AlertMode!, from: String!, to: String!, days: [Int!]!, startsAt: String!, endsAt: String!, minDelayMinutes: Int! = 10 }
+type RegisteredAlertDevice { id: String!, token: String! }
+type AlertDevice { id: String!, quietStartsAt: String!, quietEndsAt: String!, alerts: [TripAlert!]! }
+type TripAlert { id: String!, mode: AlertMode!, from: String!, to: String!, days: [Int!]!, startsAt: String!, endsAt: String!, minDelayMinutes: Int! }
 ```
 
-For the first alert supply the browser subscription (`endpoint` and
-`keys { p256dh, auth }`). Request `{ id token }`. For further alerts supply
-the token instead. Deleting the last alert removes the subscription and
-invalidates its token. The decision log keeps the trip and evidence without
-the endpoint or keys.
+Register after permission is granted. Send the Expo address without keys,
+or the browser subscription endpoint with its two base64url keys.
+Keep the returned token on the device. It is returned only once.
+On opening My trip call `alertDevice`, a mutation because it records use at
+most once a day. Missing tokens and unknown or unowned alert IDs give
+`Alert not found` for otherwise valid requests.
 
-Input and list fields are `from`, `to`, `days` (Monday 1 to Sunday 7),
-`startsAt`, `endsAt` (HH:MM in Ireland) and `minDelayMinutes` (1 to 180).
-The list includes `id`. Scheduled departures at the start count, those at
-the end do not. Overnight windows belong to the starting day.
+Supply rail station codes or exact NTA stop IDs. Omit the alert ID to create
+a rule and include it to replace one. Use ISO weekdays (Monday 1 to Sunday 7),
+Irish HH:MM and a threshold of 5, 10 or 15 minutes. A scheduled departure
+at the start counts. One at the end falls outside. An overnight window
+belongs to the day it starts. Quiet hours default to 22:00 to 07:00.
 
-Each subscriber can save ten alerts. Daily limits are 30 operations per
-subscriber and 100 per IP. Each subscriber gets at most two delay
-alerts per train and service date. The second needs at least ten more minutes
-of delay. A cancellation always gets one alert of its own. The log gains a row
-only when the decision or the delay changes.
+Deleting the last rule keeps the device. `deleteAlertDevice` removes it
+and all its rules, including when alerts have been switched off.
+See [trip alerts](trip-alerts.md) for delivery, limits and the silent check.
 
 ## Which trains a board shows
 

@@ -1,4 +1,6 @@
 """Feed staleness rules behind the daemon's feed-health alerts."""
+import asyncio
+import os
 import time
 import unittest
 from contextlib import asynccontextmanager
@@ -16,7 +18,8 @@ from rail.feed_health import (
     parse_feed_thresholds,
     stale_feeds,
 )
-from rail.trip_alerts import BOARD, MOVEMENT, Previous, decide, in_window, stale_data
+from rail import alert_push as push
+from rail.trip_alerts import BOARD, MOVEMENT, Previous, decide, in_window, quiet, stale_data
 from test_rail_movements import RecordingPool, feed, movement
 
 
@@ -58,6 +61,92 @@ class TripAlertsTest(unittest.TestCase):
         tuesday = datetime(2026, 12, 22, 0, 15, tzinfo=UTC)
         self.assertTrue(in_window(tuesday, [1], wall_time(23), wall_time(1)))
         self.assertFalse(in_window(tuesday, [2], wall_time(23), wall_time(1)))
+
+
+    def test_clock_changes_and_quiet_window(self):
+        for day in ("2026-03-29", "2026-10-25"):
+            for hour in (0, 1):
+                at = datetime.fromisoformat(f"{day}T0{hour}:30:00+00:00")
+                self.assertTrue(in_window(at, [6], wall_time(23), wall_time(3)))
+                self.assertTrue(quiet(at, wall_time(22), wall_time(7)))
+                self.assertEqual(in_window(at, [7], wall_time(1), wall_time(2)), day == "2026-10-25")
+        self.assertFalse(quiet(datetime(2026, 3, 29, 6, tzinfo=UTC), wall_time(22), wall_time(7)))
+        self.assertFalse(quiet(datetime(2026, 10, 25, 7, tzinfo=UTC), wall_time(22), wall_time(7)))
+
+
+class PushTests(unittest.IsolatedAsyncioTestCase):
+    async def test_untrusted_replies_and_redirects(self):
+        from aiohttp import web
+        from aiohttp.test_utils import TestServer
+
+        answers = [b"{", b'{"data":[]}', b"x" * (push.MAX_RESPONSE + 1),
+                   b'{"data":[{"status":"error","details":"invalid"}]}',
+                   b'{"data":[{"status":"error","details":{"error":"DeviceNotRegistered"}}]}']
+        calls = []
+
+        async def handler(request):
+            calls.append(request.path)
+            if request.path == "/slow":
+                await asyncio.Event().wait()
+            if request.path == "/redirect":
+                raise web.HTTPFound("/send")
+            return web.Response(body=answers.pop(0))
+
+        app = web.Application()
+        app.router.add_route("*", "/{path}", handler)
+        row = dict(endpoint="ExponentPushToken[test_endpoint_not_real_01]", mode="rail",
+                   alert_id="saved", evidence={"label": "Galway", "from": "HSTON", "to": "GALWY"},
+                   scheduled_departure=datetime(2026, 12, 24, 17, 25, tzinfo=UTC), cancelled=True)
+        server = TestServer(app)
+        self.addAsyncCleanup(server.close)
+        loop = asyncio.get_running_loop()
+        debug = loop.get_debug()
+        loop.set_debug(False)
+        try:
+            await server.start_server(access_log=None)
+        finally:
+            loop.set_debug(debug)
+        async with aiohttp.ClientSession() as session:
+            base = str(server.make_url("/"))
+            with patch.object(push, "EXPO", base), patch.dict(os.environ, {"EXPO_ACCESS_TOKEN": "fixture"}):
+                result = await push.post(session, base + "redirect", {}, b"")
+                self.assertEqual(result, (push.FAILED, None))
+                self.assertEqual(calls, ["/redirect"])
+                with patch.object(push, "TIMEOUT", aiohttp.ClientTimeout(total=0.1)):
+                    result = await push.post(session, base + "slow", {}, b"")
+                    self.assertEqual(result, (push.RETRY, None))
+                for status in [push.FAILED] * 4 + [push.REFUSED]:
+                    self.assertEqual(await push.expo(session, [row]), [(status, None)])
+            self.assertFalse(push.allowed_web("https://web.push.apple.com@localhost/test"))
+            self.assertFalse(push.allowed_web("https://web.push.apple.com:443/test"))
+
+    @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "requires disposable PostgreSQL")
+    async def test_claim_survives_restart_and_stop_after_claim(self):
+        from pathlib import Path
+        from psycopg_pool import AsyncConnectionPool
+        from rail.alert_delivery import claim
+        from rail.trip_alerts import decisions
+
+        async with AsyncConnectionPool(os.environ["TEST_DATABASE_URL"], min_size=1, max_size=1) as pool:
+            async with pool.connection() as conn:
+                await conn.execute("SET search_path=pg_temp")
+                sql = Path("schema.sql").read_text().split("CREATE TABLE IF NOT EXISTS fetch_schedules")[0]
+                for statement in sql.split(";"):
+                    if "CREATE TABLE" in statement:
+                        await conn.execute(statement)
+                for migration in ("011_bus_gtfs", "028_rail_trips", "032_trip_alerts"):
+                    await conn.execute(Path(f"migrations/{migration}.sql").read_text())
+                await conn.execute(Path("rail/alert_test.sql").read_text())
+            limits = {BOARD: 600, MOVEMENT: 1800}
+            with patch.dict(os.environ, {"TRIP_ALERTS_ALLOW": "11111111-1111-4111-8111-111111111111"}):
+                ids = await decisions(pool, limits, datetime.now(UTC), "send")
+                self.assertEqual(len(ids), 1)
+                self.assertEqual(len(await claim(pool, ids, limits)), 1)
+                self.assertFalse(await claim(pool, ids, limits))
+                self.assertFalse(await decisions(pool, limits, datetime.now(UTC), "send"))
+                async with pool.connection() as conn:
+                    await conn.execute("UPDATE train_movements SET actual_departure=now()::time")
+                self.assertFalse(await claim(pool, ids, limits, retry=True))
 
 
 class StaleFeedsTest(unittest.TestCase):

@@ -28,7 +28,8 @@ use insights::InsightsQuery;
 use rail_trip::RailTripQuery;
 use station::StationQuery;
 use train::TrainQuery;
-use trip_alerts::TripAlertMutation;
+pub(crate) use trip_alerts::redact_alert_error;
+use trip_alerts::{TripAlertMutation, TripAlertQuery};
 
 // ADR-0003
 pub(crate) fn rail_cutoff(window: chrono::Duration) -> chrono::NaiveDateTime {
@@ -50,6 +51,7 @@ pub struct Query(
     BusPublishedQuery,
     BusTripQuery,
     InsightsQuery,
+    TripAlertQuery,
 );
 
 pub type AppSchema = Schema<Query, TripAlertMutation, async_graphql::EmptySubscription>;
@@ -62,6 +64,7 @@ pub fn build_schema(pool: PgPool, cache: QueryCache) -> AppSchema {
     )
     .limit_complexity(MAX_QUERY_COMPLEXITY)
     .limit_depth(MAX_QUERY_DEPTH)
+    .data(trip_alerts::TripAlertConfig::default())
     .data(pool)
     .data(cache)
     .finish()
