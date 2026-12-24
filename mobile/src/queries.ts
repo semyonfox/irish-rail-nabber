@@ -37,6 +37,43 @@ export const STATION_BOARD = `
   }
 `;
 
+export const RAIL_TRIP = `
+  query RailTrip($from: String!, $to: String!) {
+    railTrip(from: $from, to: $to) {
+      from { code name }
+      to { code name }
+      hasTimetable
+      timetableUpdatedAt
+      liveUpdatedAt
+      liveStale
+      trains {
+        trainCode
+        trainDate
+        origin
+        destination
+        state
+        scheduledDeparture
+        expectedDeparture
+        departureDelayMinutes
+        scheduledArrival
+        expectedArrival
+        arrivalDelayMinutes
+        lastLocation
+        lastSeenAt
+        usual {
+          runs
+          since
+          dayKind
+          within5
+          late6to10
+          over10
+          medianDelayMinutes
+        }
+      }
+    }
+  }
+`;
+
 export const TRAIN_JOURNEY = `
   query TrainJourney($trainCode: String!, $trainDate: String) {
     trainJourney(trainCode: $trainCode, trainDate: $trainDate) {

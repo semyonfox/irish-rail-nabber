@@ -47,6 +47,49 @@ const stationEvent = z.object({
   lastLocation: text,
 });
 
+const instant = z.iso.datetime({ offset: true });
+const tripStation = z.object({ code: z.string(), name: z.string() });
+const usualRun = z
+  .object({
+    runs: z.int().min(5).max(20),
+    since: z.iso.date(),
+    dayKind: z.enum(["WEEKDAY", "SATURDAY", "SUNDAY"]),
+    within5: z.int().nonnegative(),
+    late6to10: z.int().nonnegative(),
+    over10: z.int().nonnegative(),
+    medianDelayMinutes: z.int(),
+  })
+  .refine((run) => run.within5 + run.late6to10 + run.over10 === run.runs);
+
+const tripTrain = z.object({
+  trainCode: z.string(),
+  trainDate: z.iso.date(),
+  origin: text,
+  destination: text,
+  state: z.enum(["SCHEDULED", "LIVE", "DEPARTED", "ARRIVED", "CANCELLED"]),
+  scheduledDeparture: instant,
+  expectedDeparture: instant.nullable(),
+  departureDelayMinutes: z.int().nullable(),
+  scheduledArrival: instant,
+  expectedArrival: instant.nullable(),
+  arrivalDelayMinutes: z.int().nullable(),
+  lastLocation: text,
+  lastSeenAt: instant.nullable(),
+  usual: usualRun.nullable(),
+});
+
+const railTrip = z.object({
+  from: tripStation,
+  to: tripStation,
+  trains: z.array(tripTrain),
+  hasTimetable: z.boolean(),
+  timetableUpdatedAt: instant.nullable(),
+  liveUpdatedAt: instant.nullable(),
+  liveStale: z.boolean(),
+});
+
+export type TripTrain = z.infer<typeof tripTrain>;
+
 const journeyStop = z.object({
   locationCode: text,
   locationFullName: text,
@@ -278,6 +321,10 @@ export function createApi(getToken: TokenGetter) {
         events: decode(z.array(stationEvent), field("stationBoard")),
         stale: feedIsStale(field("railFeedStatus"), "getStationDataByCodeXML"),
       };
+    },
+    async railTrip(from: string, to: string, signal: AbortSignal) {
+      const field = await query(queries.RAIL_TRIP, { from, to }, signal);
+      return decode(railTrip, field("railTrip"));
     },
     async trainJourney(
       trainCode: string,
