@@ -24,6 +24,8 @@ from rail.rows import BACKFILL_INSERT_SQL, movement_row
 PAUSE = 2
 SLOW = 5
 FREE = 10 * 1024**3
+LOAD = 12
+MEMORY = 6 * 1024**2
 CONFLICTS = 5
 WAITS = 30
 STALE = parse_feed_thresholds(os.getenv("FEED_STALE_SECONDS", ""), FEED_STALE_SECONDS)
@@ -129,6 +131,12 @@ def healthy(conn, disk):
         raise RuntimeError("point --disk at the mounted PostgreSQL data directory")
     if shutil.disk_usage(disk / "PG_VERSION").free < FREE:
         raise RuntimeError("less than 10 GiB free on database volume")
+    load = os.getloadavg()[0]
+    if load >= LOAD:
+        raise Unsettled(f"server load {load:.0f}")
+    meminfo = Path("/proc/meminfo").read_text()
+    if int(re.search(r"^MemAvailable:\s+(\d+)", meminfo, re.M)[1]) < MEMORY:
+        raise Unsettled("server memory low")
     for feed, age, recent, previous, failed in conn.execute("""
         SELECT feed, EXTRACT(EPOCH FROM ((clock_timestamp() AT TIME ZONE 'UTC') - max(fetched_at))),
                percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE pos <= 3),
