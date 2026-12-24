@@ -49,7 +49,8 @@ is no reported delay, show “No delay reported”. States are `SCHEDULED`, `LIV
 If no timetable covers today, `hasTimetable` is false and only live trains with
 both calls are available. `liveUpdatedAt` is the most recent successful board or
 movement poll. `liveStale` is true if either source is stale or missing, or if a listed
-cancellation hasn't been confirmed by NTA for four minutes. Times stay
+cancellation hasn't been confirmed by NTA for four minutes. In that case
+`liveUpdatedAt` goes back to when NTA last confirmed it. Times stay
 visible during an outage.
 
 `usual` counts the last 20 valid arrivals of that train code at the destination

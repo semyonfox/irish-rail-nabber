@@ -317,10 +317,11 @@ async fn load_trip(pool: &PgPool, cache: &QueryCache, key: TripKey) -> Result<Ar
     } else {
         vec![]
     };
-    let old_cancellation = timetable.iter().any(|t| {
-        t.cancelled
-            .is_some_and(|seen| now - seen >= Duration::minutes(4))
-    });
+    let old_cancellation = timetable
+        .iter()
+        .filter_map(|t| t.cancelled)
+        .filter(|seen| now - *seen >= Duration::minutes(4))
+        .min();
     let mut runs = merge_trains(timetable, reports, after, limit as usize);
     let status = rail_feed_status(pool, cache).await.unwrap_or_default();
     let feeds: Vec<_> = status
@@ -351,8 +352,14 @@ async fn load_trip(pool: &PgPool, cache: &QueryCache, key: TripKey) -> Result<Ar
         trains: runs.into_iter().map(|r| r.train).collect(),
         has_timetable: stations.covered,
         timetable_updated_at: stations.imported_at.map(instant),
-        live_updated_at: feeds.iter().filter_map(|f| f.last_success_at.clone()).max(),
-        live_stale: live_stale || old_cancellation,
+        live_updated_at: feeds
+            .iter()
+            .filter_map(|f| f.last_success_at.clone())
+            .max()
+            .into_iter()
+            .chain(old_cancellation.map(instant))
+            .min(),
+        live_stale: live_stale || old_cancellation.is_some(),
     }))
 }
 
