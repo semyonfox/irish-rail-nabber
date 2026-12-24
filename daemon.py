@@ -128,7 +128,10 @@ class IrishRailDaemon:
             self.db_url, min_size=2, max_size=20, timeout=30
         )
         await self.pool.open()
-        await self.seed_movement_followups()
+        try:
+            await self.seed_movement_followups()
+        except Exception as e:
+            logger.error(f"movement follow-ups not restored, collecting anyway: {e}")
         self.session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=20, connect=10)
         )
@@ -747,7 +750,7 @@ class IrishRailDaemon:
 
             self.prev_movement_hashes.update(pending_hashes)
             if final_arrived and (train_code, train_date) in self.movement_trains:
-                if self.movement_trains[(train_code, train_date)] is not None:
+                if count and self.movement_trains[(train_code, train_date)] is not None:
                     self._movement_finals_captured += 1
                 del self.movement_trains[(train_code, train_date)]
             return count if count else -1
