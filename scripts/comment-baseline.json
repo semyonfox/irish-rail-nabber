@@ -95,6 +95,7 @@
   "mobile/src/train-journey.tsx": 1,
   "mobile/src/ui.tsx": 5,
   "rail/alert_impacts.py": 4,
+  "rail/arrival_ranges.py": 1,
   "rail/notices.py": 6,
   "rail/rollups.py": 7,
   "schema.sql": 5,

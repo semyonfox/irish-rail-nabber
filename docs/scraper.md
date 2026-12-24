@@ -1,6 +1,6 @@
 # Scraper (daemon)
 
-The Python daemon polls the Irish Rail Realtime API on a fixed cadence, deduplicates by content hash, and writes time-series rows to TimescaleDB. It is the only writer of the rail tables. `daemon.py` holds the polling and the schedule, and `rail/` holds the parsing, SQL and rollups. Bus data has its own daemon ([buses.md](buses.md)).
+The Python daemon polls the Irish Rail Realtime API on a fixed cadence, deduplicates by content hash, and writes time-series rows to TimescaleDB. The bus daemon also writes rail cancellations from its TripUpdates poll. `daemon.py` holds the polling and the schedule, and `rail/` holds the parsing, SQL and rollups. Bus data has its own daemon ([buses.md](buses.md)).
 
 For upstream API behaviour and field semantics, see [data-sources.md](data-sources.md).
 
@@ -31,6 +31,9 @@ The April 2026 benchmark showed upstream refreshing trains about every 10s and b
 | Delay history rollup | 5 min | recomputes the current hour and the two before it |
 | Customer notices (`connect.irishrail.ie/realtime/messages`) | 120s, off with `RAIL_NOTICES=0` | notices are posted by hand, 20 or so live at once |
 | Alert impact matching | 15 min | only alerts that ended more than 2h ago, once each |
+| NTA rail timetable | 6h | conditional download, expand the window again each day |
+| Arrival ranges | 1h | score one finished day and refresh the published model once per day, outside 02:00 to 04:00 Dublin time |
+| Rail call history | 1h | up to three finished service days, newest first |
 | Rail segment rollup | 1h | one service day at a time from 04:00 the next morning, backfilling 3 older days per run |
 
 After a train leaves the live list, movement polling asks about it once, then every 30 minutes for 12 hours, stopping once the destination has an actual arrival. Heuston arrivals are typed in and can take over two hours to appear. On restart, recent unfinished journeys and their stop hashes are restored from the database, with the remaining window based on their last stored update.
@@ -118,6 +121,99 @@ Impact matching runs for `delay`, `disruption` and `works` alerts once they are 
 - `pre_avg_late` and `pre_baseline_avg_late`: the 2 hours before the alert, today and on those weekdays
 
 If `pre_avg_late` is well above `pre_baseline_avg_late`, delays were already building before the notice's stated start. That is not the same as before it was posted: only `first_seen` says when it appeared, to within the 2 minute poll. The measured window is capped at 24 hours and ends at `impact_window_end`. Alerts that were withdrawn or stopped being seen before their start get no impact. Averages are weighted by station calls and cover all trains at the corridor stations, not only the affected ones. Baseline weeks are offset by 7 days in UTC, so the week either side of a clock change compares hours one apart.
+
+### My trip
+
+`rail/timetable.py` matches GTFS stops to the nearest station within 3 km. Belfast is
+about 2.5 km from the coordinates in the station list. The API accepts both codes at
+each of the five stations that have separate fast lines west of Heuston.
+
+The daemon keeps the last successful ZIP in memory and checks its ETag or Last-Modified
+when available. Each new file or Dublin date replaces `rail_timetable_calls` from
+yesterday through eight days ahead in one transaction. If a new feed begins today,
+yesterday's calls stay for trains still running after midnight. `rail_timetable_import`
+records the file hash, validators, import time, feed dates and expanded window. A day
+with no service can fall inside that window. GTFS times count from local noon minus
+twelve elapsed hours, including on clock changes. The importer ignores unused
+stops and logs each trip it cannot expand. An unmapped stop affects only trips
+that use it. If more than 2% of trips fail or the window is empty, the daemon
+keeps the previous timetable.
+
+After storing bus data the bus daemon matches cancelled trips in the full TripUpdates
+snapshot against the timetable by service date and trip ID. It removes withdrawn
+cancellations from `rail_trip_cancellations` in the same statement. A failed rail
+write leaves the bus poll intact.
+
+`rail/calls.py` keeps each finished train's last report per station and timing
+point in `rail_calls`. For a timing point, store the passing in the departure
+columns. Use the actual departure and its working time if reported, otherwise
+the actual arrival and its working time. Arrival times and arrival delay stay
+null and `valid_arrival` is false. A timing point can start a prediction but
+cannot be its destination or contribute to `usual`.
+
+Station delays use Irish Rail's working times. The rollup checks arrivals against
+the previous station departure and the last automatic passing, including timing points.
+Sensors can overlap by up to three minutes. The rollup accepts that overlap for
+automatic arrivals only and keeps the latest passing as the reference for the
+next stop. It keeps rejected observations with `valid_arrival` false. Raise `RAIL_CALL_LOGIC`
+to reprocess days recorded in `rail_call_rollup_days` with an earlier version.
+The lookback and 04:00 cut-off follow the segment rollup.
+
+### Arrival ranges
+
+A service gets a range only if it has beaten both Irish Rail's estimate and the
+train keeping its current delay on days it had never seen. We also check that the
+range contains roughly eight out of ten arrivals, including when trains are late.
+The check applies to a whole service, so an individual station can fare worse.
+Missing and hand-entered arrivals do not count as evidence that the estimate works.
+
+`rail/arrival_ranges.py` waits for the call rollup for a finished day and the
+60 preceding service dates. It takes the newest missing day among the last 21
+finished dates, at most one per hour, and skips the nightly dump. A transaction
+lock and `rail_range_days` cover overlapping starts and restarts. A run still
+going at 02:00 is cancelled. Backfilling an older date never moves the published
+window backwards.
+
+**History.** `rail/arrival_model.py` pairs a departure or timing point passing
+with later valid automatic arrivals on the same journey in `rail_calls`. When the
+preceding call has both scheduled and actual times, the run from that call must
+be positive and within an hour of its scheduled duration. This includes timing
+points. At least 80% of the recorded arrivals at a destination must have been
+automatic. A sample is the arrival delay minus the departure delay, in seconds.
+`rail_arrival_ranges` stores sorted samples by train code and ordered station
+pair. If a station appears twice, take the first valid pair in stop order.
+Each service date contributes at most once. Fewer than 30 runs in 60 days
+means no range or LIVE count. This usually affects Saturday and Sunday trains.
+Show Irish Rail's estimate and the USUAL count when available.
+
+**Replay.** Score against the previous publication, rebuilding from the preceding
+60 dates for backfills. `rail/arrival_replay.py` reads movement changes in fetch
+order up to 04:00 the following morning. Apply the whole fetch and use the latest
+departure or timing point passing. Score only stops beyond the furthest recorded
+movement with both a schedule and an estimate. Skip pairs missing from the
+model and score each train and station pair once per day. Only then consult
+final outcomes.
+The replay follows the backtest's strict checks for automatic, positive runs,
+including timing points and adjacent run errors of at most an hour. This is
+stricter than the sensor overlap allowance for `usual`.
+
+**Calibration.** Add the 10th, 50th and 90th percentiles of delay change to the
+current delay. Store how many seconds each actual arrival fell outside the two
+outer times, zero inside. Widen both ends by the 80th percentile of those misses
+from the preceding 21 days, using rank `ceil(0.8 × (n + 1))`. Calibrate trains
+at least five minutes late separately. A backfill recalculates coverage in date
+order. The adjustment leaves the median and deadline counts alone.
+
+**Service check.** A service is the train code initial and ordered endpoints
+known at the time. `rail_range_scores` stores daily error sums and coverage.
+Over the latest 21 scored dates per service, require at least 500 predictions
+on at least 10 dates. Resample whole dates together 2,000 times, comparing the
+median's mean absolute error to the better alternative in each draw. Both the
+observed gain and the lower end of the 95% interval must exceed zero. Coverage
+must be 75–88% overall and separately for trains at least five minutes late.
+No late examples means no range. `rail_range_model` publishes eligible services,
+stations and both margins atomically with the distributions. A service can
+lose its range as new results arrive.
 
 ### Segment delay
 
