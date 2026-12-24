@@ -122,7 +122,7 @@ async fn fetch_payload(
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     let (trains, board) = tokio::try_join!(
         fetch_live_trains(pool, None),
-        fetch_country_board(pool, 100, 45),
+        fetch_country_board(pool, 200, 45, true),
     )?;
     let payload = LiveRailPayload {
         live_trains: trains.into_iter().map(TrainPosition::from).collect(),

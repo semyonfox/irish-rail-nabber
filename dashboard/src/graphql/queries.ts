@@ -12,7 +12,7 @@ export const LIVE_RAIL_OVERVIEW = gql`
       trainType
       fetchedAt
     }
-    countryBoard(limit: $boardLimit, minutes: $boardMinutes) {
+    countryBoard(limit: $boardLimit, minutes: $boardMinutes, onePerTrain: true) {
       lateMinutes
     }
     railFeedStatus {
@@ -96,6 +96,10 @@ export const COUNTRY_BOARD = gql`
       lastLocation
       dueIn
       fetchedAt
+    }
+    trains: countryBoard(limit: 200, minutes: $minutes, onePerTrain: true) {
+      lateMinutes
+      dueIn
     }
   }
 `;

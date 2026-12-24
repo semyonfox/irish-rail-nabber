@@ -26,6 +26,7 @@ interface BoardEvent {
 
 interface CountryBoardData {
   countryBoard: BoardEvent[];
+  trains: Pick<BoardEvent, "lateMinutes" | "dueIn">[];
 }
 
 interface Props {
@@ -52,31 +53,22 @@ const updatedFormat = new Intl.DateTimeFormat("en-IE", {
   hour12: false,
 });
 
-function isRealTime(time: string | null | undefined) {
-  return Boolean(time && time !== "00:00:00");
-}
-
-function pickTime(...times: (string | null | undefined)[]) {
-  return times.find(isRealTime) ?? null;
-}
-
 function eventKind(row: BoardEvent) {
-  if (pickTime(row.expectedDeparture, row.scheduledDeparture)) return "Dep";
-  if (pickTime(row.expectedArrival, row.scheduledArrival)) return "Arr";
+  if (row.expectedDeparture ?? row.scheduledDeparture) return "Dep";
+  if (row.expectedArrival ?? row.scheduledArrival) return "Arr";
   return "-";
 }
 
 function eventTime(row: BoardEvent) {
   const expected =
     eventKind(row) === "Dep"
-      ? pickTime(row.expectedDeparture, row.scheduledDeparture)
-      : pickTime(row.expectedArrival, row.scheduledArrival);
+      ? (row.expectedDeparture ?? row.scheduledDeparture)
+      : (row.expectedArrival ?? row.scheduledArrival);
   return formatTime(expected);
 }
 
 function scheduledTime(row: BoardEvent) {
-  const scheduled =
-    eventKind(row) === "Dep" ? pickTime(row.scheduledDeparture) : pickTime(row.scheduledArrival);
+  const scheduled = eventKind(row) === "Dep" ? row.scheduledDeparture : row.scheduledArrival;
   return formatTime(scheduled);
 }
 
@@ -137,9 +129,10 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
     const parsed = new Date(latest);
     return Number.isNaN(parsed.getTime()) ? null : parsed;
   }, [rows]);
-  const delayedRows = rows.filter((row) => (row.lateMinutes ?? 0) >= 5);
-  const severeRows = rows.filter((row) => (row.lateMinutes ?? 0) >= 15);
-  const dueRows = rows.filter((row) => row.dueIn != null && row.dueIn >= 0 && row.dueIn <= 10);
+  const trains = data?.trains ?? [];
+  const delayed = trains.filter((train) => (train.lateMinutes ?? 0) >= 5).length;
+  const severe = trains.filter((train) => (train.lateMinutes ?? 0) >= 15).length;
+  const dueSoon = trains.filter((train) => train.dueIn != null && train.dueIn <= 10).length;
   const topDelay =
     rows.reduce<BoardEvent | null>((top, row) => {
       if (!top) return row;
@@ -186,12 +179,12 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
       .slice(0, compact ? 2 : 4);
   }, [compact, rows]);
   const boardState =
-    severeRows.length > 0
-      ? `${severeRows.length} severe ${severeRows.length === 1 ? "delay needs" : "delays need"} attention`
-      : delayedRows.length > 0
-        ? `${delayedRows.length} delayed services on the board`
-        : dueRows.length > 0
-          ? `${dueRows.length} services due inside 10 minutes`
+    severe > 0
+      ? `${severe} severe ${severe === 1 ? "delay needs" : "delays need"} attention`
+      : delayed > 0
+        ? `${delayed} delayed ${delayed === 1 ? "service" : "services"} on the board`
+        : dueSoon > 0
+          ? `${dueSoon} ${dueSoon === 1 ? "service" : "services"} due inside 10 minutes`
           : "The board is quiet in this window";
 
   const filterNeedle = filter.trim().toLowerCase();
@@ -284,17 +277,9 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
       </div>
 
       <div className="grid grid-cols-2 gap-2 px-5 pb-4 md:grid-cols-4">
-        <MiniStat label="Due in 10 min" value={dueRows.length} />
-        <MiniStat
-          label="Late 5 min+"
-          value={delayedRows.length}
-          tone={delayedRows.length > 0 ? "warn" : undefined}
-        />
-        <MiniStat
-          label="Severe 15 min+"
-          value={severeRows.length}
-          tone={severeRows.length > 0 ? "bad" : undefined}
-        />
+        <MiniStat label="Due in 10 min" value={dueSoon} />
+        <MiniStat label="Late 5 min+" value={delayed} tone={delayed > 0 ? "warn" : undefined} />
+        <MiniStat label="Severe 15 min+" value={severe} tone={severe > 0 ? "bad" : undefined} />
         <MiniStat label="Worst delay" value={shortDelay(worstDelay)} />
       </div>
 
@@ -434,9 +419,9 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
         </div>
       )}
 
-      {compact && dueRows.length > 0 ? (
+      {compact && dueSoon > 0 ? (
         <div className="border-t border-line px-5 py-3 text-[13px] text-muted">
-          {dueRows.length} trains due inside 10 minutes
+          {dueSoon} trains due inside 10 minutes
         </div>
       ) : null}
     </Card>

@@ -7,6 +7,7 @@ use super::bounds::{
     STATION_DELAY_STATS_LIMIT,
 };
 use super::sql::timetable_delay_outlier;
+use super::train::latest_trains_at;
 use super::types::*;
 use crate::models::AuthUser;
 use crate::models::{DelayHistoryRow, FetchHistoryRow, HourlyDelayRow};
@@ -203,12 +204,13 @@ impl AnalyticsQuery {
 
         let pool = pool.clone();
         let result = cache.network_summary.try_get_with((), async move {
+            let batch = latest_trains_at(&pool, chrono::Duration::minutes(2)).await?;
             let row = sqlx::query_as::<_, NetworkSummaryRow>(
             concat!(
                 "WITH active AS (
                     SELECT DISTINCT ON (train_code) train_code, fetched_at
                     FROM train_snapshots
-                    WHERE fetched_at > NOW() - INTERVAL '2 minutes'
+                    WHERE fetched_at = $1
                     ORDER BY train_code, fetched_at DESC
                 ),
                 delays AS (
@@ -231,6 +233,8 @@ impl AnalyticsQuery {
                     (SELECT MAX(fetched_at) FROM active) AS last_updated"
             )
         )
+        .bind(batch)
+        .persistent(false)
             .fetch_one(&pool)
             .await?;
 
