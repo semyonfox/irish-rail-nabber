@@ -16,5 +16,4 @@ dashboard/src/index.css
 dashboard/src/pages/Buses.tsx
 dashboard/src/pages/Insights.tsx
 docs/analysis/rail_math_report/build_report.py
-docs/buses.md
 test_bus_daemon.py
