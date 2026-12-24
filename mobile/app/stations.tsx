@@ -22,6 +22,7 @@ import {
   useBack,
   dueText,
   useNow,
+  useTimeColumn,
 } from "../src/ui";
 import { useResource } from "../src/use-resource";
 
@@ -81,6 +82,7 @@ function RailBoard({
   const [mode, setMode] = useState<"departures" | "arrivals">("departures");
 
   const now = useNow();
+  const timeColumn = useTimeColumn();
   const rows = useMemo(
     () =>
       (board.data?.events ?? [])
@@ -180,7 +182,7 @@ function RailBoard({
                 {/* the delay label already says how late, so the second line
                     is the countdown rather than the scheduled time */}
                 <View
-                  style={{ width: 80, alignItems: "flex-end" }}
+                  style={timeColumn}
                   accessible
                   accessibilityLabel={[
                     time,

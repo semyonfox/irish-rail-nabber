@@ -20,6 +20,7 @@ import {
   useBack,
   dueText,
   useNow,
+  useTimeColumn,
 } from "../src/ui";
 import { useResource } from "../src/use-resource";
 
@@ -249,6 +250,7 @@ function BusBoard({ stop, onBack }: { stop: BusStop; onBack: () => void }) {
   );
   const board = useResource(load, { interval: 60_000 });
   const now = useNow();
+  const timeColumn = useTimeColumn();
 
   return (
     <Screen title="Buses" refresh={board.refresh} refreshing={board.refreshing}>
@@ -304,7 +306,7 @@ function BusBoard({ stop, onBack }: { stop: BusStop; onBack: () => void }) {
                 first={index === 0}
               >
                 <View
-                  style={{ width: 80, alignItems: "flex-end" }}
+                  style={timeColumn}
                   accessible
                   accessibilityLabel={[time, due].filter(Boolean).join(", ")}
                 >

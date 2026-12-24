@@ -11,10 +11,12 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
   type PressableProps,
   type TextInputProps,
   type TextProps,
+  type ViewStyle,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -312,6 +314,12 @@ export function Row({
       <Icon name="next" colour={colours.muted} size={17} />
     </Pressable>
   );
+}
+
+// wide enough that hh:mm never wraps at the largest text sizes
+export function useTimeColumn(): ViewStyle {
+  const { fontScale } = useWindowDimensions();
+  return { width: Math.max(80, 52 * fontScale), alignItems: "flex-end" };
 }
 
 export function Notice({
