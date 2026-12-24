@@ -269,10 +269,10 @@ impl BusTripQuery {
             .bind(stops.day)
             .bind(i64::from(limit))
             .persistent(false)
-            .fetch_all(pool)
-            .await?;
-        let operators = live_operators(ctx).await?;
-        let mut buses: Vec<_> = runs
+            .fetch_all(pool);
+        let (runs, operators) = tokio::join!(runs, live_operators(ctx));
+        let operators = operators?;
+        let mut buses: Vec<_> = runs?
             .into_iter()
             .filter_map(|run| run.bus(after, &operators))
             .collect();
