@@ -54,7 +54,31 @@ def diagnostic(opts, clock, live, stats):
             stats["neither"] += 1
 
 
-def match(day, version, raw):
+def segment(d, t, length, measured, valid, targets, arrivals, departures):
+    if not isfinite(d):
+        return "refused", None
+    j = bisect_right(measured, d)
+    if min(d, length - d) < MARGIN or not 0 < j < len(measured):
+        return "edge", None
+    left, right = targets[valid[j - 1]], targets[valid[j]]
+    if right != left + 1 or arrivals[right] < departures[left]:
+        return "untimed", None
+    frac = (d - measured[j - 1]) / (measured[j] - measured[j - 1])
+    delay = t - (departures[left] + frac * (arrivals[right] - departures[left]))
+    if abs(delay) > 3600:
+        return "implausible", None
+    return "accepted", (left, delay)
+
+
+def snapshots(choices, before, elapsed):
+    single = choices[0] if len(choices) == 1 else np.nan
+    if len(before) != 1 or elapsed <= 0:
+        return single, single
+    pair = forward([before, choices], [0, elapsed])[1]
+    return single, pair
+
+
+def match(day, version, raw, comparison=None):
     runs, calls, shapes = load(Path("."), version, day)
     fixes = raw[raw.route_id == raw.trip_id.map(runs.route_id)].reset_index(drop=True)
     stops = calls[["stop_lat", "stop_lon"]].to_numpy(dtype=float)
@@ -72,7 +96,13 @@ def match(day, version, raw):
     distance = np.full(len(calls), np.nan)
     lines, patterns = {}, {}
     shapes_by_trip = runs.shape_id.to_dict()
+    if comparison is not None:
+        previous, routes, counts = comparison
+        companies = runs.agency_id.replace("03C", "3")
+        eligible = set(runs.index[(companies + "/" + runs.route_short_name).isin(routes)])
     for (trip, _), ids in streams.items():
+        if comparison is not None and trip not in eligible:
+            continue
         key = shapes_by_trip[trip]
         if key not in shapes or len(shapes[key]) < 2:
             continue
@@ -90,7 +120,8 @@ def match(day, version, raw):
         ordered = times[ids]
         keep = np.r_[True, ordered[1:] > np.maximum.accumulate(ordered[:-1])]
         unique = ids[keep]
-        opts = line.choices(points[unique])
+        options = line.choices(points[ids])
+        opts = [v for v, fresh in zip(options, keep) if fresh]
         clock = times[unique].tolist()
         live = forward(opts, clock)
         diagnostic(opts, clock, live, stats)
@@ -99,36 +130,52 @@ def match(day, version, raw):
             idx = ids[offset]
             k = ix[offset]
             stats["checks"] += 1
-            if times[idx] != clock[k] or not np.array_equal(points[idx], points[unique[k]]):
-                stats["conflict"] += 1
+            conflict = times[idx] != clock[k] or not np.array_equal(points[idx], points[unique[k]])
+            d = np.nan if conflict else live[k]
+            age = now[idx] - times[idx]
+            if comparison is not None and age > 30:
                 continue
-            d = live[k]
-            if not isfinite(d):
-                stats["refused"] += 1
+            args = (times[idx], line.length, measured, valid, targets, arrivals, departures)
+            reason, location = segment(d, *args)
+            if comparison is not None:
+                prior = ids[max(offset - 1, 0)]
+                consecutive = offset > 0 and now[prior] == previous.get(now[idx])
+                before = options[offset - 1] if consecutive else ()
+                placements = snapshots(options[offset], before, times[idx] - times[prior])
+                counts["positions"] += 1
+                counts["forward"] += int(location is not None)
+                fields = []
+                for mode, placement in zip(("single", "pair"), placements):
+                    why, alternative = segment(placement, *args)
+                    if alternative is not None:
+                        counts[mode] += 1
+                        if location is None:
+                            counts[mode + "_only"] += 1
+                        elif abs(placement - d) > NOISE:
+                            counts[mode + "_different"] += 1
+                    elif location is not None:
+                        loss = "ambiguous" if len(options[offset]) > 1 else why
+                        counts[mode + "_lost_" + loss] += 1
+                    fields.extend(alternative or (np.nan, np.nan))
+                anchor, delay = location or (np.nan, np.nan)
+                rows.append((trip, now[idx], age, anchor, targets[-1], delay, *fields))
                 continue
-            age = now[idx] - clock[k]
+            if location is None:
+                stats["conflict" if conflict else reason] += 1
+                continue
             if age > 180:
                 stats["old"] += 1
                 continue
-            j = bisect_right(measured, d)
-            if min(d, line.length - d) < MARGIN or not 0 < j < len(measured):
-                stats["edge"] += 1
-                continue
-            left, right = targets[valid[j - 1]], targets[valid[j]]
-            if right != left + 1 or arrivals[right] < departures[left]:
-                stats["untimed"] += 1
-                continue
-            frac = (d - measured[j - 1]) / (measured[j] - measured[j - 1])
-            delay = clock[k] - (departures[left] + frac * (arrivals[right] - departures[left]))
-            if abs(delay) > 3600:
-                stats["implausible"] += 1
-                continue
+            left, delay = location
             rows.append((trip, now[idx], age, left, targets[-1], delay))
-    stats["accepted"] = len(rows)
+    stats["accepted"] = sum(isfinite(row[3]) for row in rows)
     print(day, version, "matcher", dict(stats))
     calls["located"] = np.isfinite(distance)
     calls["company"] = calls.trip_id.map(runs.agency_id)
     calls["route"] = calls.trip_id.map(runs.route_short_name)
     calls["direction"] = calls.trip_id.map(runs.direction_id)
-    checks = pd.DataFrame(rows, columns=["trip_id", "now", "age", "anchor", "end", "delay"])
+    columns = ["trip_id", "now", "age", "anchor", "end", "delay"]
+    if comparison is not None:
+        columns.extend(["single_anchor", "single_delay", "pair_anchor", "pair_delay"])
+    checks = pd.DataFrame(rows, columns=columns)
     return calls.drop(columns=["stop_lat", "stop_lon"]), checks.sort_values("now").reset_index(drop=True)

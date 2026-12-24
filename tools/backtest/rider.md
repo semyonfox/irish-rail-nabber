@@ -200,3 +200,74 @@ cmp choices.csv "$scripts/rider_routes.csv"
 python "$scripts/rider.py" 1207 1208 1209 1210 1211 1214 1215 1216 1217 1218
 python "$scripts/rider_score.py"
 ```
+
+## Does matching require collector state?
+
+Keep the same route list, clock rules and labels. Compare the forward
+matcher with two simpler options on the same replay.
+
+* **Latest only** projects the most recent fix independently. It refuses
+  any ambiguity between separate stretches. No speed or reverse checks.
+* **Last two** takes just the matching vehicle from the preceding vehicle
+  poll on the same version, trip and service date. Use the same speed and
+  reverse checks as the forward matcher if that position projected
+  uniquely and has an earlier source time. Otherwise use latest only.
+  No search further back.
+
+Both use the same lateral distance limit, 600 m margins, consecutive
+mapped stops, schedule interpolation and one-hour delay limit. Evaluate
+on each method's own checks and also on the union of each method and
+forward, falling back to carried when only one has a GPS time. The
+comparison script verifies every forward result against the saved replay.
+
+```sh
+python "$scripts/rider.py" --snapshots 1207 1208 1209 1210 1211 1214 1215 1216 1217 1218
+python "$scripts/snapshot_score.py"
+```
+
+In `snapshots/metrics.csv`, own compares each method to carried. Joint
+compares matching calls and union includes fallbacks. For these two the
+baseline is the forward method. Lost compares forward to carried where
+the alternative declined. Extra compares the alternative to carried
+where forward declined.
+
+### Latest fix results
+
+Use the latest fix alone. All five offsets pass on both splits against
+carried. Each pair shows carried then GPS, in seconds or percentages.
+The forward results reproduced on every saved check.
+
+| Split | Offset | Method | Checks | Mean | Median | >1 min | >2 min | >3 min |
+|---|---:|---|---:|---|---|---|---|---|
+| develop | 0 | Forward | 1,326,461 | 183.3/115.3 | 110.3/71.1 | 23.81/21.10 | 14.14/10.26 | 8.32/5.14 |
+| develop | 0 | Latest | 1,326,891 | 184.4/116.1 | 110.5/71.2 | 23.79/21.16 | 14.15/10.32 | 8.34/5.19 |
+| develop | 0 | Two | 1,329,021 | 184.1/115.8 | 110.4/71.2 | 23.80/21.11 | 14.14/10.27 | 8.32/5.15 |
+| develop | 140 | Forward | 402,412 | 190.4/134.5 | 112.9/86.9 | 24.60/24.42 | 14.28/12.45 | 8.09/6.28 |
+| develop | 140 | Latest | 402,787 | 191.6/135.2 | 113.1/87.1 | 24.61/24.48 | 14.30/12.51 | 8.11/6.34 |
+| develop | 140 | Two | 403,375 | 191.4/135.0 | 113.0/87.0 | 24.60/24.43 | 14.29/12.46 | 8.10/6.29 |
+| test | 0 | Forward | 1,293,496 | 209.6/132.8 | 119.1/75.8 | 23.66/20.32 | 14.32/10.02 | 8.72/5.10 |
+| test | 0 | Latest | 1,294,518 | 210.6/133.6 | 119.4/76.0 | 23.65/20.39 | 14.33/10.10 | 8.74/5.17 |
+| test | 0 | Two | 1,296,546 | 210.1/133.2 | 119.2/75.9 | 23.66/20.34 | 14.33/10.05 | 8.74/5.13 |
+| test | 140 | Forward | 393,331 | 214.6/153.0 | 120.8/92.6 | 24.67/24.05 | 14.61/12.51 | 8.56/6.32 |
+| test | 140 | Latest | 394,124 | 215.6/154.0 | 121.0/92.8 | 24.65/24.10 | 14.61/12.58 | 8.56/6.38 |
+| test | 140 | Two | 394,553 | 215.2/153.6 | 120.9/92.7 | 24.66/24.06 | 14.62/12.53 | 8.58/6.35 |
+
+On development, latest covered 28.26% of eligible seconds and 39.29%
+with the boarding cutoff. Last two covered 28.30% and 39.35%. Of 651,134
+forward positions on the selected routes within 30 s at fetch, latest
+refused 2,133 (2,128 ambiguous) and accepted 9,525 others. No shared
+placement moved over 30 m. Last two refused 705 and moved six.
+
+On test, latest covered 26.44% and 36.96%, last two 26.47% and 37.00%.
+Of 629,705 forward positions latest refused 2,017 (2,014 ambiguous),
+accepted 10,828 others and moved none over 30 m. Last two refused 667
+and moved three. Ambiguity accounts for nearly all lost fixes.
+
+There is a small but important trade-off. At fetch, 5,426 test checks
+qualified only with latest versus forward. On these, estimates over two
+minutes late rose from 18.12% carried to 25.18% latest. With two fixes
+there were 3,715 extra checks versus forward, 17.50% carried to 18.98%
+GPS. Across the union with fallback at fetch, the two-minute rate was
+10.06% forward versus 10.12% latest. Monitor this risk. One previous
+position reduces it but would require another archive lookup and does
+not remove it. Neither estimate can confirm that a bus is still to come.

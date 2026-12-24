@@ -1,7 +1,8 @@
 import argparse
 import csv
+import json
 from bisect import bisect_left
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import timedelta
 from pathlib import Path
 from resource import RUSAGE_SELF, getrusage
@@ -21,6 +22,8 @@ WIDTH = OFFSETS[-1] + 2
 BANDS = [(-300, 0), (-600, -300), (-1200, -600), (-1800, -1200),
          (-3600, -1800), (0, 301), (301, 86400)]
 DTYPE = [("age", "u1"), ("offset", "u1"), ("base", "f4"), ("gps", "f4"), ("left", "f4")]
+MODES = ["gps", "single", "pair"]
+SNAPSHOT = DTYPE + [("single", "f4"), ("pair", "f4")]
 
 
 def routes():
@@ -70,6 +73,8 @@ def opportunities(target, changes, spans, rules):
     lines = target.line.to_numpy()
     values = changes[["fetched", "target", "direct", "onward", "skip"]].to_numpy(dtype=float)
     columns = ["fetched", "since", "poll", "start", "end", "age", "anchor", "delay"]
+    if "single_anchor" in spans:
+        columns.extend(["single_anchor", "single_delay", "pair_anchor", "pair_delay"])
     checks = spans[columns].to_numpy(dtype=float)
     batch = []
     for trip, idx in spans.groupby("trip_id", sort=False).indices.items():
@@ -81,7 +86,7 @@ def opportunities(target, changes, spans, rules):
         rows = values[groups[trip]].tolist()
         k = 0
         state = {}
-        for fetched, since, poll, start, end, age, anchor, delay in checks[idx].tolist():
+        for fetched, since, poll, start, end, age, anchor, delay, *extra in checks[idx].tolist():
             while k < len(rows) and rows[k][0] <= fetched:
                 t, seq, direct, onward, skip = rows[k]
                 state[int(seq)] = (t, direct, onward, skip)
@@ -100,8 +105,15 @@ def opportunities(target, changes, spans, rules):
                         continue
                     left = max(start, when + low) - poll
                     right = min(end, when + high) - poll
-                    usable = age if anchor < seq else np.nan
-                    batch.append((seq, when - poll, left, right, base, usable, delay))
+                    if extra:
+                        single, one, pair, two = extra
+                        batch.append((seq, when - poll, left, right, base, age,
+                                      delay if anchor < seq else np.nan,
+                                      one if single < seq else np.nan,
+                                      two if pair < seq else np.nan))
+                    else:
+                        usable = age if anchor < seq else np.nan
+                        batch.append((seq, when - poll, left, right, base, usable, delay))
         if len(batch) >= 80000:
             yield np.array(batch).T
             batch = []
@@ -109,9 +121,7 @@ def opportunities(target, changes, spans, rules):
         yield np.array(batch).T
 
 
-def record(batch, truth, totals, out):
-    seq, ahead, start, end, base, age, delay = batch
-    actual = truth[seq.astype(int)]
+def duration(ahead, start, end, base, age, totals):
     boarding_end = np.minimum(end, ahead + np.maximum(base, 0) + 601)
     for i, right in enumerate([end, boarding_end]):
         totals[i, 0] += np.maximum(right - start, 0).sum()
@@ -120,22 +130,35 @@ def record(batch, truth, totals, out):
         lower = (age[ok] * WIDTH + start[ok]).astype(int)
         upper = (age[ok] * WIDTH + np.minimum(WIDTH - 1, right[ok])).astype(int)
         bins += np.bincount(lower, minlength=len(bins)) - np.bincount(upper, minlength=len(bins))
+
+
+def record(batch, truth, totals, out):
+    seq, ahead, start, end, base, age, *estimates = batch
+    actual = truth[seq.astype(int)]
+    compare = len(estimates) > 1
+    if compare:
+        for i, estimate in enumerate(estimates):
+            usable = np.where(np.isfinite(estimate), age, np.nan)
+            duration(ahead, start, end, base, usable, totals[i])
+    else:
+        duration(ahead, start, end, base, age, totals)
     known = np.isfinite(actual) & (age <= 90)
     for offset in OFFSETS:
         keep = known & (start <= offset) & (offset < end)
-        rows = np.empty(keep.sum(), dtype=DTYPE)
+        rows = np.empty(keep.sum(), dtype=SNAPSHOT if compare else DTYPE)
         remain = ahead[keep] - offset
         rows["age"] = age[keep]
         rows["offset"] = offset
         rows["base"] = np.maximum(base[keep], -remain) - actual[keep]
-        rows["gps"] = np.maximum(delay[keep], -remain) - actual[keep]
+        for name, delay in zip(MODES, estimates):
+            rows[name] = np.maximum(delay[keep], -remain) - actual[keep]
         rows["left"] = actual[keep] + remain
         rows.tofile(out)
 
 
-def replay(code):
+def replay(code, snapshots=False):
     date = day(code)
-    root = Path("rider") / str(code)
+    root = Path("snapshots" if snapshots else "rider") / str(code)
     root.mkdir(parents=True, exist_ok=True)
     if (root / "checks.bin").exists():
         raise ValueError(f"{code} already complete")
@@ -147,11 +170,17 @@ def replay(code):
     raw["check"] = ~raw.duplicated(["trip_id", "fetched"], keep=False)
     polls, presence, pred = reports(date)
     totals = np.zeros((2, 1 + 91 * WIDTH), dtype=np.int64)
+    comparison = None
+    if snapshots:
+        totals = np.zeros((3, *totals.shape), dtype=np.int64)
+        previous = dict(zip(clock.fetched.iloc[1:], clock.fetched.iloc[:-1]))
+        counts = Counter()
+        comparison = previous, rules, counts
     with (root / "writing.bin").open("wb") as out:
         for version in VERSIONS[code]:
             periods = intervals(clock.fetched.to_numpy(), clock.feed_version_id.to_numpy(),
                                 version, polls, midnight(date + timedelta(days=1)))
-            calls, gps = match(date, version, raw[raw.feed_version_id == version])
+            calls, gps = match(date, version, raw[raw.feed_version_id == version], comparison)
             target = schedule(code, version, calls, rules)
             live = (presence.feed_version_id == version) & ~presence.cancel
             current = presence[live & presence.trip_id.isin(target.trip_id)]
@@ -168,9 +197,11 @@ def replay(code):
             del calls, gps
             for batch in opportunities(target, events, spans, rules):
                 record(batch, truth, totals, out)
-            print(code, version, "rows", out.tell() // np.dtype(DTYPE).itemsize,
+            print(code, version, "rows", out.tell() // np.dtype(SNAPSHOT if snapshots else DTYPE).itemsize,
                   "peak KiB", getrusage(RUSAGE_SELF).ru_maxrss)
             del target, spans, events
+    if snapshots:
+        (root / "positions.json").write_text(json.dumps(counts))
     np.save(root / "coverage.npy", totals)
     (root / "writing.bin").replace(root / "checks.bin")
 
@@ -178,5 +209,7 @@ def replay(code):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("codes", nargs="+", type=int)
-    for item in parser.parse_args().codes:
-        replay(item)
+    parser.add_argument("--snapshots", action="store_true")
+    args = parser.parse_args()
+    for item in args.codes:
+        replay(item, args.snapshots)
