@@ -26,17 +26,27 @@ function delaySeconds(scheduled: string | null, observed: string | null) {
   return ((difference + 43_200 + 86_400) % 86_400) - 43_200;
 }
 
-export function journeyCalls(stops: JourneyStop[]) {
+export function journeyCalls(
+  stops: JourneyStop[],
+  from?: string,
+  cancelled = false,
+) {
   const ordered = [...stops].sort((a, b) => a.locationOrder - b.locationOrder);
   let previous: { name: string; delay: number } | undefined;
   const calls = ordered.map((stop, index): Call => {
     // the api may fill the missing arrival at the origin and departure at
     // the terminus with 00:00:00
     const leaving =
-      index === 0 || (index < ordered.length - 1 && !!stop.actualDeparture);
+      index === 0 ||
+      (index < ordered.length - 1 &&
+        (stop.locationCode === from || !!stop.actualDeparture));
     const scheduled = leaving ? stop.scheduledDeparture : stop.scheduledArrival;
     const actual = leaving ? stop.actualDeparture : stop.actualArrival;
-    const expected = leaving ? stop.expectedDeparture : stop.expectedArrival;
+    const expected = cancelled
+      ? null
+      : leaving
+        ? stop.expectedDeparture
+        : stop.expectedArrival;
     const name = stop.locationFullName || stop.locationCode || "Unknown stop";
     const delay = delaySeconds(scheduled, actual ?? expected);
     const change =
@@ -64,6 +74,8 @@ export function journeyCalls(stops: JourneyStop[]) {
       change,
     };
   });
+
+  if (cancelled) return { calls, position: -1, marker: "" };
 
   // some stops never report an actual time, so the furthest one reached wins
   const reached = calls.findLastIndex(

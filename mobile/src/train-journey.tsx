@@ -10,11 +10,13 @@ import { useResource } from "./use-resource";
 export function TrainJourney({
   trainCode,
   trainDate,
+  cancelled = false,
   from,
   to,
 }: {
   trainCode: string;
   trainDate: string | null;
+  cancelled?: boolean;
   from?: string;
   to?: string;
 }) {
@@ -26,12 +28,17 @@ export function TrainJourney({
   // the collector reads each train's stops once a minute
   const journey = useResource(load, { interval: 60_000 });
   const stops = journey.data?.stops ?? [];
-  const list = journeyCalls(stops);
+  const list = journeyCalls(stops, from, cancelled);
   const current = list.calls[list.position];
   const stale = !!journey.error || !!journey.data?.stale;
 
   return (
     <View style={{ gap: 12 }}>
+      {cancelled ? (
+        <Copy variant="section" tone="bad">
+          Cancelled
+        </Copy>
+      ) : null}
       {journey.error ? (
         <Notice
           title={
@@ -50,8 +57,13 @@ export function TrainJourney({
       ) : null}
       {journey.kind === "loading" ? <Skeleton label="Loading stops" /> : null}
       {journey.data && !stops.length ? (
-        <Notice title="No stops yet" retry={journey.refresh}>
-          A train’s stops appear here shortly before it sets off.
+        <Notice
+          title={cancelled ? "No stops available" : "No stops yet"}
+          retry={journey.refresh}
+        >
+          {cancelled
+            ? undefined
+            : "A train’s stops appear here shortly before it sets off."}
         </Notice>
       ) : null}
       {stops.length ? (

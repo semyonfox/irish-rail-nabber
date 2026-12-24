@@ -10,6 +10,13 @@ export function useStations(enabled = true) {
   return useResource(stations, { enabled, maxAge: 1_800_000 });
 }
 
+function searchText(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("en-IE");
+}
+
 export function StationSearch({
   label = "Find a station",
   exclude,
@@ -27,13 +34,13 @@ export function StationSearch({
 }) {
   const eligible = (station: SavedStation) => station.stationCode !== exclude;
   const saved = useSavedStations().filter(eligible);
-  const needle = search.trim().toLocaleLowerCase("en-IE");
+  const needle = searchText(search.trim());
   const matches = (list.data ?? [])
     .filter(eligible)
     .filter((station) =>
-      `${station.stationDesc} ${station.stationCode}`
-        .toLocaleLowerCase("en-IE")
-        .includes(needle),
+      searchText(`${station.stationDesc} ${station.stationCode}`).includes(
+        needle,
+      ),
     )
     .sort((a, b) => a.stationDesc.localeCompare(b.stationDesc, "en-IE"));
   const limit = 32;

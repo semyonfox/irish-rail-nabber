@@ -73,17 +73,16 @@ export function assessment(
     return headline && note ? { label: null, count: null, note } : null;
 
   if (!arriveBy || (active && arriveBy.inTime / arriveBy.runs >= likelyShare)) {
-    if (note) {
-      const override = deadlineOverride(train, deadline);
-      return override
-        ? { label: override, count: null, note }
-        : {
-            label: `${note} We can't say if you'll make it.`,
-            count: null,
-            note: null,
-          };
-    }
-    return headline && !stale
+    if (stale) return null;
+    const override = deadlineOverride(train, deadline);
+    if (override) return { label: override, count: null, note };
+    if (note)
+      return {
+        label: `${note} We can't say if you'll make it.`,
+        count: null,
+        note: null,
+      };
+    return headline
       ? { label: "Not enough runs to judge", count: null, note: null }
       : null;
   }
