@@ -1,0 +1,89 @@
+import type { TripTrain } from "../graphql/trip";
+import { delayLabel, delayTone } from "./format";
+
+const timeZone = "Europe/Dublin";
+const clock = new Intl.DateTimeFormat("en-IE", {
+  timeZone,
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+const calendar = new Intl.DateTimeFormat("en-CA", { timeZone });
+const shortDate = new Intl.DateTimeFormat("en-IE", { timeZone, day: "numeric", month: "short" });
+
+export function tripTime(instant: string) {
+  return clock.format(Date.parse(instant));
+}
+
+export function dayLabel(instant: string, now: number) {
+  // compare calendar days, including the 23 and 25 hour days at clock changes
+  const day = Date.parse(calendar.format(Date.parse(instant)));
+  const today = Date.parse(calendar.format(now));
+  if (day === today) return "Today";
+  if (day - today === 86_400_000) return "Tomorrow";
+  return shortDate.format(Date.parse(instant));
+}
+
+export type Trip = { from: string; to: string };
+
+export function reverse({ from, to }: Trip) {
+  return { from: to, to: from };
+}
+
+export function defaultDirection(trip: Trip, now: number) {
+  return clock.format(now) < "13:00" ? trip : reverse(trip);
+}
+
+export function departure(train: TripTrain) {
+  if (train.state === "CANCELLED") return train.scheduledDeparture;
+  return train.expectedDeparture ?? train.scheduledDeparture;
+}
+
+export function tripBoard(trains: TripTrain[], now: number) {
+  const upcoming: TripTrain[] = [];
+  const recent: TripTrain[] = [];
+  for (const train of trains) {
+    if (
+      train.state === "DEPARTED" ||
+      train.state === "ARRIVED" ||
+      (train.state !== "CANCELLED" && Date.parse(departure(train)) + 60_000 <= now)
+    ) {
+      recent.push(train);
+    } else {
+      upcoming.push(train);
+    }
+  }
+  upcoming.sort((a, b) => Date.parse(departure(a)) - Date.parse(departure(b)));
+  const index = upcoming.findIndex((train) => train.state !== "CANCELLED");
+  const cancellations = upcoming.slice(0, index === -1 ? upcoming.length : index);
+  const later = upcoming.slice(cancellations.length);
+  return { cancellations, next: later.shift(), later, recent };
+}
+
+export function trainStatus(train: TripTrain, stale: boolean) {
+  switch (train.state) {
+    case "CANCELLED":
+      return { label: "Cancelled", tone: "bad" };
+    case "ARRIVED":
+      return {
+        label: train.expectedArrival ? `Arrived at ${tripTime(train.expectedArrival)}` : "Arrived",
+        tone: "neutral",
+      };
+    case "DEPARTED":
+      return {
+        label: train.expectedDeparture ? `Left at ${tripTime(train.expectedDeparture)}` : "Left",
+        tone: "neutral",
+      };
+  }
+  const delay = train.departureDelayMinutes;
+  if (!train.expectedDeparture || delay === null || (delay === 0 && !train.expectedArrival)) {
+    return { label: "No live time yet", tone: "muted" };
+  }
+  if (stale) {
+    return {
+      label: delay === 0 ? "Live time out of date" : `Last reported ${delayLabel(delay)}`,
+      tone: "warn",
+    };
+  }
+  return { label: delayLabel(delay), tone: delayTone(delay) };
+}
