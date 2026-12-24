@@ -4,6 +4,7 @@ pub mod bus;
 pub mod bus_history;
 pub mod bus_live;
 pub mod bus_published;
+mod bus_trip;
 mod insights;
 pub(crate) mod rail_freshness;
 pub(crate) mod rail_trip;
@@ -21,6 +22,7 @@ use bus::BusQuery;
 use bus_history::BusHistoryQuery;
 use bus_live::BusLiveQuery;
 use bus_published::BusPublishedQuery;
+use bus_trip::BusTripQuery;
 use insights::InsightsQuery;
 use rail_trip::RailTripQuery;
 use station::StationQuery;
@@ -44,6 +46,7 @@ pub struct Query(
     BusHistoryQuery,
     BusLiveQuery,
     BusPublishedQuery,
+    BusTripQuery,
     InsightsQuery,
 );
 
