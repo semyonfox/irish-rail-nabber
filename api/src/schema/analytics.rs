@@ -154,13 +154,13 @@ impl AnalyticsQuery {
             let rows = sqlx::query_as::<_, StationDelayStatsRow>(
             concat!(
                 "WITH recent AS (
-                    SELECT DISTINCT ON (train_code, station_code)
+                    SELECT DISTINCT ON (train_code, station_code, train_date)
                         train_code, station_code, late_minutes
                     FROM station_events
                     WHERE fetched_at > NOW() - make_interval(hours => $1)
                         AND late_minutes IS NOT NULL
                         AND NOT (", timetable_delay_outlier!(), ")
-                    ORDER BY train_code, station_code, fetched_at DESC
+                    ORDER BY train_code, station_code, train_date, fetched_at DESC
                 )
                 SELECT
                     r.station_code,
@@ -272,14 +272,14 @@ impl AnalyticsQuery {
             let rows = sqlx::query_as::<_, RouteReliabilityRow>(
             concat!(
                 "WITH recent AS (
-                    SELECT DISTINCT ON (train_code, station_code)
+                    SELECT DISTINCT ON (train_code, station_code, train_date)
                         train_code, origin, destination, late_minutes
                     FROM station_events
                     WHERE fetched_at > NOW() - make_interval(hours => $1)
                         AND late_minutes IS NOT NULL
                         AND origin IS NOT NULL AND destination IS NOT NULL
                         AND NOT (", timetable_delay_outlier!(), ")
-                    ORDER BY train_code, station_code, fetched_at DESC
+                    ORDER BY train_code, station_code, train_date, fetched_at DESC
                 )
                 SELECT
                     origin,
