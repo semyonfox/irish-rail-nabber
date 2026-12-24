@@ -18,6 +18,7 @@ export const RAIL_TRIP = gql`
         trainCode
         trainDate
         state
+        tracked
         scheduledDeparture
         expectedDeparture
         departureDelayMinutes
@@ -39,6 +40,7 @@ export interface TripTrain {
   trainCode: string;
   trainDate: string;
   state: "SCHEDULED" | "LIVE" | "DEPARTED" | "ARRIVED" | "CANCELLED";
+  tracked: boolean;
   scheduledDeparture: string;
   expectedDeparture: string | null;
   departureDelayMinutes: number | null;

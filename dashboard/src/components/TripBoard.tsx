@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { RailTrip, TripTrain } from "../graphql/trip";
 import {
   reportAge,
+  nextDayNotice,
   nextDepartureLabel,
   dayLabel,
   departure,
@@ -13,26 +14,29 @@ import { Card, Empty, Icon } from "./ui";
 
 const days = { WEEKDAY: "weekdays", SATURDAY: "Saturdays", SUNDAY: "Sundays" };
 
+type Section = "headline" | "later" | "earlier" | "cancelled";
+
 function Train({
   train,
   now,
   stale,
-  headline = false,
+  section,
 }: {
   train: TripTrain;
   now: number;
   stale: boolean;
-  headline?: boolean;
+  section: Section;
 }) {
   const { scheduledDeparture, expectedDeparture, scheduledArrival, expectedArrival, state, usual } =
     train;
+  const headline = section === "headline";
   const cancelled = state === "CANCELLED";
   const leaves = departure(train);
   const arrives = expectedArrival ?? scheduledArrival;
   const day = dayLabel(leaves, now);
   const arrivalDay = dayLabel(arrives, now);
   const status = trainStatus(train, stale);
-  const Heading = headline || cancelled ? "h2" : "h3";
+  const Heading = headline || section === "cancelled" ? "h2" : "h3";
   return (
     <article className={headline ? "trip-train headline" : "trip-train"}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -47,9 +51,9 @@ function Train({
           aria-atomic="true"
         >
           <span className="sr-only">
-            {day} {tripTime(leaves)}.{" "}
+            {day} {tripTime(leaves)}. {status.spoken ?? status.label}
           </span>
-          <span>{status.label}</span>
+          <span aria-hidden="true">{status.label}</span>
         </span>
       </div>
       <div className="trip-times">
@@ -93,11 +97,13 @@ function Train({
           </span>
         </p>
       )}
-      <p className="text-muted">
-        {usual
-          ? `Over 10 min late on ${usual.over10} of its last ${usual.runs} ${days[usual.dayKind]}`
-          : "Too few recorded arrivals to compare."}
-      </p>
+      {(section !== "later" || (usual && usual.over10 / usual.runs >= 0.25)) && (
+        <p className="text-muted">
+          {usual
+            ? `Over 10 min late on ${usual.over10} of its last ${usual.runs} ${days[usual.dayKind]}`
+            : "Too few recorded arrivals to compare."}
+        </p>
+      )}
     </article>
   );
 }
@@ -111,9 +117,15 @@ export default function TripBoard({ trip, failed }: { trip: RailTrip; failed: bo
   const { trains, liveUpdatedAt, liveStale, hasTimetable } = trip;
   const stale = liveStale || failed;
   const { cancellations, next, later, recent } = tripBoard(trains, now);
-  const tomorrow = next && dayLabel(departure(next), now) === "Tomorrow";
-  const row = (train: TripTrain) => (
-    <Train key={`${train.trainCode}-${train.trainDate}`} train={train} now={now} stale={stale} />
+  const notice = next && hasTimetable && nextDayNotice(departure(next), now);
+  const row = (train: TripTrain, section: Section) => (
+    <Train
+      key={`${train.trainCode}-${train.trainDate}`}
+      train={train}
+      now={now}
+      stale={stale}
+      section={section}
+    />
   );
 
   return (
@@ -135,15 +147,13 @@ export default function TripBoard({ trip, failed }: { trip: RailTrip; failed: bo
         </div>
       )}
       {cancellations.length > 0 && (
-        <Card className="divide-y divide-line border-l-4 border-bad">{cancellations.map(row)}</Card>
-      )}
-      {tomorrow && hasTimetable && (
-        <p className="font-semibold">No more trains today. The next one runs tomorrow.</p>
-      )}
-      {next ? (
-        <Card>
-          <Train train={next} now={now} stale={stale} headline />
+        <Card className="divide-y divide-line border-l-4 border-bad">
+          {cancellations.map((train) => row(train, "cancelled"))}
         </Card>
+      )}
+      {notice && <p className="font-semibold text-balance">{notice}</p>}
+      {next ? (
+        <Card>{row(next, "headline")}</Card>
       ) : (
         <Card>
           <Empty>
@@ -157,12 +167,12 @@ export default function TripBoard({ trip, failed }: { trip: RailTrip; failed: bo
       )}
       {later.length > 0 && (
         <Card title="Later trains">
-          <div className="divide-y divide-line">{later.map(row)}</div>
+          <div className="divide-y divide-line">{later.map((train) => row(train, "later"))}</div>
         </Card>
       )}
       {recent.length > 0 && (
         <Card title="Earlier trains">
-          <div className="divide-y divide-line">{recent.map(row)}</div>
+          <div className="divide-y divide-line">{recent.map((train) => row(train, "earlier"))}</div>
         </Card>
       )}
     </>

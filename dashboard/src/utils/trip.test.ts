@@ -1,12 +1,20 @@
 import { expect, test } from "vite-plus/test";
 import type { TripTrain } from "../graphql/trip";
-import { dayLabel, defaultDirection, trainStatus, tripBoard, tripTime } from "./trip";
+import {
+  dayLabel,
+  defaultDirection,
+  nextDayNotice,
+  trainStatus,
+  tripBoard,
+  tripTime,
+} from "./trip";
 
 const route = { from: "ATHLN", to: "HSTON" };
 const train: TripTrain = {
   trainCode: "A101",
   trainDate: "2026-07-14",
   state: "LIVE",
+  tracked: true,
   scheduledDeparture: "2026-07-14T23:05:00Z",
   expectedDeparture: "2026-07-14T23:17:00Z",
   departureDelayMinutes: 12,
@@ -33,6 +41,15 @@ test("uses Dublin calendar days and times even when the service started yesterda
   expect(dayLabel("2026-10-25T23:30:00Z", Date.parse("2026-10-24T23:30:00Z"))).toBe("Today");
 });
 
+test("names the next running day across a gap in the timetable", () => {
+  const now = Date.parse("2026-12-24T17:10:00Z");
+  expect(nextDayNotice("2026-12-24T18:00:00Z", now)).toBeNull();
+  expect(nextDayNotice("2026-12-25T09:00:00Z", now)).toContain("tomorrow");
+  expect(nextDayNotice("2026-12-27T09:00:00Z", now)).toBe(
+    "No more trains today. The next one is on Sunday 27 December.",
+  );
+});
+
 test("keeps a cancellation above the next train, even if a delay changes the running order", () => {
   const cancelled: TripTrain = { ...train, state: "CANCELLED" };
   const earlier = { ...train, expectedDeparture: "2026-07-14T23:14:00Z" };
@@ -53,9 +70,20 @@ test("keeps a cancellation above the next train, even if a delay changes the run
   expect(last.cancellations).toEqual([cancelled]);
 });
 
-test("only claims on time for current live times", () => {
+test("uses the station board’s delay labels and colours", () => {
+  expect(trainStatus({ ...train, departureDelayMinutes: 1 }, false)).toMatchObject({
+    label: "+1 min",
+    spoken: "1 min late",
+    tone: "neutral",
+  });
+  expect(trainStatus(train, false)).toMatchObject({ label: "+12 min", tone: "warn" });
+});
+
+test("only claims on time for current, tracked live times", () => {
   const punctual = { ...train, departureDelayMinutes: 0 };
-  expect(trainStatus(train, false).label).toBe("12 min late");
+  const untracked = { ...punctual, tracked: false };
+  expect(trainStatus(untracked, false)).toEqual({ label: "No delay reported", tone: "neutral" });
+  expect(trainStatus(untracked, true).label).toBe("Live time out of date");
   expect(trainStatus(punctual, false).label).toBe("On time");
   expect(trainStatus(punctual, true).label).toBe("Live time out of date");
   expect(trainStatus(train, true).label).toBe("Last reported 12 min late");

@@ -1,5 +1,5 @@
 import type { TripTrain } from "../graphql/trip";
-import { delayLabel, delayTone } from "./format";
+import { delayLabel, delayTone, shortDelay } from "./format";
 
 const timeZone = "Europe/Dublin";
 const clock = new Intl.DateTimeFormat("en-IE", {
@@ -10,6 +10,13 @@ const clock = new Intl.DateTimeFormat("en-IE", {
 });
 const calendar = new Intl.DateTimeFormat("en-CA", { timeZone });
 const shortDate = new Intl.DateTimeFormat("en-IE", { timeZone, day: "numeric", month: "short" });
+
+const fullDate = new Intl.DateTimeFormat("en-GB", {
+  timeZone,
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+});
 
 export function tripTime(instant: string) {
   return clock.format(Date.parse(instant));
@@ -22,6 +29,13 @@ export function dayLabel(instant: string, now: number) {
   if (day === today) return "Today";
   if (day - today === 86_400_000) return "Tomorrow";
   return shortDate.format(Date.parse(instant));
+}
+
+export function nextDayNotice(instant: string, now: number) {
+  const day = dayLabel(instant, now);
+  if (day === "Today") return null;
+  if (day === "Tomorrow") return "No more trains today. The next one runs tomorrow.";
+  return `No more trains today. The next one is on ${fullDate.format(Date.parse(instant))}.`;
 }
 
 export function reportAge(instant: string, now: number) {
@@ -104,5 +118,6 @@ export function trainStatus(train: TripTrain, stale: boolean) {
       tone: "warn",
     };
   }
-  return { label: delayLabel(delay), tone: delayTone(delay) };
+  if (delay === 0 && !train.tracked) return { label: "No delay reported", tone: "neutral" };
+  return { label: shortDelay(delay), spoken: delayLabel(delay), tone: delayTone(delay) };
 }
