@@ -16,7 +16,6 @@ export interface Movement {
   expectedDeparture: string | null;
   actualArrival: string | null;
   actualDeparture: string | null;
-  stopType: string | null;
 }
 
 export interface JourneyStop {
@@ -85,7 +84,7 @@ export function railStops(stops: Movement[], from?: string, cancelled = false): 
       label: actual ? (leaving ? "Left" : "Arrived") : "Expected",
       delay: delay === null ? null : Math.round(delay / 60),
       change: delta,
-      note: stop.stopType,
+      note: null,
     };
   });
 }

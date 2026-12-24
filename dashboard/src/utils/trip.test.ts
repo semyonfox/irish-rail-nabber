@@ -415,7 +415,6 @@ test("train changes use actual times across midnight and ignore changes under a 
     actualDeparture: "00:00:40",
     expectedArrival: null,
     expectedDeparture: "23:57:00",
-    stopType: null,
   };
   const middle = {
     ...origin,
