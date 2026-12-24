@@ -278,11 +278,13 @@ function serviceKey(service: TripBus | TripTrain) {
 export default function TripBoard({
   trip,
   failed,
+  interrupted = false,
   now,
   deadline,
 }: {
   trip: RailTrip | BusTrip;
   failed: boolean;
+  interrupted?: boolean;
   now: number;
   deadline?: string;
 }) {
@@ -290,7 +292,8 @@ export default function TripBoard({
   const { liveUpdatedAt, liveStale } = trip;
   const bus = "buses" in trip;
   const unavailable = !bus && !trip.hasTimetable;
-  const stale = liveStale || failed;
+  const updateMissing = liveStale || failed;
+  const stale = updateMissing || interrupted;
   const services = bus ? trip.buses : trip.trains;
   const { cancellations, next, later, recent } = tripBoard(services, now);
   const openService =
@@ -349,9 +352,9 @@ export default function TripBoard({
           onClose={() => setSelected(undefined)}
         />
       )}
-      {(stale || unavailable) && (
+      {(updateMissing || unavailable) && (
         <div className="tone-block p-4 text-sm" data-tone="warn" role="status">
-          {stale && (
+          {updateMissing && (
             <p>
               {failed && "Couldn’t refresh departures. "}
               Live times may be out of date.{" "}
