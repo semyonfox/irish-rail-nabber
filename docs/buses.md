@@ -127,6 +127,7 @@ See [bus operations](bus-operations.md) for configuration, checks, [history wind
 busStops(search: String, limit: Int = 50)
 busRealtimeStatus
 busStopBoard(stopId: String!, limit: Int = 30)
+busTrip(fromStopId: String!, toStopId: String!, after: String, limit: Int = 6)
 busRouteDelays(hours: Int = 24, limit: Int = 30)
 busVehicles(routeId: String, limit: Int = 2000)
 busLiveRouteShapes(limit: Int = 100)
@@ -181,6 +182,13 @@ not delay positions. The network page refreshes route statistics every minute.
 These browser requests read our cached API and consume no additional NTA
 requests. The map transition ends at each reported position; it does not
 predict movement between upstream polls.
+
+`busTrip` pairs stops in timetable order for the latest NTA TripUpdates poll.
+The importer keeps service IDs without calendars, so `hasTimetable` is false.
+An empty list means no confirmed match. Dated keys use the first departure or
+no start time, including cancellations without stop rows. Each time source is
+`REPORTED`, `CARRIED_FORWARD` or `NONE`. Estimates go stale after four minutes.
+`tracked` stays false because the feed cannot confirm actual arrivals.
 
 ## How much does carrying a delay help?
 
