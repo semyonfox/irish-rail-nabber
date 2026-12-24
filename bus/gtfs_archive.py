@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import math
 import zipfile
+import zlib
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -14,6 +16,8 @@ from typing import BinaryIO
 from bus.common import BUS_ROUTE_TYPES, DatabaseRow, FeedFormatError
 from bus.values import parse_gtfs_time
 from rail.timetable import service_days
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_AGENCY_ID = "__default_agency__"
 
@@ -104,11 +108,13 @@ def bus_calendar(archive: zipfile.ZipFile, services: set[str]) -> BusCalendar | 
             for _, row in _gtfs_rows(archive, name):
                 yield row
 
-    if files.isdisjoint({"calendar.txt", "calendar_dates.txt"}):
-        return None
     try:
+        if files.isdisjoint({"calendar.txt", "calendar_dates.txt"}):
+            raise FeedFormatError("missing calendar.txt and calendar_dates.txt")
         weekly = [r for r in rows("calendar.txt") if r["service_id"] in services]
         exceptions = [r for r in rows("calendar_dates.txt") if r["service_id"] in services]
+        if not weekly and not exceptions:
+            raise FeedFormatError("no calendar entries for bus services")
         info = next(rows("feed_info.txt"), {})
         dates = [r["date"] for r in exceptions]
         start = date.fromisoformat(
@@ -120,10 +126,11 @@ def bus_calendar(archive: zipfile.ZipFile, services: set[str]) -> BusCalendar | 
         if end < start or (end - start).days > 730:
             raise ValueError("invalid feed dates")
         active = service_days(weekly, exceptions, start, end)
-    except (ValueError, KeyError) as error:
-        raise FeedFormatError("invalid bus service calendar") from error
-    if services - active.keys():
-        raise FeedFormatError("bus trips reference unknown services")
+        if missing := services - active.keys():
+            raise FeedFormatError(f"calendar missing service ID {min(missing)}")
+    except (ValueError, KeyError, csv.Error, zipfile.BadZipFile, zlib.error, EOFError) as error:
+        logger.warning("importing bus timetable without service dates: %s", error)
+        return None
     return BusCalendar(
         start,
         end,
