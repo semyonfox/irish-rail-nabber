@@ -52,6 +52,13 @@ export default function Layout() {
         <Tabs.Screen
           name="index"
           options={{
+            title: "My trip",
+            tabBarIcon: ({ color }) => <Icon name="trip" colour={color} />,
+          }}
+        />
+        <Tabs.Screen
+          name="live"
+          options={{
             title: "Live",
             tabBarIcon: ({ color }) => <Icon name="live" colour={color} />,
           }}

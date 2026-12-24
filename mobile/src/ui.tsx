@@ -122,7 +122,7 @@ type ButtonProps = {
   primary?: boolean;
   busy?: boolean;
   disabled?: boolean;
-  icon?: "refresh" | "close";
+  icon?: "refresh" | "close" | "swap";
 };
 
 export function Button({
@@ -282,10 +282,12 @@ export function Row({
   children,
   onPress,
   first = false,
+  label,
 }: {
   children: ReactNode;
   onPress?: () => void;
   first?: boolean;
+  label?: string;
 }) {
   const colours = usePalette();
   const [focused, setFocused] = useState(false);
@@ -298,6 +300,7 @@ export function Row({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       onPress={onPress}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
