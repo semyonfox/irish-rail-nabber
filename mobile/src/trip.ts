@@ -15,18 +15,18 @@ const fullDay = new Intl.DateTimeFormat("en-GB", {
   month: "long",
 });
 
-function hour(now: number) {
+export function dublinHour(now: number) {
   return Number(dublinTime.format(now).slice(0, 2)) % 24;
 }
 
 export function returnDirection(now: number) {
-  return hour(now) >= 13;
+  return dublinHour(now) >= 13;
 }
 
 export function dayLabel(instant: string, now: number) {
   const day = calendar.format(Date.parse(instant));
   if (day === calendar.format(now)) return "";
-  const tomorrowNoon = now + (36 - hour(now)) * 3_600_000;
+  const tomorrowNoon = now + (36 - dublinHour(now)) * 3_600_000;
   return day === calendar.format(tomorrowNoon)
     ? "Tomorrow"
     : fullDay.format(Date.parse(instant));
@@ -107,7 +107,11 @@ export function tripStatus(
   return stale ? { ...status, label: `Last report: ${status.label}` } : status;
 }
 
-const days = { WEEKDAY: "weekdays", SATURDAY: "Saturdays", SUNDAY: "Sundays" };
+export const days = {
+  WEEKDAY: "weekdays",
+  SATURDAY: "Saturdays",
+  SUNDAY: "Sundays",
+};
 
 export function usualRecord(usual: TripTrain["usual"], later: boolean) {
   if (later && (!usual || usual.over10 * 4 < usual.runs)) return null;

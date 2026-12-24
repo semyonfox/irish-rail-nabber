@@ -2,6 +2,8 @@ import { useCallback, useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { dublinTime, type TripTrain } from "./api";
+import { arrivalText, assessment, deadlineFor } from "./arrive-by";
+import { ArriveByField } from "./arrive-by-field";
 import type { Trip } from "./saved-trips";
 import { useApi } from "./session";
 import { TrainJourney } from "./train-journey";
@@ -54,6 +56,8 @@ function TrainRow({
   now,
   stale,
   headline,
+  deadline,
+  lastLikely,
   later,
   first,
   onPress,
@@ -62,6 +66,8 @@ function TrainRow({
   now: number;
   stale: boolean;
   headline: boolean;
+  deadline: string | null;
+  lastLikely: boolean;
   later: boolean;
   first: boolean;
   onPress: () => void;
@@ -72,11 +78,18 @@ function TrainRow({
   const time = dublinTime.format(Date.parse(leaving));
   const scheduled = train.scheduledDeparture;
   const cancelled = train.state === "CANCELLED";
-  const arrivalTime = train.expectedArrival ?? train.scheduledArrival;
-  const arrival =
-    cancelled || train.state === "ARRIVED"
-      ? null
-      : `${train.expectedArrival ? "Expected" : "Scheduled"} arrival ${tripTime(arrivalTime, now, day)}`;
+  const arrival = arrivalText(
+    train,
+    now,
+    day,
+    stale ? "stale" : headline ? "range" : "estimate",
+  );
+  const result = assessment(train, deadline, stale);
+  const verdict =
+    result?.label ??
+    (deadline && headline && !stale ? "Not enough runs to judge" : null);
+  const count = headline ? result?.count : null;
+  const marker = lastLikely ? "Last train shown with this chance" : null;
   const details = [
     `Train ${train.trainCode}`,
     Date.parse(scheduled) !== Date.parse(leaving) &&
@@ -89,13 +102,17 @@ function TrainRow({
         .filter(Boolean)
         .join(" · ")
     : null;
-  const record = usualRecord(train.usual, later);
+  const record =
+    !train.usual && verdict ? null : usualRecord(train.usual, later);
   const accessible = [
     day,
     `Departure ${time}`,
     label,
     details,
     arrival,
+    verdict,
+    count,
+    marker,
     report && `Last report: ${report}`,
     record,
     "Show stops",
@@ -144,16 +161,36 @@ function TrainRow({
             {details}
           </Copy>
           {arrival ? <Copy variant="label">{arrival}</Copy> : null}
-          {report ? (
-            <Copy variant="small" tone="secondary">
-              {report}
-            </Copy>
-          ) : null}
         </View>
-        {record ? (
-          <Copy variant="small" tone="secondary">
-            {record}
-          </Copy>
+        {verdict ? (
+          <View style={{ gap: 2 }}>
+            <Copy
+              variant={headline ? "section" : "label"}
+              tone={lastLikely ? "brand" : "ink"}
+            >
+              {verdict}
+            </Copy>
+            {count ? <Copy variant="small">{count}</Copy> : null}
+            {marker ? (
+              <Copy variant="small" tone="brand">
+                {marker}
+              </Copy>
+            ) : null}
+          </View>
+        ) : null}
+        {report || record ? (
+          <View style={{ gap: 2 }}>
+            {report ? (
+              <Copy variant="small" tone="secondary">
+                {report}
+              </Copy>
+            ) : null}
+            {record ? (
+              <Copy variant="small" tone="secondary">
+                {record}
+              </Copy>
+            ) : null}
+          </View>
         ) : null}
       </View>
     </Row>
@@ -163,22 +200,27 @@ function TrainRow({
 export function TripBoard({
   trip,
   direction,
+  onTime,
+  saving,
   children,
 }: {
   trip: Trip;
   direction: ReactNode;
+  onTime: (value?: string) => void;
+  saving: boolean;
   children: ReactNode;
 }) {
   const [selected, setSelected] = useState<TripTrain>();
   const api = useApi();
   const from = trip.from.stationCode;
   const to = trip.to.stationCode;
+  const now = useNow();
+  const deadline = deadlineFor(trip.arriveBy, now);
   const load = useCallback(
-    (signal: AbortSignal) => api.railTrip(from, to, signal),
-    [api, from, to],
+    (signal: AbortSignal) => api.railTrip(from, to, deadline, signal),
+    [api, from, to, deadline],
   );
   const board = useResource(load, { interval: 45_000 });
-  const now = useNow();
   const data = board.data;
   if (selected)
     return <Stops train={selected} onBack={() => setSelected(undefined)} />;
@@ -188,9 +230,18 @@ export function TripBoard({
     now,
   );
 
+  const stale = !!board.error || !!data?.liveStale;
+  const lastLikely = later.findLast(
+    (train) =>
+      assessment(train, deadline, stale)?.label === "Very likely in time",
+  );
   const finished = data?.hasTimetable && noMoreToday;
   const cancelled = !next || headline.length > 1;
-  const title = finished ? "No more trains today" : "Next train";
+  const title = finished
+    ? "No more trains today"
+    : deadline
+      ? "Next departure"
+      : "Next train";
 
   function group(title: string, trains: TripTrain[]) {
     if (!trains.length) return null;
@@ -206,7 +257,9 @@ export function TripBoard({
               train={train}
               headline={train === next}
               later={trains === later}
-              stale={!!board.error || !!data?.liveStale}
+              stale={stale}
+              deadline={trains === earlier ? null : deadline}
+              lastLikely={train === lastLikely}
               now={now}
               first={index === 0}
               onPress={() => setSelected(train)}
@@ -223,7 +276,17 @@ export function TripBoard({
       refresh={board.refresh}
       refreshing={board.refreshing}
     >
-      {direction}
+      <View style={{ gap: 10 }}>
+        {direction}
+        <ArriveByField
+          key={from}
+          time={trip.arriveBy}
+          deadline={deadline}
+          now={now}
+          saving={saving}
+          onTime={onTime}
+        />
+      </View>
       {board.error ? (
         <Notice
           title={

@@ -61,6 +61,23 @@ const usualRun = z
   })
   .refine((run) => run.within5 + run.late6to10 + run.over10 === run.runs);
 
+const arrivalRange = z
+  .object({
+    earliest: instant,
+    likely: instant,
+    latest: instant,
+    runs: z.int().positive(),
+  })
+  .refine(({ earliest, latest }) => Date.parse(earliest) <= Date.parse(latest));
+
+const arriveByResult = z
+  .object({
+    inTime: z.int().nonnegative(),
+    runs: z.int().positive(),
+    basis: z.enum(["USUAL", "LIVE"]),
+  })
+  .refine(({ inTime, runs }) => inTime <= runs);
+
 const tripTrain = z.object({
   trainCode: z.string(),
   trainDate: z.iso.date(),
@@ -76,6 +93,8 @@ const tripTrain = z.object({
   arrivalDelayMinutes: z.int().nullable(),
   lastLocation: text,
   lastSeenAt: instant.nullable(),
+  arrivalRange: arrivalRange.nullable(),
+  arriveBy: arriveByResult.nullable(),
   usual: usualRun.nullable(),
 });
 
@@ -323,8 +342,17 @@ export function createApi(getToken: TokenGetter) {
         stale: feedIsStale(field("railFeedStatus"), "getStationDataByCodeXML"),
       };
     },
-    async railTrip(from: string, to: string, signal: AbortSignal) {
-      const field = await query(queries.RAIL_TRIP, { from, to }, signal);
+    async railTrip(
+      from: string,
+      to: string,
+      arriveBy: string | null,
+      signal: AbortSignal,
+    ) {
+      const field = await query(
+        queries.RAIL_TRIP,
+        { from, to, arriveBy },
+        signal,
+      );
       return decode(railTrip, field("railTrip"));
     },
     async trainJourney(

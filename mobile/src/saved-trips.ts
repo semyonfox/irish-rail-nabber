@@ -6,16 +6,17 @@ const station = z.object({
   stationCode: z.string().trim().min(1),
   stationDesc: z.string().trim().min(1),
 });
+const time = z.iso.time({ precision: -1 }).optional().catch(undefined);
 const schema = z.array(
   z
-    .object({ from: station, to: station })
+    .object({ from: station, to: station, arriveBy: time, returnBy: time })
     .refine(({ from, to }) => from.stationCode !== to.stationCode),
 );
 
 export type Trip = z.infer<typeof schema>[number];
 
-export function reverse({ from, to }: Trip): Trip {
-  return { from: to, to: from };
+export function reverse({ from, to, arriveBy, returnBy }: Trip): Trip {
+  return { from: to, to: from, arriveBy: returnBy, returnBy: arriveBy };
 }
 
 export function tripKey({ from, to }: Trip) {

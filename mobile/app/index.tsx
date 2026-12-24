@@ -192,7 +192,14 @@ export default function MyTrip() {
       </Screen>
     );
 
-  function select(trip: Trip) {
+  function select(route: Trip) {
+    const original = saved?.find(
+      (item) => tripKey(item.original) === tripKey(route),
+    )?.original;
+    const trip =
+      original && original.from.stationCode !== route.from.stationCode
+        ? reverse(original)
+        : (original ?? route);
     setError(false);
     setSaved((entries) =>
       entries?.map((entry) =>
@@ -219,11 +226,12 @@ export default function MyTrip() {
   const reversed =
     entry && entry.original.from.stationCode !== active.from.stationCode;
 
-  async function save(next: SavedTrip[]) {
+  async function save(next: SavedTrip[], updated?: Trip) {
     setSaving(true);
     try {
       await storeTrips(next.map(({ original }) => original));
       setSaved(next);
+      if (updated) setActive(updated);
       setError(false);
     } catch {
       setError(true);
@@ -236,6 +244,19 @@ export default function MyTrip() {
     <TripBoard
       key={key}
       trip={active}
+      saving={saving}
+      onTime={(arriveBy) => {
+        const current = { ...active, arriveBy };
+        if (!entry) {
+          setActive(current);
+          return;
+        }
+        const original = reversed ? reverse(current) : current;
+        void save(
+          saved.map((item) => (item === entry ? { original, current } : item)),
+          current,
+        );
+      }}
       direction={
         <View style={{ gap: 4 }}>
           <Direction

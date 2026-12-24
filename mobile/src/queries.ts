@@ -38,8 +38,8 @@ export const STATION_BOARD = `
 `;
 
 export const RAIL_TRIP = `
-  query RailTrip($from: String!, $to: String!) {
-    railTrip(from: $from, to: $to) {
+  query RailTrip($from: String!, $to: String!, $arriveBy: String) {
+    railTrip(from: $from, to: $to, arriveBy: $arriveBy) {
       from { code name }
       to { code name }
       hasTimetable
@@ -61,6 +61,17 @@ export const RAIL_TRIP = `
         arrivalDelayMinutes
         lastLocation
         lastSeenAt
+        arrivalRange {
+          earliest
+          likely
+          latest
+          runs
+        }
+        arriveBy {
+          inTime
+          runs
+          basis
+        }
         usual {
           runs
           since
