@@ -116,6 +116,25 @@ export function tripBoard(services: Service[], now: number) {
   };
 }
 
+export function heustonNotice(
+  train: TripTrain,
+  to: string,
+  now: number,
+  location = train.lastLocation,
+) {
+  const point = location?.trim().replace(/^(?:departed|arrived|passed)(?: at)? /i, "");
+  if (
+    to === "HSTON" &&
+    (train.state === "LIVE" || train.state === "DEPARTED") &&
+    train.expectedArrival &&
+    Date.parse(train.expectedArrival) < now &&
+    point &&
+    /^(?:PWESF|CHORC|Park West(?: (?:and|&) Cherry Orchard)?)$/i.test(point)
+  )
+    return "Last reported at Park West. Arrival at Heuston unconfirmed.";
+  return null;
+}
+
 export function trainStatus(train: TripTrain, stale: boolean) {
   switch (train.state) {
     case "CANCELLED":

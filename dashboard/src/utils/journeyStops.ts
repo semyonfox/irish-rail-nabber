@@ -1,6 +1,7 @@
 import type { BusTripStops } from "../graphql/trip";
 import { formatTime } from "./format";
 import { tripTime } from "./trip";
+import { positionLabel } from "./tripBus";
 
 export interface Movement {
   locationCode: string | null;
@@ -15,7 +16,6 @@ export interface Movement {
   expectedDeparture: string | null;
   actualArrival: string | null;
   actualDeparture: string | null;
-  stopType: string | null;
 }
 
 export interface JourneyStop {
@@ -84,7 +84,7 @@ export function railStops(stops: Movement[], from?: string, cancelled = false): 
       label: actual ? (leaving ? "Left" : "Arrived") : "Expected",
       delay: delay === null ? null : Math.round(delay / 60),
       change: delta,
-      note: stop.stopType,
+      note: null,
     };
   });
 }
@@ -97,6 +97,7 @@ export function busStops(journey: BusTripStops, now: number, stale: boolean) {
     .map((stop): JourneyStop => {
       const live = journey.state === "LIVE" && !stop.skipped && stop.source !== "NONE";
       const reported = live && stop.source === "REPORTED";
+      const position = live && stop.source === "POSITION";
       const row: JourneyStop = {
         sequence: stop.sequence,
         code: stop.stopId,
@@ -104,9 +105,13 @@ export function busStops(journey: BusTripStops, now: number, stale: boolean) {
         scheduled: tripTime(stop.scheduled),
         time: live && stop.expected ? tripTime(stop.expected) : null,
         label: "Expected",
-        delay: live ? stop.delayMinutes : null,
+        delay: live && !(position && stop.delayMinutes === 0) ? stop.delayMinutes : null,
         change: reported ? change(stop.changeMinutes, previous) : null,
-        note: live && stop.source === "CARRIED_FORWARD" ? "From an earlier stop" : null,
+        note: position
+          ? positionLabel
+          : live && stop.source === "CARRIED_FORWARD"
+            ? "From an earlier stop"
+            : null,
         skipped: stop.skipped,
       };
       if (reported) previous = stop.name;

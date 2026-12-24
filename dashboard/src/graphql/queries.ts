@@ -171,7 +171,6 @@ export const TRAIN_JOURNEY = gql`
       expectedDeparture
       actualArrival
       actualDeparture
-      stopType
     }
   }
 `;

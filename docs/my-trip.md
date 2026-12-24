@@ -69,9 +69,16 @@ previous Dublin service day through six days after the start date. Otherwise
 only `LIVE` and `CANCELLED` buses appear.
 
 A `SCHEDULED` bus has no live report. Expected times, delays and `lastSeenAt`
-are null. Sources are `REPORTED`, `CARRIED_FORWARD` or `NONE`. `operatorHasLive`
-means a route for that operator had delay samples in the last seven days,
-cached for six hours. Silence does not confirm a cancellation.
+are null. `operatorHasLive` means a route for that operator had delay samples
+in the last seven days, cached for six hours. Silence does not confirm a
+cancellation.
+
+Departure and arrival can use different sources. `REPORTED` uses the NTA
+forecast for that stop. `CARRIED_FORWARD` uses a delay from an earlier stop.
+On selected routes, Traein can replace a carried delay with a `POSITION`
+estimate calculated from the bus’s recent position on its route. Label it
+“Worked out from its position”, even for zero minutes of delay with
+`tracked` false. `NONE` leaves only the timetable.
 
 `busTripStops(tripId: String!, serviceDate: String!, to: String)` takes the
 service date from the bus row and returns null for an unknown run. Timed
@@ -80,7 +87,7 @@ stops appear in sequence, including skips. Pass the destination stop ID as
 arrival delay. Other calls prefer departure, as do all calls when `to` is
 omitted. `changeMinutes` compares the displayed delay with the previous
 `REPORTED` stop and is null on the first report and all other sources.
-These are NTA predictions, not observed arrivals.
+The same four sources apply to individual stops. None confirms an arrival.
 
 ## Will I make it?
 

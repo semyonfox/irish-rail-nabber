@@ -54,7 +54,13 @@ export default function BusTripDetail({
                 ` · ${service.operatorName || "This operator"} doesn’t share live times`}
             </p>
           ) : (
-            journey && <p>Expected times are NTA predictions.</p>
+            journey && (
+              <p>
+                {journey.stops.some((stop) => stop.source === "POSITION")
+                  ? "Estimates use NTA forecasts or the bus’s position."
+                  : "Expected times are NTA predictions."}
+              </p>
+            )
           )}
           {outdated && journey && <p role="status">Live times may be out of date.</p>}
           {next && (
