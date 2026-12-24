@@ -269,6 +269,9 @@ fn rate_limit_headers(headers: &mut axum::http::HeaderMap, used: i64, limit: i64
     );
 }
 
+#[derive(Clone)]
+pub struct AlertIp(pub String);
+
 pub async fn graphql_rate_limit(
     State(state): State<AppState>,
     request: Request,
@@ -293,13 +296,21 @@ pub async fn live_rail_rate_limit(
     metered_request(state, request, next, "live:").await
 }
 
-async fn metered_request(state: AppState, request: Request, next: Next, prefix: &str) -> Response {
+async fn metered_request(
+    state: AppState,
+    mut request: Request,
+    next: Next,
+    prefix: &str,
+) -> Response {
     let maybe_user = request
         .extensions()
         .get::<Option<AuthUser>>()
         .and_then(std::option::Option::as_ref);
     let ip = get_client_ip(&request);
     let (subject, role) = resolve_subject_and_role(maybe_user, &ip, prefix);
+    if prefix.is_empty() {
+        request.extensions_mut().insert(AlertIp(hash_identity(&ip)));
+    }
     let limit = plan_limit(&role);
     let used = match usage_store::record_daily_request(&state.pool, &subject, &role).await {
         Ok(used) => used,
