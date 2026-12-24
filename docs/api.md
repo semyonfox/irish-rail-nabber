@@ -360,9 +360,10 @@ The list includes `id`. Scheduled departures at the start count, those at
 the end do not. Overnight windows belong to the starting day.
 
 Each subscriber can save ten alerts. Daily limits are 30 operations per
-subscriber and 100 per IP. Each subscriber gets at most two decisions to
-notify per train and service date. A second requires cancellation or a
-delay at least ten minutes above the first.
+subscriber and 100 per IP. Each subscriber gets at most two delay
+alerts per train and service date. The second needs at least ten more minutes
+of delay. A cancellation always gets one alert of its own. The log gains a row
+only when the decision or the delay changes.
 
 ## Which trains a board shows
 

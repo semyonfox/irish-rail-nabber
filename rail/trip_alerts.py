@@ -43,10 +43,12 @@ def decide(*, minimum: int, delay: int | None, cancelled: bool, stale: bool,
         return Decision("departed")
     if stale:
         return Decision("stale")
-    if previous and (previous.cancelled or previous.number >= 2):
+    if previous and previous.cancelled:
         return Decision("already_alerted")
     if cancelled:
-        return Decision("cancelled", 2 if previous else 1)
+        return Decision("cancelled", previous.number + 1 if previous else 1)
+    if previous and previous.number >= 2:
+        return Decision("already_alerted")
     if delay is None or delay < minimum:
         return Decision("below_threshold")
     if previous:
@@ -151,4 +153,6 @@ async def check_trip_alerts(pool, thresholds):
                     decision = Decision("overlapping_window")
                 else:
                     selected.add(key)
+            if (decision.reason, delay) == (row["last_decision"], row["last_delay"]):
+                continue
             await send_alert(cursor, row, now, expected, delay, decision)

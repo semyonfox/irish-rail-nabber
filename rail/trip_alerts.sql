@@ -22,7 +22,8 @@ WITH direct AS MATERIALIZED (
          ORDER BY fetched_at DESC LIMIT 1) AS movement_poll
 )
 SELECT d.*, feeds.*, live.*, prior.alert_number, prior.delay_minutes AS prior_delay,
-       prior.cancelled AS prior_cancelled
+       prior.cancelled AS prior_cancelled,
+       last.last_decision, last.last_delay
 FROM direct d
 CROSS JOIN feeds
 CROSS JOIN LATERAL (
@@ -73,5 +74,12 @@ LEFT JOIN LATERAL (
       AND train_code = d.train_code AND alert_number IS NOT NULL
     ORDER BY alert_number DESC LIMIT 1
 ) prior ON true
+LEFT JOIN LATERAL (
+    SELECT decision AS last_decision, delay_minutes AS last_delay
+    FROM rail_trip_alert_log
+    WHERE subscriber_id = d.subscriber_id AND service_date = d.service_date
+      AND train_code = d.train_code AND alert_id = d.alert_id
+    ORDER BY id DESC LIMIT 1
+) last ON true
 WHERE d.cancelled_at IS NOT NULL OR live.expected_departure IS NOT NULL
 ORDER BY d.departure, d.min_delay_minutes, d.alert_id

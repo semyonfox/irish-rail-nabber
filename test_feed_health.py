@@ -21,7 +21,7 @@ from test_rail_movements import RecordingPool
 
 
 class TripAlertsTest(unittest.TestCase):
-    def test_second_alert_requires_ten_more_minutes_or_a_cancellation(self):
+    def test_repeat_alerts_require_ten_more_minutes_or_a_cancellation(self):
         def check(delay, previous=None, cancelled=False):
             return decide(minimum=5, delay=delay, cancelled=cancelled, stale=False,
                           departed=False, previous=previous).number
@@ -32,7 +32,8 @@ class TripAlertsTest(unittest.TestCase):
         self.assertIsNone(check(14, first))
         self.assertEqual(check(15, first), 2)
         self.assertEqual(check(None, first, True), 2)
-        self.assertIsNone(check(None, Previous(2, 15, False), True))
+        self.assertEqual(check(None, Previous(2, 15, False), True), 3)
+        self.assertIsNone(check(40, Previous(2, 15, False)))
         self.assertIsNone(check(40, Previous(1, None, True)))
 
     def test_stale_evidence_or_a_recorded_departure_blocks_an_alert(self):

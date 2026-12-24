@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS rail_trip_alert_log (
     train_code TEXT NOT NULL,
     decided_at TIMESTAMPTZ NOT NULL,
     decision TEXT NOT NULL,
-    alert_number SMALLINT CHECK (alert_number IN (1, 2)),
+    alert_number SMALLINT CHECK (alert_number BETWEEN 1 AND 3),
     scheduled_departure TIMESTAMPTZ NOT NULL,
     expected_departure TIMESTAMPTZ,
     delay_minutes INT,
