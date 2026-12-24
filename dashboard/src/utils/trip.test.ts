@@ -7,6 +7,7 @@ import {
   arrivalDeadline,
   dayLabel,
   defaultDirection,
+  heustonNotice,
   departure,
   nextDayNotice,
   trainStatus,
@@ -48,6 +49,20 @@ test("uses Dublin calendar days and times even when the service started yesterda
   expect(dayLabel(train.scheduledDeparture, Date.parse("2026-07-14T22:59:00Z"))).toBe("Tomorrow");
   expect(dayLabel(train.scheduledDeparture, Date.parse("2026-07-14T23:01:00Z"))).toBe("Today");
   expect(dayLabel("2026-10-25T23:30:00Z", Date.parse("2026-10-24T23:30:00Z"))).toBe("Today");
+});
+
+test("only flags an overdue Heuston arrival after a Park West report", () => {
+  const run = { ...train, lastLocation: "Departed Park West and Cherry Orchard" };
+  const at = Date.parse("2026-07-15T00:42:00Z");
+  expect(heustonNotice(run, "HSTON", at + 1)).toBe(
+    "Last reported at Park West. Arrival at Heuston unconfirmed.",
+  );
+  expect(heustonNotice(run, "HSTON", at - 1)).toBeNull();
+  expect(heustonNotice({ ...run, expectedArrival: null }, "HSTON", at + 1)).toBeNull();
+  expect(heustonNotice(run, "HSTON", at + 1, "PWESF")).toContain("unconfirmed");
+  expect(heustonNotice(run, "HSTON", at + 1, "KISHO")).toBeNull();
+  expect(heustonNotice({ ...run, state: "ARRIVED" }, "HSTON", at + 1)).toBeNull();
+  expect(heustonNotice(run, "KISHO", at + 1)).toBeNull();
 });
 
 test("names the next running day across a gap in the timetable", () => {

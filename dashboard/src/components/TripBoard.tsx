@@ -9,6 +9,7 @@ import {
   nextDayNotice,
   nextDepartureLabel,
   dayLabel,
+  heustonNotice,
   departure,
   trainStatus,
   tripBoard,
@@ -80,6 +81,7 @@ function TripTimes({
 
 function Train({
   train,
+  to,
   now,
   stale,
   section,
@@ -87,6 +89,7 @@ function Train({
   lastLikely,
 }: {
   train: TripTrain;
+  to: string;
   now: number;
   stale: boolean;
   section: Section;
@@ -152,7 +155,7 @@ function Train({
         <p className="flex items-start gap-1.5 text-ink-2">
           <Icon name="pin" className="mt-0.5 size-4 shrink-0" />
           <span>
-            {train.lastLocation}
+            {heustonNotice(train, to, now) ?? train.lastLocation}
             {train.lastSeenAt && (
               <span className="text-muted"> · {reportAge(train.lastSeenAt, now)}</span>
             )}
@@ -263,9 +266,8 @@ function StopSheet({
         <TrainDetail
           trainCode={service.trainCode}
           trainDate={service.trainDate}
-          trip={route}
+          trip={{ ...route, train: service, now }}
           stale={stale}
-          cancelled={service.state === "CANCELLED"}
           onClose={onClose}
         />
       )}
@@ -322,6 +324,7 @@ export default function TripBoard({
         ) : (
           <Train
             train={service}
+            to={trip.to.code}
             now={now}
             stale={stale}
             section={section}
