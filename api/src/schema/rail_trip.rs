@@ -100,7 +100,8 @@ struct Timetable {
     arrival: DateTime<Utc>,
     origin: Option<String>,
     destination: Option<String>,
-    cancelled: bool,
+    /// when NTA last listed the train as cancelled
+    cancelled: Option<DateTime<Utc>>,
 }
 
 #[derive(FromRow)]
@@ -193,7 +194,7 @@ impl Journey {
         };
         let (left, expected_departure) = time(true);
         let (arrived, expected_arrival) = time(false);
-        let state = if timetable.is_some_and(|t| t.cancelled) {
+        let state = if timetable.is_some_and(|t| t.cancelled.is_some()) {
             TripTrainState::Cancelled
         } else if arrived {
             TripTrainState::Arrived
@@ -317,6 +318,11 @@ async fn load_trip(pool: &PgPool, cache: &QueryCache, key: TripKey) -> Result<Ar
     } else {
         vec![]
     };
+    // every good poll renews or removes these, so an old one means the feed stopped
+    let old_cancellation = timetable.iter().any(|t| {
+        t.cancelled
+            .is_some_and(|seen| now - seen >= Duration::minutes(4))
+    });
     let mut runs = merge_trains(timetable, reports, after, limit as usize);
     let status = rail_feed_status(pool, cache).await.unwrap_or_default();
     let feeds: Vec<_> = status
@@ -348,7 +354,7 @@ async fn load_trip(pool: &PgPool, cache: &QueryCache, key: TripKey) -> Result<Ar
         has_timetable: stations.covered,
         timetable_updated_at: stations.imported_at.map(instant),
         live_updated_at: feeds.iter().filter_map(|f| f.last_success_at.clone()).max(),
-        live_stale,
+        live_stale: live_stale || old_cancellation,
     }))
 }
 
@@ -415,7 +421,7 @@ mod tests {
             arrival: at(29),
             origin: Some("Cork".into()),
             destination: Some("Dublin Heuston".into()),
-            cancelled: false,
+            cancelled: None,
         }
     }
 
@@ -525,7 +531,7 @@ mod tests {
         let live = merge_trains(vec![], reports(), at(-5), 6);
         assert_eq!(live[0].train.scheduled_departure, instant(at(2)));
         let mut cancelled = schedule();
-        cancelled.cancelled = true;
+        cancelled.cancelled = Some(at(-10));
         let runs = merge_trains(vec![cancelled], reports(), at(-5), 6);
         assert_eq!(runs[0].train.state, TripTrainState::Cancelled);
     }

@@ -11,7 +11,7 @@ WITH direct AS (
 )
 SELECT c.trip_id, c.service_date, c.train_code, c.departure, c.arrival,
        origin.station_desc AS origin, c.headsign AS destination,
-       cancelled.trip_id IS NOT NULL AS cancelled
+       cancelled.last_seen AS cancelled
 FROM candidates c
 LEFT JOIN rail_trip_cancellations cancelled USING (service_date, trip_id)
 LEFT JOIN LATERAL (
