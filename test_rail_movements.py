@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime, time
 from unittest.mock import AsyncMock
 
 from daemon import TYPE_MAP_REFRESH_INTERVAL, TYPE_MAP_RETRY_SECONDS, IrishRailDaemon
+from rail.calls import Movement, final_calls
 from rail.notices import classify_service_alert, parse_service_alert
 from rail.timetable import WEEKDAYS, elapsed, service_days, service_start
 
@@ -69,6 +70,30 @@ class TimetableTests(unittest.TestCase):
         self.assertEqual(spring, datetime(2026, 3, 28, 23, tzinfo=UTC))
         self.assertEqual(autumn, datetime(2026, 10, 25, tzinfo=UTC))
         self.assertEqual(spring + elapsed("25:19:00"), datetime(2026, 3, 30, 0, 19, tzinfo=UTC))
+
+
+class FinalCallTests(unittest.TestCase):
+    def test_manual_arrival_before_an_automatic_pass_is_invalid(self):
+        day = date(2026, 12, 23)
+        passing = Movement("A203", 40, "PWESF", "T", time(8, 20), None,
+                           time(8, 28, 48), None, True, False)
+        destination = Movement("A203", 44, "HSTON", "D", time(8, 29), time(0),
+                               time(8, 21), time(0), False, False)
+        call, = final_calls(day, [passing, destination])
+        self.assertEqual(call[5:], (None, time(8, 21), None, -480, None, False, False))
+        later, = final_calls(day, [passing, destination._replace(arrival=time(8, 39))])
+        self.assertTrue(later[-1])
+
+    def test_midnight_wrap_and_copied_arrival(self):
+        origin = Movement("E1", 1, "BRAY", "O", time(0), time(23, 55),
+                          None, time(23, 57), False, True)
+        stop = Movement("E1", 2, "SHILL", "S", time(23, 58), None,
+                        time(0, 3), None, True, False)
+        day = date(2026, 12, 23)
+        _, call = final_calls(day, [origin, stop])
+        self.assertEqual(call[8:], (300, None, True, True))
+        _, copied = final_calls(day, [origin, stop._replace(arrival=origin.departure)])
+        self.assertFalse(copied[-1])
 
 
 class MovementDedupTests(unittest.IsolatedAsyncioTestCase):

@@ -1,6 +1,6 @@
 # Scraper (daemon)
 
-The Python daemon polls the Irish Rail Realtime API on a fixed cadence, deduplicates by content hash, and writes time-series rows to TimescaleDB. It is the only writer of the rail tables. `daemon.py` holds the polling and the schedule, and `rail/` holds the parsing, SQL and rollups. Bus data has its own daemon ([buses.md](buses.md)).
+The Python daemon polls the Irish Rail Realtime API on a fixed cadence, deduplicates by content hash, and writes time-series rows to TimescaleDB. The bus daemon also writes rail cancellations from its TripUpdates poll. `daemon.py` holds the polling and the schedule, and `rail/` holds the parsing, SQL and rollups. Bus data has its own daemon ([buses.md](buses.md)).
 
 For upstream API behaviour and field semantics, see [data-sources.md](data-sources.md).
 
@@ -31,6 +31,8 @@ The April 2026 benchmark showed upstream refreshing trains about every 10s and b
 | Delay history rollup | 5 min | recomputes the current hour and the two before it |
 | Customer notices (`connect.irishrail.ie/realtime/messages`) | 120s, off with `RAIL_NOTICES=0` | notices are posted by hand, 20 or so live at once |
 | Alert impact matching | 15 min | only alerts that ended more than 2h ago, once each |
+| NTA rail timetable | 6h | conditional download, expand the window again each day |
+| Rail call history | 1h | up to three finished service days, newest first |
 | Rail segment rollup | 1h | one service day at a time from 04:00 the next morning, backfilling 3 older days per run |
 
 ## Feed health alerts
@@ -116,6 +118,32 @@ Impact matching runs for `delay`, `disruption` and `works` alerts once they are 
 - `pre_avg_late` and `pre_baseline_avg_late`: the 2 hours before the alert, today and on those weekdays
 
 If `pre_avg_late` is well above `pre_baseline_avg_late`, delays were already building before the notice's stated start. That is not the same as before it was posted: only `first_seen` says when it appeared, to within the 2 minute poll. The measured window is capped at 24 hours and ends at `impact_window_end`. Alerts that were withdrawn or stopped being seen before their start get no impact. Averages are weighted by station calls and cover all trains at the corridor stations, not only the affected ones. Baseline weeks are offset by 7 days in UTC, so the week either side of a clock change compares hours one apart.
+
+### My trip
+
+`rail/timetable.py` matches GTFS stops to the nearest station within 3 km. Belfast is
+about 2.5 km from the coordinates in the station list. The API accepts both codes at
+each of the five stations that have separate fast lines west of Heuston.
+
+The daemon keeps the last successful ZIP in memory and checks its ETag or Last-Modified
+when available. Each new file or Dublin date replaces `rail_timetable_calls` from
+yesterday through eight days ahead in one transaction. If a new feed begins today,
+yesterday's calls stay for trains still running after midnight. `rail_timetable_import`
+records the file hash, validators, import time, feed dates and expanded window. A day
+with no service can fall inside that window. GTFS times count from local noon minus
+twelve elapsed hours, including on clock changes.
+
+After storing bus data the bus daemon matches cancelled trips in the full TripUpdates
+snapshot against the timetable by service date and trip ID. It removes withdrawn
+cancellations from `rail_trip_cancellations` in the same statement. A failed rail
+write leaves the bus poll intact.
+
+`rail/calls.py` keeps each finished train's last report per stop in `rail_calls`.
+The delays use Irish Rail's working times. The rollup checks arrivals against the
+previous departure and the last automatic passing, including timing points. It
+keeps rejected observations with `valid_arrival` false. Raise `RAIL_CALL_LOGIC`
+to reprocess days recorded in `rail_call_rollup_days` with an earlier version.
+The lookback and 04:00 cut-off follow the segment rollup.
 
 ### Segment delay
 
