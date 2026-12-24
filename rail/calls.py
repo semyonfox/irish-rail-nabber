@@ -1,4 +1,4 @@
-"""Final station calls for the run history on My trip."""
+"""Final station calls and timing points for My trip."""
 
 import logging
 from datetime import time
@@ -8,7 +8,7 @@ from typing import NamedTuple
 from rail.rollups import RAIL_SEGMENT_DAYS_PER_RUN, RAIL_SEGMENT_LOOKBACK_DAYS, rail_day_params
 
 logger = logging.getLogger(__name__)
-RAIL_CALL_LOGIC = 2
+RAIL_CALL_LOGIC = 3
 SENSOR_OVERLAP_SECONDS = 180
 
 MOVEMENTS = """
@@ -72,7 +72,13 @@ def final_calls(day, movements):
                 if automatic and passing is not None:
                     if last_auto is None or delay(passing, last_auto) > 0:
                         last_auto = passing
-            if row.kind == "T" or not row.station:
+            if not row.station:
+                continue
+            if row.kind == "T":
+                if departure is None:
+                    departure, sd = arrival, sa
+                yield (day, train, row.order, row.station, None, sd, None, departure,
+                       None, delay(departure, sd), False, False)
                 continue
             previous_departure, previous_schedule = departure, sd
             yield (day, train, row.order, row.station, sa, sd, arrival, departure,

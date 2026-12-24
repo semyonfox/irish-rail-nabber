@@ -23,11 +23,13 @@ WITH history AS MATERIALIZED (
     SELECT service_date, train_code, stop_order, station_code, actual_departure,
            actual_arrival, arrival_delay_s, departure_delay_s,
            valid_arrival, auto_arrival,
-           lag(actual_departure) OVER (
-               PARTITION BY service_date, train_code ORDER BY stop_order
-           ) AS previous_departure
+           (extract(epoch FROM actual_arrival - lag(actual_departure) OVER journey)::int
+            + 129600) %% 86400 - 43200 AS run_s,
+           (extract(epoch FROM scheduled_arrival - lag(scheduled_departure) OVER journey)::int
+            + 129600) %% 86400 - 43200 AS scheduled_run_s
     FROM rail_calls
     WHERE service_date >= %(as_of)s::date - 60 AND service_date < %(as_of)s
+    WINDOW journey AS (PARTITION BY service_date, train_code ORDER BY stop_order)
 ), pairs AS (
     SELECT DISTINCT ON (x.train_code, x.station_code, y.station_code, x.service_date)
            x.train_code, x.station_code AS from_code, y.station_code AS to_code,
@@ -38,9 +40,8 @@ WITH history AS MATERIALIZED (
       AND y.station_code = ANY(%(targets)s::text[])
       AND (extract(epoch FROM y.actual_arrival - x.actual_departure)::int
            + 129600) %% 86400 > 43200
-      AND (y.previous_departure IS NULL OR
-           (extract(epoch FROM y.actual_arrival - y.previous_departure)::int
-            + 129600) %% 86400 > 43200)
+      AND (y.run_s IS NULL OR y.scheduled_run_s IS NULL OR
+           (y.run_s > 0 AND abs(y.run_s - y.scheduled_run_s) <= 3600))
     ORDER BY x.train_code, x.station_code, y.station_code, x.service_date,
              x.stop_order, y.stop_order
 )

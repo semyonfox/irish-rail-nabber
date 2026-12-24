@@ -142,9 +142,15 @@ snapshot against the timetable by service date and trip ID. It removes withdrawn
 cancellations from `rail_trip_cancellations` in the same statement. A failed rail
 write leaves the bus poll intact.
 
-`rail/calls.py` keeps each finished train's last report per stop in `rail_calls`.
-The delays use Irish Rail's working times. The rollup checks arrivals against the
-previous departure and the last automatic passing, including timing points.
+`rail/calls.py` keeps each finished train's last report per station and timing
+point in `rail_calls`. For a timing point, store the passing in the departure
+columns. Use the actual departure and its working time if reported, otherwise
+the actual arrival and its working time. Arrival times and arrival delay stay
+null and `valid_arrival` is false. A timing point can start a prediction but
+cannot be its destination or contribute to `usual`.
+
+Station delays use Irish Rail's working times. The rollup checks arrivals against
+the previous station departure and the last automatic passing, including timing points.
 Sensors can overlap by up to three minutes. The rollup accepts that overlap for
 automatic arrivals only and keeps the latest passing as the reference for the
 next stop. It keeps rejected observations with `valid_arrival` false. Raise `RAIL_CALL_LOGIC`
@@ -166,15 +172,17 @@ lock and `rail_range_days` cover overlapping starts and restarts. A run still
 going at 02:00 is cancelled. Backfilling an older date never moves the published
 window backwards.
 
-**History.** `rail/arrival_model.py` pairs an actual departure with later valid
-automatic arrivals on the same journey in `rail_calls`. At least 80% of the
-recorded arrivals at a destination must have been automatic. A sample is the
-arrival delay minus the departure delay, in seconds. `rail_arrival_ranges` stores
-sorted samples by train code and ordered station pair. If a station appears
-twice, take the first valid pair in stop order. Each service date contributes
-at most once. Fewer than 30 runs in 60 days means no range or LIVE count. This
-usually affects Saturday and Sunday trains. Show Irish Rail's estimate and the
-USUAL count when available.
+**History.** `rail/arrival_model.py` pairs a departure or timing point passing
+with later valid automatic arrivals on the same journey in `rail_calls`. When the
+preceding call has both scheduled and actual times, the run from that call must
+be positive and within an hour of its scheduled duration. This includes timing
+points. At least 80% of the recorded arrivals at a destination must have been
+automatic. A sample is the arrival delay minus the departure delay, in seconds.
+`rail_arrival_ranges` stores sorted samples by train code and ordered station
+pair. If a station appears twice, take the first valid pair in stop order.
+Each service date contributes at most once. Fewer than 30 runs in 60 days
+means no range or LIVE count. This usually affects Saturday and Sunday trains.
+Show Irish Rail's estimate and the USUAL count when available.
 
 **Replay.** Score against the previous publication, rebuilding from the preceding
 60 dates for backfills. `rail/arrival_replay.py` reads movement changes in fetch

@@ -115,10 +115,24 @@ class FinalCallTests(unittest.TestCase):
                            time(8, 28, 48), None, True, False)
         destination = Movement("A203", 44, "HSTON", "D", time(8, 29), time(0),
                                time(8, 21), time(0), False, False)
-        call, = final_calls(day, [passing, destination])
+        point, call = final_calls(day, [passing, destination])
+        self.assertEqual(point[4:], (None, time(8, 20), None, time(8, 28, 48),
+                                     None, 528, False, False))
         self.assertEqual(call[5:], (None, time(8, 21), None, -480, None, False, False))
-        later, = final_calls(day, [passing, destination._replace(arrival=time(8, 39))])
+        _, later = final_calls(day, [passing, destination._replace(arrival=time(8, 39))])
         self.assertTrue(later[-1])
+
+    def test_timing_point_uses_departure_without_replacing_the_previous_station(self):
+        day = date(2026, 12, 22)
+        origin = Movement("A1", 1, "CORK", "O", None, time(6), None, time(6), False, True)
+        point = Movement("A1", 2, "T1", "T", time(6, 8), time(6, 10),
+                         time(6, 9), time(6, 12), True, True)
+        stop = Movement("A1", 3, "MLOW", "S", time(6, 15), None,
+                        time(6, 12), None, False, False)
+        _, passing, arrival = final_calls(day, [origin, point, stop])
+        self.assertEqual(passing[4:], (None, time(6, 10), None, time(6, 12),
+                                       None, 120, False, False))
+        self.assertTrue(arrival[-1])
 
     def test_overlapping_sensors_do_not_move_the_last_passing_back(self):
         day = date(2026, 12, 22)
@@ -127,10 +141,10 @@ class FinalCallTests(unittest.TestCase):
                         time(8, 7, 42), time(8, 9, 48), True, True)
         manual = Movement("D302", 8, "CNOCK", "D", time(8, 11), None,
                           time(8, 10), None, False, False)
-        first, second = final_calls(day, [point, stop, manual])
+        _, first, second = final_calls(day, [point, stop, manual])
         self.assertTrue(first[-1])
         self.assertFalse(second[-1])
-        earlier, = final_calls(day, [point, stop._replace(arrival=time(8, 7, 41))])
+        _, earlier = final_calls(day, [point, stop._replace(arrival=time(8, 7, 41))])
         self.assertFalse(earlier[-1])
 
     def test_midnight_wrap_and_simultaneous_automatic_reports(self):
