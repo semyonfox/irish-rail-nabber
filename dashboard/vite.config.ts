@@ -41,7 +41,6 @@ function bundleBudgets(): Plugin {
   };
 }
 
-// a second copy of the stack sets API_PORT, see docs/testing.md
 const API = `http://localhost:${process.env.API_PORT ?? "8001"}`;
 
 export default defineConfig({

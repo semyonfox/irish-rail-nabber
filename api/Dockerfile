@@ -1,6 +1,5 @@
 FROM rust:1.100-slim@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS builder
 WORKDIR /app
-# dependencies get their own layer, so a source change only compiles this crate
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --release --locked
 COPY feed-stale-seconds.json ./

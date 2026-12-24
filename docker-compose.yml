@@ -1,6 +1,4 @@
-# the live stack is the project irish-rail-nabber, which is also this repo's
-# usual folder name. without its own name, a plain up or down here would act on
-# the live containers and database
+# without its own name, up or down here would act on the live containers and database
 name: irish-rail-local
 
 services:
