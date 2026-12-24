@@ -38,15 +38,8 @@ from pathlib import Path
 from types import FrameType
 from typing import Any, BinaryIO
 
-try:
-    import aiohttp
-except ModuleNotFoundError:
-    aiohttp = None  # type: ignore[assignment]
-
-try:
-    from psycopg_pool import AsyncConnectionPool
-except ModuleNotFoundError:
-    AsyncConnectionPool = None  # type: ignore[assignment,misc]
+import aiohttp
+from psycopg_pool import AsyncConnectionPool
 
 from bus.alerts import parse_service_alerts, store_service_alerts
 from bus.cleanup import prune_working_tables
@@ -144,9 +137,6 @@ class NtaBusDaemon:
             )
 
     async def init(self) -> None:
-        if aiohttp is None or AsyncConnectionPool is None:
-            raise RuntimeError("runtime packages are missing; install requirements.txt")
-
         pool = AsyncConnectionPool(
             self.database_url,
             min_size=1,

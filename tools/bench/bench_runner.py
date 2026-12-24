@@ -324,14 +324,14 @@ def _bench_subprocess_cold_start(cmd: list[str], runs: int) -> dict[str, float]:
 
 def run_cold_start_suite(iterations: int) -> dict[str, dict[str, float]]:
     runs = max(3, min(iterations, 7))
-    rail_import_snippet = (
+    # the collectors only need these packages at runtime, so stand-ins time our own modules
+    package_stubs = (
         "import sys, types; "
         "[sys.modules.setdefault(m, types.ModuleType(m)) for m in ('aiohttp','psycopg','psycopg_pool')]; "
         "setattr(sys.modules['aiohttp'], 'ClientTimeout', lambda **k: k); "
         "setattr(sys.modules['aiohttp'], 'ClientSession', object); "
         "setattr(sys.modules['aiohttp'], 'ClientError', Exception); "
         "setattr(sys.modules['psycopg_pool'], 'AsyncConnectionPool', object); "
-        "import daemon"
     )
     node_import_snippet = (
         "import { registerHooks } from 'node:module';"
@@ -344,10 +344,10 @@ def run_cold_start_suite(iterations: int) -> dict[str, dict[str, float]]:
     )
     return {
         "cold_start_bus_daemon": _bench_subprocess_cold_start(
-            [sys.executable, "-c", "import bus_daemon"], runs
+            [sys.executable, "-c", package_stubs + "import bus_daemon"], runs
         ),
         "cold_start_rail_daemon": _bench_subprocess_cold_start(
-            [sys.executable, "-c", rail_import_snippet], runs
+            [sys.executable, "-c", package_stubs + "import daemon"], runs
         ),
         "cold_start_dashboard_utils": _bench_subprocess_cold_start(
             ["node", "--input-type=module", "-e", node_import_snippet], runs
