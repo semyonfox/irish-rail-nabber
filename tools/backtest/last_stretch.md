@@ -127,3 +127,33 @@ uses the fixed Park West codes. It does not replace the test. The
 park-unchanged-clock file checks the subset whose movement clock still
 agrees with the initial fetch. Min and max late assume every missing
 arrival was on time or every one was late and all those trains ran.
+
+## New Heuston dates
+
+The original December export contains an empty 13 December file. The
+already-seen summary covers 22 dates. No missing date is accepted in
+development, test or the prospective check.
+
+Save the fitted Park West tables privately once. The check command reads
+new daily files directly from the calls directory and requires a fresh
+output directory. No development data or station lookup is needed at
+check time. The optional departure audit is independent of the forecast.
+
+```sh
+python heuston.py freeze "$work" "$work/heuston.json"
+python heuston.py check "$work/heuston.json" "$sha256" "$calls" 2026-12-28 2027-02-07 "$work/prospective"
+```
+
+Use the digest printed when freezing. Do not derive it again from the
+file being checked. Keep the 04:00 cut-off for comparability. Reconcile
+later arrivals separately to measure censoring, especially on late trains.
+
+Fix the next decision before looking at new days. Check 42 whole service
+dates once. Assess each code and age separately. Require at least 500
+paired arrivals on 28 distinct dates, at least 70% of live triggers paired,
+and no difference over ten percentage points between checked and all
+triggers in the mix of services, scheduled hours or delay bands. Require
+the gain and coverage checks above, plus at least 80% within two minutes
+and 95% within five. Keep past predictions out of the UI. A failure or
+insufficient evidence means no release for that point and age. These are
+operating criteria, not evidence that manual clocks equal platform times.

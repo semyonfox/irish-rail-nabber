@@ -17,10 +17,15 @@ def difference(a, b):
 
 
 def load(root, split):
-    rows = pd.read_csv(root / f"{split}.csv", parse_dates=["day"], keep_default_na=False, na_values=[""])
-    start, end = SPLITS[split]
-    if set(rows.day) != set(pd.date_range(start, end)) or rows.duplicated(["train", "day"]).any():
-        raise ValueError(f"{split} missing dates or repeated journeys")
+    gaps = {"2026-12-13"} if split == "seen" else set()
+    return read_rows(root / f"{split}.csv", *SPLITS[split], gaps)
+
+
+def read_rows(path, start, end, gaps=()):
+    rows = pd.read_csv(path, parse_dates=["day"], keep_default_na=False, na_values=[""])
+    expected = set(pd.date_range(start, end)) - set(pd.to_datetime(list(gaps)))
+    if set(rows.day) != expected or rows.duplicated(["train", "day"]).any():
+        raise ValueError(f"{path} missing dates or repeated journeys")
     rows["seen"] = rows.actual.notna()
     rows["moving"] = rows["last"] != "-"
     rows["auto"] = rows.flag == "t"
@@ -109,10 +114,9 @@ def audit(rows, out):
         write(runs(heuston, [key]), out / f"park-{key}.csv")
 
 
-def forecast(history, targets):
+def fit(history):
     sample = history.loc[history.usable]
-    result = targets.copy()
-    result[["lo", "usual", "hi"]] = np.nan
+    tables = []
     for keys in [PAIR + ["service", "band"], PAIR + ["service"], PAIR + ["band"], PAIR]:
         groups = sample.groupby(keys, observed=True).duration
         if sample.empty:
@@ -120,6 +124,16 @@ def forecast(history, targets):
         limits = groups.quantile([.1, .5, .9]).unstack()
         limits.columns = ["lo", "usual", "hi"]
         limits = limits.loc[groups.size() >= 30]
+        if len(limits):
+            tables.append(limits)
+    return tables
+
+
+def forecast(tables, targets):
+    result = targets.copy()
+    result[["lo", "usual", "hi"]] = np.nan
+    for limits in tables:
+        keys = list(limits.index.names)
         result.update(result[keys].join(limits, on=keys)[limits.columns], overwrite=False)
     return result
 
@@ -177,13 +191,14 @@ def baselines(df, age):
     return df.groupby(PAIR + ["flag"]).agg(stats).assign(age=age)
 
 
-def score(history, current, out):
+def score(history, current, out, frozen=None):
     tables = []
     availability = []
     simple = []
     unchanged = []
     for age in AGES:
-        df = forecast(view(history, age), view(current, age))
+        model = frozen[age] if frozen is not None else fit(view(history, age))
+        df = forecast(model, view(current, age))
         df["matched"] = df.usable & df.rail.notna() & df.usual.notna()
         if age == 0:
             punctuality(df, out)
@@ -209,10 +224,13 @@ def score(history, current, out):
             unchanged.append(dict(age=age, **metrics(stable)))
         if len(park):
             tables.append(dict(dest="HSTON", point="both", age=age, flag="all", **metrics(park)))
-    write(pd.DataFrame(unchanged), out / "park-unchanged-clock.csv")
+    write(pd.DataFrame(unchanged, columns=["age"] if not unchanged else None).set_index("age"),
+          out / "park-unchanged-clock.csv")
     write(pd.concat(simple), out / "baselines.csv")
     write(pd.concat(availability), out / "availability.csv")
-    write(pd.DataFrame(tables).set_index(["dest", "point", "age", "flag"]), out / "scores.csv")
+    index = ["dest", "point", "age", "flag"]
+    scores = pd.DataFrame(tables) if tables else pd.DataFrame(columns=index + ["n"])
+    write(scores.set_index(index), out / "scores.csv")
 
 
 if __name__ == "__main__":
