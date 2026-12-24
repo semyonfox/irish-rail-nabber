@@ -70,7 +70,8 @@ TRAIN_TYPE_LABELS = {"D": "DART", "M": "Mainline", "S": "Suburban"}
 STATION_FETCH_CONCURRENCY = 30
 
 HASH_CLEANUP_INTERVAL = 3600
-MOVEMENT_FOLLOWUP_SECONDS = 60 * 60
+MOVEMENT_FOLLOWUP_SECONDS = 12 * 60 * 60
+MOVEMENT_FOLLOWUP_INTERVAL = 30 * 60
 
 # fetch_history only backs the latest-status checks and the 14-day analysis
 # report. it grew by about 50k rows a day with no limit
@@ -96,6 +97,7 @@ class IrishRailDaemon:
         # None means live, otherwise the time it left the list
         self.movement_trains: Dict[tuple[str, str], Optional[float]] = {}
         self._movement_finals_captured = 0
+        self._movement_pass_at = time.monotonic()
         self.prev_train_at_station_hashes: Dict[str, str] = {}
 
         self.prev_hacon_hash: Optional[str] = None
@@ -667,7 +669,14 @@ class IrishRailDaemon:
                 self.movement_trains[key] = now
             elif left_at is not None and now - left_at >= MOVEMENT_FOLLOWUP_SECONDS:
                 del self.movement_trains[key]
-        followed = [key for key, left_at in self.movement_trains.items() if left_at is not None]
+        previous_pass, self._movement_pass_at = self._movement_pass_at, now
+        waiting = {key: left_at for key, left_at in self.movement_trains.items() if left_at is not None}
+        followed = [
+            key for key, left_at in waiting.items()
+            if left_at == now
+            or (now - left_at) // MOVEMENT_FOLLOWUP_INTERVAL
+            > (previous_pass - left_at) // MOVEMENT_FOLLOWUP_INTERVAL
+        ]
         total = skipped = attempted = failed = 0
         finals_before = self._movement_finals_captured
         for code, date in [*live, *followed]:
@@ -695,8 +704,8 @@ class IrishRailDaemon:
         )
         logger.info(
             "train movements: %s stops inserted, %s trains unchanged, "
-            "%s followed, %s finals captured",
-            total, skipped, len(followed), self._movement_finals_captured - finals_before,
+            "%s of %s finished trains checked, %s finals captured",
+            total, skipped, len(followed), len(waiting), self._movement_finals_captured - finals_before,
         )
 
     async def _fetch_train_movements(self, train_code: str, train_date: str) -> int:

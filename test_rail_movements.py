@@ -178,6 +178,22 @@ class MovementDedupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.daemon.movement_trains, {})
         self.daemon.fetch_api.assert_awaited_once_with("getCurrentTrainsXML")
 
+    async def test_followup_waits_between_requests(self):
+        train = ("A1", "14 Sep 2026")
+        self.daemon.movement_trains[train] = 100
+        self.daemon._movement_pass_at = 100
+        self.daemon.fetch_api = AsyncMock(side_effect=lambda endpoint, *_: (
+            "<trains/>" if endpoint == "getCurrentTrainsXML" else None
+        ))
+        self.daemon.record_fetch = AsyncMock()
+        requests = []
+        for elapsed in (60, 1799, 1801, 1860, 3601):
+            self.daemon.fetch_api.reset_mock()
+            with patch("daemon.time.monotonic", return_value=100 + elapsed):
+                await self.daemon.fetch_all_train_movements()
+            requests.append(self.daemon.fetch_api.await_count - 1)
+        self.assertEqual(requests, [0, 0, 1, 0, 1])
+
     async def test_cleanup_keeps_followed_hashes(self):
         await self.fetch()
         self.daemon.movement_trains[("A1", "14 Sep 2026")] = 100
