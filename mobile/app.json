@@ -4,6 +4,7 @@
     "slug": "traein",
     "scheme": "traein",
     "version": "0.1.0",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "runtimeVersion": { "policy": "fingerprint" },
     "updates": {
@@ -11,7 +12,18 @@
       "fallbackToCacheTimeout": 0
     },
     "ios": { "bundleIdentifier": "ie.semyon.traein" },
-    "android": { "package": "ie.semyon.traein" },
+    "android": {
+      "package": "ie.semyon.traein",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon-foreground.png",
+        "monochromeImage": "./assets/icon-monochrome.png",
+        "backgroundColor": "#0b6b4d"
+      },
+      "blockedPermissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ]
+    },
     "plugins": ["expo-router", "expo-secure-store", "expo-status-bar"],
     "web": {
       "bundler": "metro",

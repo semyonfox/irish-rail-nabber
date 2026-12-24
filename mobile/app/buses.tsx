@@ -94,7 +94,12 @@ function LiveBuses({ onStops }: { onStops: () => void }) {
   );
 
   return (
-    <Screen title="Buses" refresh={live.refresh} refreshing={live.refreshing}>
+    <Screen
+      title="Buses"
+      refresh={live.refresh}
+      refreshing={live.refreshing}
+      pull={false}
+    >
       <View
         style={{
           flexDirection: "row",

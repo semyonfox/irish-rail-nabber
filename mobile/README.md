@@ -2,7 +2,9 @@
 
 The Expo app uses the same GraphQL and Clerk-backed account API as the dashboard.
 
-## Run in Expo Go
+## Run on Android
+
+The native map uses MapLibre, which Expo Go does not include, so the app needs its own build. You need the Android SDK and JDK 17. Newer JDKs may not work with the Gradle version React Native uses.
 
 From the repository root:
 
@@ -10,10 +12,22 @@ From the repository root:
 cd mobile
 pnpm install
 cp .env.example .env.local
-pnpm start
+JAVA_HOME=/path/to/jdk-17 pnpm expo run:android
 ```
 
-Open the QR code in an Expo Go build that supports SDK 58. Keep the phone and development machine on the same network. The train and bus maps use Apple Maps on iOS and Google Maps on Android through `react-native-maps`. Expo Go provides both. A standalone Android build needs its own Google Maps SDK key.
+This builds a debug app, installs it on a connected phone or emulator and starts Metro. After that, `pnpm start` is enough unless native packages or `app.json` change. The `android/` folder is generated and not committed.
+
+For an APK that runs without Metro:
+
+```sh
+CI=1 pnpm expo prebuild --platform android --no-install
+cd android
+JAVA_HOME=/path/to/jdk-17 ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+```
+
+The file lands in `android/app/build/outputs/apk/release`. It is signed with the public debug key, so use it for testing only. Phones need `arm64-v8a` and most emulators need `x86_64`.
+
+The basemap comes from [OpenFreeMap](https://openfreemap.org), which needs no key and allows use in public apps, with no uptime guarantee. The credits on the map are a licence condition, so keep them visible.
 
 - `EXPO_PUBLIC_API_URL` defaults to `https://traein.semyon.ie`. For a local API, use an address the phone can reach.
 - `EXPO_PUBLIC_ENABLE_ACCOUNT` turns the Account tab on when set to `true`. It is off by default. Once an allowlist is set, the API rejects Clerk tokens without an allowed `azp` claim, as Clerk's own backend SDK does, and nobody has checked what a native session token carries yet. Sign in on a device and decode a token first. If it has an `azp`, add that value to `CLERK_AUTHORIZED_PARTIES`. If it has none, native sign-in needs a different design, because accepting a missing `azp` is the gap Clerk closed in July 2026.

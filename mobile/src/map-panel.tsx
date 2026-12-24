@@ -60,7 +60,13 @@ export function MapPanel({
             mapHeight={mapHeight}
           />
         ) : (
-          <View style={{ height: mapHeight, backgroundColor: colours.map }}>
+          <View
+            style={{
+              height: mapHeight,
+              backgroundColor: colours.map,
+              overflow: "hidden",
+            }}
+          >
             <VehicleMap points={points} mode={mode} onSelect={setSelectedId} />
           </View>
         )}

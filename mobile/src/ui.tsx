@@ -174,11 +174,14 @@ export function Screen({
   title,
   refresh,
   refreshing = false,
+  pull = true,
   children,
 }: {
   title: string;
   refresh?: () => Promise<void>;
   refreshing?: boolean;
+  // android takes a downward drag on a map for a pull to refresh
+  pull?: boolean;
   children: ReactNode;
 }) {
   const colours = usePalette();
@@ -192,7 +195,7 @@ export function Screen({
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         refreshControl={
-          refresh && Platform.OS !== "web" ? (
+          refresh && pull && Platform.OS !== "web" ? (
             <RefreshControl
               refreshing={refreshing}
               onRefresh={refresh}
@@ -489,7 +492,12 @@ export function Skeleton({
         </Card>
       )}
       {slow ? (
-        <Copy variant="small" tone="secondary" accessibilityLiveRegion="polite">
+        <Copy
+          variant="small"
+          tone="secondary"
+          accessibilityLiveRegion="polite"
+          style={mapHeight ? { padding: 13 } : undefined}
+        >
           {label}…
         </Copy>
       ) : null}
