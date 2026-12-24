@@ -8,10 +8,12 @@ import math
 import zipfile
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from datetime import date
 from typing import BinaryIO
 
 from bus.common import BUS_ROUTE_TYPES, DatabaseRow, FeedFormatError
 from bus.values import parse_gtfs_time
+from rail.timetable import service_days
 
 DEFAULT_AGENCY_ID = "__default_agency__"
 
@@ -88,6 +90,48 @@ def _csv_float(
 
 
 @dataclass(frozen=True, slots=True)
+class BusCalendar:
+    start: date
+    end: date
+    dates: tuple[tuple[str, date], ...]
+
+
+def bus_calendar(archive: zipfile.ZipFile, services: set[str]) -> BusCalendar | None:
+    files = {path.rsplit("/", 1)[-1].lower() for path in archive.namelist()}
+
+    def rows(name: str) -> Iterator[dict[str, str]]:
+        if name in files:
+            for _, row in _gtfs_rows(archive, name):
+                yield row
+
+    if files.isdisjoint({"calendar.txt", "calendar_dates.txt"}):
+        return None
+    try:
+        weekly = [r for r in rows("calendar.txt") if r["service_id"] in services]
+        exceptions = [r for r in rows("calendar_dates.txt") if r["service_id"] in services]
+        info = next(rows("feed_info.txt"), {})
+        dates = [r["date"] for r in exceptions]
+        start = date.fromisoformat(
+            info.get("feed_start_date") or min(dates + [r["start_date"] for r in weekly])
+        )
+        end = date.fromisoformat(
+            info.get("feed_end_date") or max(dates + [r["end_date"] for r in weekly])
+        )
+        if end < start or (end - start).days > 730:
+            raise ValueError("invalid feed dates")
+        active = service_days(weekly, exceptions, start, end)
+    except (ValueError, KeyError) as error:
+        raise FeedFormatError("invalid bus service calendar") from error
+    if services - active.keys():
+        raise FeedFormatError("bus trips reference unknown services")
+    return BusCalendar(
+        start,
+        end,
+        tuple((service, day) for service, days in active.items() for day in sorted(days)),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class StaticFeedSelection:
     agencies: tuple[DatabaseRow, ...]
     routes: tuple[DatabaseRow, ...]
@@ -97,6 +141,7 @@ class StaticFeedSelection:
     shape_ids: frozenset[str]
     stop_time_count: int
     shape_point_count: int
+    calendar: BusCalendar | None
 
 
 def _select_static_feed(archive: zipfile.ZipFile) -> StaticFeedSelection:
@@ -302,6 +347,7 @@ def _select_static_feed(archive: zipfile.ZipFile) -> StaticFeedSelection:
         shape_ids=frozenset(shape_ids),
         stop_time_count=stop_time_count,
         shape_point_count=shape_point_count,
+        calendar=bus_calendar(archive, {str(t[2]) for t in trips}),
     )
 
 
