@@ -491,12 +491,13 @@ export function createApi(getToken: TokenGetter) {
     async busTripStops(
       tripId: string,
       serviceDate: string,
+      to: string,
       signal: AbortSignal,
     ) {
       if (stopsUnsupported) return undefined;
       const field = await query(
         queries.BUS_TRIP_STOPS,
-        { tripId, serviceDate },
+        { tripId, serviceDate, to },
         signal,
       );
       if (stopsUnsupported) return undefined;

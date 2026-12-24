@@ -24,8 +24,8 @@ export function BusJourney({
   const now = useNow();
   const { tripId, serviceDate } = bus;
   const load = useCallback(
-    (signal: AbortSignal) => api.busTripStops(tripId, serviceDate, signal),
-    [api, tripId, serviceDate],
+    (signal: AbortSignal) => api.busTripStops(tripId, serviceDate, to, signal),
+    [api, tripId, serviceDate, to],
   );
   const journey = useResource(load, { interval: 60_000 });
   const data = journey.data;

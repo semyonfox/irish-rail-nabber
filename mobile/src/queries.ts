@@ -147,8 +147,8 @@ export const BUS_TRIP = busTrip("operatorName operatorHasLive");
 export const LEGACY_BUS_TRIP = busTrip("");
 
 export const BUS_TRIP_STOPS = `
-  query BusTripStops($tripId: String!, $serviceDate: String!) {
-    busTripStops(tripId: $tripId, serviceDate: $serviceDate) {
+  query BusTripStops($tripId: String!, $serviceDate: String!, $to: String) {
+    busTripStops(tripId: $tripId, serviceDate: $serviceDate, to: $to) {
       tripId
       serviceDate
       routeShortName
