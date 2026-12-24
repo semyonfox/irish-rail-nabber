@@ -254,7 +254,7 @@ unmetered for CORS preflight.
 The collector stores a board entry only when it changes and the feed never says that a train has left a board, so `stationBoard` works it out from the newest entry per train in the last 3 hours. A train leaves the board when:
 
 - it has terminated
-- another station's board has shown it at a newer location for more than 2 minutes, while this one has not
+- its expected time has passed and another station's board has shown it at a newer location for more than 2 minutes, while this one has not
 - it is 5 minutes past its expected time and not in the latest list of current trains
 
 A late train that is still running stays, however far past its expected time it is. `dueIn` is counted from the expected time when the request is made, and stops at 0. The placeholder times at the two ends of a journey, an origin's arrival and a destination's departure, are null.

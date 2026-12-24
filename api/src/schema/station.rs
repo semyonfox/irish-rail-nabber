@@ -50,8 +50,9 @@ macro_rules! minutes_until {
 
 // The calls still on the boards, read from rows that are only stored on change.
 // The feed never says a train has left a board. It has once it terminates, once
-// another board reports it further on, or 5 minutes past its expected time if it
-// is no longer in the list of current trains.
+// it is due and another board has a newer location for it, or 5 minutes past its
+// expected time if it is no longer in the list of current trains. The newer
+// location can be short of here when this board's own requests are failing.
 // Binds: $1 look-back, $2 settle cutoff, $3 when the current trains were stored.
 macro_rules! board_calls_sql {
     ($filter:literal) => {
@@ -108,7 +109,8 @@ macro_rules! board_calls_sql {
             minutes_until!("COALESCE(expected_arrival, expected_departure, scheduled_arrival, scheduled_departure)"),
             " AS arrives_in) due
                 WHERE train_status IS DISTINCT FROM 'T'
-                    AND (seen_at > timed.fetched_at
+                    AND (leaves_in < 0
+                        AND seen_at > timed.fetched_at
                         AND train_location IS DISTINCT FROM timed.last_location) IS NOT TRUE
                     AND (leaves_in >= -5 OR position_at = $3)
              )
