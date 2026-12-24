@@ -431,7 +431,7 @@ class ArchiveDatabaseTests(unittest.IsolatedAsyncioTestCase):
             UPDATE fetch_history SET duration_ms=1200
             WHERE fetched_at IN (SELECT DISTINCT fetched_at FROM fetch_history ORDER BY 1 DESC LIMIT 3)
         """)
-        with patch.object(backfill, "FREE", 0):
+        with patch.object(backfill, "FREE", 0), patch.object(backfill, "WAITS", 1):
             with self.assertRaisesRegex(RuntimeError, "slow"):
                 await self.collect()
             self.conn.execute("UPDATE fetch_history SET status = 'failed'")

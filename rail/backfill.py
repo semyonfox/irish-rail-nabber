@@ -25,6 +25,7 @@ PAUSE = 2
 SLOW = 5
 FREE = 10 * 1024**3
 CONFLICTS = 5
+WAITS = 30
 STALE = parse_feed_thresholds(os.getenv("FEED_STALE_SECONDS", ""), FEED_STALE_SECONDS)
 FEEDS = ("getCurrentTrainsXML", "getHaconTrainsXML", "getStationDataByCodeXML", "getTrainMovementsXML")
 
@@ -41,6 +42,10 @@ GROUP BY train_code, location_order, location_code, scheduled_arrival, scheduled
 
 class Conflict(ValueError):
     """One journey is unusable. The rest of the run can continue."""
+
+
+class Unsettled(RuntimeError):
+    """The live collector is struggling, so leave it alone for a while."""
 
 
 def read_plan(path, start, end, finals):
@@ -137,11 +142,22 @@ def healthy(conn, disk):
         ) h ON true GROUP BY feed
     """, (list(FEEDS),)):
         if failed:
-            raise RuntimeError(f"collector poll failed: {feed}")
+            raise Unsettled(f"collector poll failed: {feed}")
         if age is None or not 0 <= age <= STALE[feed]:
-            raise RuntimeError(f"stale collector: {feed}")
+            raise Unsettled(f"stale collector: {feed}")
         if recent is not None and previous is not None and recent > max(2 * previous, previous + 250):
-            raise RuntimeError(f"slow collector: {feed} {recent}ms vs {previous}ms")
+            raise Unsettled(f"slow collector: {feed} {recent}ms vs {previous}ms")
+
+
+async def settled(conn, disk):
+    for left in reversed(range(WAITS)):
+        try:
+            return healthy(conn, disk)
+        except Unsettled as error:
+            if not left:
+                raise
+            print(f"paused: {error}", flush=True)
+            await asyncio.sleep(60)
 
 
 def pending(conn, day, jobs, all_gaps=False):
@@ -185,11 +201,11 @@ async def run(conn, client, plan, batch, disk, limit, apply, state, all_gaps=Fal
     conflicts = 0
     print(f"batch={batch} apply={apply}", flush=True)
     for day in sorted(plan, reverse=True):
-        healthy(conn, disk)
+        await settled(conn, disk)
         jobs = {code: reason for code, reason in plan[day].items() if f"{day},{code}" not in skipped}
         for code, reason, live in pending(conn, day, jobs, all_gaps):
             await asyncio.sleep(PAUSE)
-            healthy(conn, disk)
+            await settled(conn, disk)
             print(day, code, reason, flush=True)
             try:
                 rows = await request(client, code, day)
@@ -203,7 +219,6 @@ async def run(conn, client, plan, batch, disk, limit, apply, state, all_gaps=Fal
                 if conflicts == CONFLICTS:
                     raise RuntimeError("too many unusable journeys in a row") from error
             fetched_at = datetime.now(UTC)
-            healthy(conn, disk)
             if any(row[5] == "D" and row[2] in ("COBH", "MDLTN") for row in rows.values()):
                 extra = []
             if apply:
