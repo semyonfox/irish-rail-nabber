@@ -194,23 +194,23 @@ no start time, including cancellations without stop rows. Each time source is
 
 Run `python tools/backtest/bus_predictions.py DIRECTORY` on the three local
 CSV archives. The NTA sample covers a tenth of trips on Christmas Eve 2026,
-08:00 to 14:00 UTC, version 138. It cannot establish normal weekday performance.
+08:00 to 14:00 UTC, version 138. It says nothing about normal weekdays.
 19,505 added rows lacked trip IDs, leaving 693 scheduled trips.
 
 At polls where a trip changed, 665 trips had calls still ahead by the clock.
 641 ever had a report at a call ahead and 662 could carry a delay to one.
-Across 7,687 such trip polls, 6,633 had a direct estimate and 7,369 a carried
-one (7,684 either). Of 194,895 future calls, 42,557 (21.8%) had their own
-estimate, 152,194 (78.1%) could inherit one and 144 had neither. The exact
-stop filter in `busStopBoard` misses 152,084 carried calls inside its time
-window before the row limit. These counts repeat calls across polls.
+Across 7,687 such trip polls, 6,605 had a direct estimate and 7,369 a carried
+one (7,656 either). Of 194,895 future calls, 41,374 (21.2%) had their own
+estimate, 152,189 (78.1%) could inherit one and 1,332 had neither. The exact
+stop filter in `busStopBoard` misses 152,079 carried calls inside its time
+window before the row limit.
 [GTFS](https://gtfs.org/documentation/realtime/feed-entities/trip-updates/)
 passes delays over skipped stops and clears them at NO_DATA.
 
 Of 572 trips with GPS, 510 yielded 9,201 intermediate passes. Interpolate
 between fixes at most four minutes apart, both within 1 km, crossing within
-50 m in route order. Ambiguous passes stay unknown. This estimates passing
-time, with no proof the bus stopped.
+50 m in route order. Ambiguous passes stay unknown. A pass doesn't prove
+the bus stopped.
 
 Replay at fixed offsets before **scheduled** arrival, using only changes
 received by then. Both clock times must fall in the sample. In the absence
@@ -220,11 +220,11 @@ GPS calls for both estimates.
 
 | Minutes before | GPS pairs | Live | Timetable | Carried pairs | Carried | Timetable |
 |---|---:|---:|---:|---:|---:|---:|
-| 5 | 4,913 | 280 | 307 | 3,300 | 226 | 307 |
-| 15 | 4,072 | 340 | 334 | 3,148 | 274 | 324 |
-| 30 | 2,658 | 400 | 371 | 2,133 | 335 | 370 |
+| 5 | 4,881 | 223 | 307 | 3,300 | 226 | 307 |
+| 15 | 4,045 | 281 | 335 | 3,148 | 274 | 324 |
+| 30 | 2,641 | 341 | 372 | 2,133 | 335 | 370 |
 | 60 | 988 | 368 | 361 | 763 | 365 | 354 |
 
-At five minutes, route ID prefixes `1_`, `2_` and `3_` scored 280 vs 319
-(2,652 calls), 159 vs 197 (1,091) and 417 vs 397 (1,075). Show the estimate
-source. These results cannot support a promised arrival or a usual delay.
+Reports over an hour early are dropped here and in the API. One faulty trip
+had skewed the averages. An hour ahead, live times don't beat the timetable. At five minutes, route ID prefixes `1_`, `2_` and `3_` scored
+280 vs 319, 159 vs 197 and 155 vs 403. Show the estimate source. These results cannot support a promised arrival or a usual delay.

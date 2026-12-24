@@ -101,6 +101,8 @@ enum Estimate {
     Carried(i64),
 }
 
+const EARLIEST_CREDIBLE_DELAY: i64 = -3600;
+
 fn estimate(updates_desc: &[Update], sequence: i32, boarding: bool) -> Estimate {
     for update in updates_desc.iter().filter(|u| u.sequence <= sequence) {
         let here = update.sequence == sequence;
@@ -110,10 +112,12 @@ fn estimate(updates_desc: &[Update], sequence: i32, boarding: bool) -> Estimate 
             Some("SCHEDULED") | None => {}
             _ => return Estimate::Unknown,
         }
+        let credible = |delay: Option<i64>| delay.filter(|s| *s >= EARLIEST_CREDIBLE_DELAY);
+        let (arrival, departure) = (credible(update.arrival), credible(update.departure));
         let delay = if here && !boarding {
-            update.arrival.or(update.departure)
+            arrival.or(departure)
         } else {
-            update.departure.or(update.arrival)
+            departure.or(arrival)
         };
         return match delay {
             Some(seconds) if here => Estimate::Reported(seconds),
@@ -282,6 +286,13 @@ mod tests {
         assert_eq!(estimate(&updates, 7, false), Estimate::Unknown);
         assert_eq!(estimate(&updates, 9, true), Estimate::Unknown);
         assert_eq!(estimate(&updates, 11, false), Estimate::Carried(0));
+
+        let impossible = [
+            update(5, "SCHEDULED", Some(-9400), Some(-9400)),
+            update(2, "SCHEDULED", None, Some(60)),
+        ];
+        assert_eq!(estimate(&impossible, 5, false), Estimate::Unknown);
+        assert_eq!(estimate(&impossible, 6, false), Estimate::Unknown);
     }
 
     #[test]

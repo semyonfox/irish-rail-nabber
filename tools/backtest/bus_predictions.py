@@ -13,6 +13,7 @@ from statistics import mean, median
 from zoneinfo import ZoneInfo
 
 HORIZONS = (5, 15, 30, 60)
+EARLIEST_CREDIBLE_DELAY = -3600
 
 
 def rows(directory, name):
@@ -68,10 +69,12 @@ def passages(stops, fixes):
 
 def delay(row, event, scheduled):
     if value := row[f"{event}_time"]:
-        return timestamp(value) - scheduled
-    if value := row[f"{event}_delay_seconds"]:
-        return int(value)
-    return None
+        seconds = timestamp(value) - scheduled
+    elif value := row[f"{event}_delay_seconds"]:
+        seconds = int(value)
+    else:
+        return None
+    return seconds if seconds >= EARLIEST_CREDIBLE_DELAY else None
 
 
 def forecast(stop, current):
