@@ -327,6 +327,13 @@ are null. Sources are `REPORTED`, `CARRIED_FORWARD` or `NONE`. `operatorHasLive`
 means a route for that operator had delay samples in the last seven days,
 cached for six hours. Silence does not confirm a cancellation.
 
+`busTripStops(tripId: String!, serviceDate: String!)` takes the service date
+from the bus row and returns null for an unknown run. Timed stops appear in
+sequence, including skips. Both queries prefer a reported departure delay,
+then arrival. `changeMinutes` compares the displayed delay with the previous
+`REPORTED` stop and is null on the first report and all other sources.
+These are NTA predictions, not observed arrivals.
+
 ### Will I make it?
 
 `arriveBy` takes the RFC 3339 instant the passenger needs to reach the destination.

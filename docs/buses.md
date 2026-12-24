@@ -133,6 +133,7 @@ busStops(search: String, limit: Int = 50)
 busRealtimeStatus
 busStopBoard(stopId: String!, limit: Int = 30)
 busTrip(fromStopId: String!, toStopId: String!, after: String, limit: Int = 6)
+busTripStops(tripId: String!, serviceDate: String!)
 busRouteDelays(hours: Int = 24, limit: Int = 30)
 busVehicles(routeId: String, limit: Int = 2000)
 busLiveRouteShapes(limit: Int = 100)
@@ -193,6 +194,10 @@ belongs to the previous service day.
 can have no stop rows. Until a new feed imports its calendar, or outside its
 coverage, `hasTimetable` is false and only reported trips appear. Predictions
 go stale after four minutes. `tracked` stays false.
+
+`busTripStops` uses that same trip ID and service date. A skipped stop has no
+expected time and does not interrupt a carried delay. `NO_DATA` stops the
+carry. Changes compare consecutive reports, ignoring carried estimates.
 
 ## How much does carrying a delay help?
 
