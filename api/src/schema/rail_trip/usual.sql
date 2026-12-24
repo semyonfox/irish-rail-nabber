@@ -1,4 +1,4 @@
-SELECT trip.ordinal, count(*)::int AS runs, min(h.service_date) AS since,
+SELECT trip.ordinal, array_agg(delay) AS delays, count(*)::int AS runs, min(h.service_date) AS since,
        count(*) FILTER (WHERE delay <= 300)::int AS within_5,
        count(*) FILTER (WHERE delay > 300 AND delay <= 600)::int AS late_6_to_10,
        count(*) FILTER (WHERE delay > 600)::int AS over_10,

@@ -1,11 +1,15 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use async_graphql::{Context, Enum, Error, Object, Result, SimpleObject};
-use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, SecondsFormat, Utc, Weekday};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
 use sqlx::{FromRow, PgPool};
 
 use super::{bus::validate_identifier, rail_freshness::rail_feed_status};
 use crate::state::QueryCache;
+
+#[path = "arrival_range.rs"]
+mod arrival_range;
+use arrival_range::{add_run_details, ArrivalRange, ArriveBy};
 
 #[derive(Clone, SimpleObject)]
 pub struct RailTrip {
@@ -41,6 +45,8 @@ struct TripTrain {
     last_location: Option<String>,
     last_seen_at: Option<String>,
     usual: Option<UsualRun>,
+    arrival_range: Option<ArrivalRange>,
+    arrive_by: Option<ArriveBy>,
 }
 
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
@@ -115,6 +121,7 @@ struct Journey {
 }
 
 struct Run {
+    working_arrival: DateTime<Utc>,
     day: NaiveDate,
     arrival: DateTime<Utc>,
     departure: DateTime<Utc>,
@@ -220,8 +227,11 @@ impl Journey {
             last_location: reports.iter().find_map(|r| r.last_location.clone()),
             last_seen_at: latest.map(|r| instant(r.fetched_at.and_utc())),
             usual: None,
+            arrival_range: None,
+            arrive_by: None,
         };
         Some(Run {
+            working_arrival: working_arrival.unwrap_or(arrival),
             day,
             departure,
             arrival,
@@ -254,71 +264,16 @@ fn merge_trains(
     runs
 }
 
-#[derive(FromRow)]
-struct History {
-    ordinal: i64,
-    runs: i32,
-    since: NaiveDate,
-    within_5: i32,
-    late_6_to_10: i32,
-    over_10: i32,
-    median: i32,
-}
-
-async fn add_run_details(
-    pool: &PgPool,
-    runs: &mut [Run],
-    to: &[&str],
-    now: DateTime<Utc>,
-) -> sqlx::Result<()> {
-    let Some(first) = runs.iter().map(|r| r.day).min() else {
-        return Ok(());
-    };
-    let codes: Vec<_> = runs.iter().map(|r| r.train.train_code.as_str()).collect();
-    let days: Vec<_> = runs.iter().map(|r| r.day).collect();
-    let start = first.and_time(chrono::NaiveTime::MIN) - Duration::days(1);
-    let tracked = sqlx::query_scalar::<_, i64>(include_str!("rail_trip/tracked.sql"))
-        .bind(&codes)
-        .bind(&days)
-        .bind(start)
-        .bind(now.naive_utc())
-        .persistent(false)
-        .fetch_all(pool)
-        .await?;
-    let rows = sqlx::query_as::<_, History>(include_str!("rail_trip/usual.sql"))
-        .bind(&codes)
-        .bind(&days)
-        .bind(runs.iter().map(|r| r.arrival).collect::<Vec<_>>())
-        .bind(to)
-        .persistent(false)
-        .fetch_all(pool)
-        .await?;
-    for ordinal in tracked {
-        runs[ordinal as usize - 1].train.tracked = true;
-    }
-    for row in rows {
-        let run = &mut runs[row.ordinal as usize - 1];
-        run.train.usual = Some(UsualRun {
-            runs: row.runs,
-            since: row.since.to_string(),
-            day_kind: match run.day.weekday() {
-                Weekday::Sat => DayKind::Saturday,
-                Weekday::Sun => DayKind::Sunday,
-                _ => DayKind::Weekday,
-            },
-            within_5: row.within_5,
-            late_6_to_10: row.late_6_to_10,
-            over_10: row.over_10,
-            median_delay_minutes: row.median,
-        });
-    }
-    Ok(())
-}
-
-pub type TripKey = (String, String, Option<DateTime<Utc>>, i32);
+pub type TripKey = (
+    String,
+    String,
+    Option<DateTime<Utc>>,
+    i32,
+    Option<DateTime<Utc>>,
+);
 
 async fn load_trip(pool: &PgPool, cache: &QueryCache, key: TripKey) -> Result<Arc<RailTrip>> {
-    let (from, to, after, limit) = key;
+    let (from, to, after, limit, deadline) = key;
     let from_codes = station_codes(&from);
     let to_codes = station_codes(&to);
     let stations = sqlx::query_as::<_, Stations>(include_str!("rail_trip/stations.sql"))
@@ -356,7 +311,6 @@ async fn load_trip(pool: &PgPool, cache: &QueryCache, key: TripKey) -> Result<Ar
         vec![]
     };
     let mut runs = merge_trains(timetable, reports, after, limit as usize);
-    add_run_details(pool, &mut runs, &to_codes, now).await?;
     let status = rail_feed_status(pool, cache).await.unwrap_or_default();
     let feeds: Vec<_> = status
         .iter()
@@ -367,6 +321,8 @@ async fn load_trip(pool: &PgPool, cache: &QueryCache, key: TripKey) -> Result<Ar
             )
         })
         .collect();
+    let live_stale = feeds.len() != 2 || feeds.iter().any(|f| f.stale);
+    add_run_details(pool, &mut runs, &to_codes, now, deadline, live_stale).await?;
     Ok(Arc::new(RailTrip {
         from: TripStation {
             code: from,
@@ -380,7 +336,7 @@ async fn load_trip(pool: &PgPool, cache: &QueryCache, key: TripKey) -> Result<Ar
         has_timetable: stations.covered,
         timetable_updated_at: stations.imported_at.map(instant),
         live_updated_at: feeds.iter().filter_map(|f| f.last_success_at.clone()).max(),
-        live_stale: feeds.len() != 2 || feeds.iter().any(|f| f.stale),
+        live_stale,
     }))
 }
 
@@ -397,20 +353,29 @@ impl RailTripQuery {
         to: String,
         after: Option<String>,
         #[graphql(default_with = "Some(6)")] limit: Option<i32>,
+        arrive_by: Option<String>,
     ) -> Result<Arc<RailTrip>> {
         let from = validate_identifier(from, "from")?.to_ascii_uppercase();
         let to = validate_identifier(to, "to")?.to_ascii_uppercase();
         if station_codes(&from) == station_codes(&to) {
             return Err(Error::new("Choose two different stations"));
         }
-        let after = after
-            .map(|value| {
-                DateTime::parse_from_rfc3339(&value)
-                    .map(|date| date.with_timezone(&Utc))
-                    .map_err(|_| Error::new("after must be an RFC 3339 instant"))
-            })
-            .transpose()?;
-        let key = (from, to, after, limit.unwrap_or(6).clamp(1, 12));
+        let parse = |value: Option<String>, field: &str| {
+            value
+                .map(|s| {
+                    DateTime::parse_from_rfc3339(&s)
+                        .map(|date| date.with_timezone(&Utc))
+                        .map_err(|_| Error::new(format!("{field} must be an RFC 3339 instant")))
+                })
+                .transpose()
+        };
+        let key = (
+            from,
+            to,
+            parse(after, "after")?,
+            limit.unwrap_or(6).clamp(1, 12),
+            parse(arrive_by, "arriveBy")?,
+        );
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
         cache

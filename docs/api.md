@@ -258,8 +258,8 @@ unmetered for CORS preflight.
 ## My trip
 
 ```graphql
-query MyTrip($from: String!, $to: String!, $after: String, $limit: Int = 6) {
-  railTrip(from: $from, to: $to, after: $after, limit: $limit) {
+query MyTrip($from: String!, $to: String!, $after: String, $limit: Int = 6, $arriveBy: String) {
+  railTrip(from: $from, to: $to, after: $after, limit: $limit, arriveBy: $arriveBy) {
     from { code name }
     to { code name }
     hasTimetable
@@ -271,6 +271,8 @@ query MyTrip($from: String!, $to: String!, $after: String, $limit: Int = 6) {
       scheduledDeparture expectedDeparture departureDelayMinutes
       scheduledArrival expectedArrival arrivalDelayMinutes
       lastLocation lastSeenAt
+      arrivalRange { earliest likely latest runs }
+      arriveBy { inTime runs basis }
       usual { runs since dayKind within5 late6to10 over10 medianDelayMinutes }
     }
   }
@@ -311,6 +313,29 @@ the service dates must match by `WEEKDAY`, `SATURDAY` or `SUNDAY`. Fewer than fi
 runs gives null. Historical delays use Irish Rail's working schedule. Early arrivals
 count in `within5`, and the other buckets count delays over five through ten minutes
 and over ten minutes respectively.
+
+### Will I make it?
+
+`arriveBy` takes the RFC 3339 instant the passenger needs to reach the destination.
+The API uses that exact date even when the deadline has passed. `inTime` counts
+arrivals on or before it. The field is null without a deadline, for a cancelled
+or arrived train, or when there are too few comparable runs.
+
+- `USUAL` uses the same arrivals as `usual`. It applies their delays to this
+  train's scheduled arrival and knows nothing about its progress today. Show
+  today's delay and Irish Rail's current estimate alongside the count.
+- `LIVE` uses the change in delay after the train's latest recorded passing.
+  The count and `arrivalRange` use the same sample of at least 30 observations.
+  If there are too few runs for this train and station pair, the sample can
+  include other trains with similar time left and delay, then all eligible runs.
+
+`arrivalRange` works without a deadline. `likely` is the median. The outer times
+aim to cover eight in ten recorded arrivals. A range appears only for a running
+train at an eligible destination on a [service that passed the checks](scraper.md#arrival-ranges).
+When the range is null, use Irish Rail's estimate if available. Stale live feeds
+suppress the range and the LIVE count. A USUAL count can still be available.
+Counts describe recorded journeys. They cannot account for missing observations
+or guarantee a connection.
 
 ## Which trains a board shows
 
