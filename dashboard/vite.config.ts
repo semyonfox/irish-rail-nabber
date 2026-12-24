@@ -4,8 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 
 const MAP_CHUNK = "vendor-map";
 
-// minified kB, about 5% above the build of 2026-12-24
-const BUNDLE_BUDGETS = {
+const MINIFIED_KB_BUDGETS = {
   initial: 510,
   map: 1045,
   otherPages: 745,
@@ -18,7 +17,6 @@ function bundleBudgets(): Plugin {
     generateBundle(_options, bundle) {
       const chunks = Object.values(bundle).filter((output) => output.type === "chunk");
 
-      // the entry and its static imports load on every route
       const initial = new Set(chunks.filter((chunk) => chunk.isEntry).map((c) => c.fileName));
       for (const fileName of initial) {
         const output = bundle[fileName];
@@ -33,9 +31,9 @@ function bundleBudgets(): Plugin {
 
       const kinds = ["initial", "map", "otherPages"] as const;
       const report = kinds.map(
-        (kind) => `${kind} ${sizes[kind].toFixed(1)} of ${BUNDLE_BUDGETS[kind]} kB`,
+        (kind) => `${kind} ${sizes[kind].toFixed(1)} of ${MINIFIED_KB_BUDGETS[kind]} kB`,
       );
-      if (kinds.some((kind) => sizes[kind] > BUNDLE_BUDGETS[kind])) {
+      if (kinds.some((kind) => sizes[kind] > MINIFIED_KB_BUDGETS[kind])) {
         this.error(`JavaScript bundle is over budget: ${report.join(", ")}`);
       }
       this.info(`JavaScript bundle: ${report.join(", ")}`);
@@ -61,7 +59,6 @@ export default defineConfig({
     },
   },
   build: {
-    // bundleBudgets sets the limits, and one global limit has to fit the map chunk
     chunkSizeWarningLimit: Infinity,
     rollupOptions: {
       output: {

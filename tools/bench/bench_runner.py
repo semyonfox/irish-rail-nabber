@@ -324,7 +324,6 @@ def _bench_subprocess_cold_start(cmd: list[str], runs: int) -> dict[str, float]:
 
 def run_cold_start_suite(iterations: int) -> dict[str, dict[str, float]]:
     runs = max(3, min(iterations, 7))
-    # the collectors only need these packages at runtime, so stand-ins time our own modules
     package_stubs = (
         "import sys, types; "
         "[sys.modules.setdefault(m, types.ModuleType(m)) for m in ('aiohttp','psycopg','psycopg_pool')]; "
