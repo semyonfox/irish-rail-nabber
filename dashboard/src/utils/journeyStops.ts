@@ -60,13 +60,14 @@ function isDeparture(stop: Movement, from?: string) {
   return !stop.scheduledArrival && !stop.expectedArrival;
 }
 
-export function railStops(stops: Movement[], from?: string): JourneyStop[] {
+export function railStops(stops: Movement[], from?: string, cancelled = false): JourneyStop[] {
   let previous: { name: string; delay: number } | undefined;
   return stops.map((stop) => {
     const leaving = isDeparture(stop, from);
     const scheduled = leaving ? stop.scheduledDeparture : stop.scheduledArrival;
     const actual = leaving ? stop.actualDeparture : stop.actualArrival;
-    const time = actual || (leaving ? stop.expectedDeparture : stop.expectedArrival);
+    const expected = leaving ? stop.expectedDeparture : stop.expectedArrival;
+    const time = actual || (cancelled ? null : expected);
     const name = stop.locationFullName || stop.locationCode || "Unnamed stop";
     const delay = railDelaySeconds(scheduled, time);
     const delta =

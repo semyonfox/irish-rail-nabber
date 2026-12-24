@@ -269,6 +269,12 @@ function StopSheet({
   );
 }
 
+function serviceKey(service: TripBus | TripTrain) {
+  return "tripId" in service
+    ? `${service.tripId}-${service.serviceDate}`
+    : `${service.trainCode}-${service.trainDate}`;
+}
+
 export default function TripBoard({
   trip,
   failed,
@@ -285,22 +291,23 @@ export default function TripBoard({
   const bus = "buses" in trip;
   const unavailable = !bus && !trip.hasTimetable;
   const stale = liveStale || failed;
-  const { cancellations, next, later, recent } = tripBoard(bus ? trip.buses : trip.trains, now);
+  const services = bus ? trip.buses : trip.trains;
+  const { cancellations, next, later, recent } = tripBoard(services, now);
+  const openService =
+    selected && services.find((service) => serviceKey(service) === serviceKey(selected));
+  if (openService && openService !== selected) setSelected(openService);
   const notice = next && !bus && trip.hasTimetable && nextDayNotice(departure(next, now), now);
   const lastLikely = later.findLast(
     (train) => "trainCode" in train && arrivalAdvice(train, deadline, stale, now)?.veryLikely,
   );
   const row = (service: TripBus | TripTrain, section: Section) => {
     const isBus = "tripId" in service;
-    const id = isBus
-      ? `${service.tripId}-${service.serviceDate}`
-      : `${service.trainCode}-${service.trainDate}`;
     const name = isBus
       ? `bus ${service.routeShortName ?? ""} to ${service.headsign || service.destination || trip.to.name}`
       : `train ${service.trainCode}`;
     return (
       <article
-        key={id}
+        key={serviceKey(service)}
         className={section === "headline" ? "trip-service headline" : "trip-service"}
       >
         {isBus ? (

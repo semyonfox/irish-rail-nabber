@@ -36,7 +36,7 @@ export default function TrainDetail({
   const destination = stops[0]?.trainDestination ?? "";
   // the feed fills the arrival at an origin and the departure at a destination
   // with 00:00, so only the other side of those two calls is real
-  const rows = railStops(stops, trip?.from);
+  const rows = railStops(stops, trip?.from, cancelled);
   const position = rows.findLast((row) => row.label !== "Expected");
   const completedStops = rows.filter((row) => row.label !== "Expected").length;
   const progress = rows.length > 0 ? Math.round((completedStops / rows.length) * 100) : 0;
