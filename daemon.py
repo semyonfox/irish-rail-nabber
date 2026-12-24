@@ -57,6 +57,7 @@ from rail.rows import (
 )
 from rail.stations import load_canonical_station_coords
 from rail.timetable import RailTimetable
+from rail.trip_alerts import check_trip_alerts
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
@@ -913,6 +914,11 @@ class IrishRailDaemon:
                 ),
                 asyncio.create_task(
                     self.schedule_task("rail-calls", partial(rollup_rail_calls, self.pool), 3600)
+                ),
+                asyncio.create_task(
+                    self.schedule_task(
+                        "trip-alerts", partial(check_trip_alerts, self.pool, self.feed_thresholds), 60
+                    )
                 ),
                 asyncio.create_task(
                     self.schedule_task(
