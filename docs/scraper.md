@@ -33,6 +33,8 @@ The April 2026 benchmark showed upstream refreshing trains about every 10s and b
 | Alert impact matching | 15 min | only alerts that ended more than 2h ago, once each |
 | Rail segment rollup | 1h | one service day at a time from 04:00 the next morning, backfilling 3 older days per run |
 
+Movement polling follows unfinished journeys for up to 60 minutes after they leave the live train list, stopping once the destination has an actual arrival. On restart, recent unfinished journeys and their stop hashes are restored from the database, with the remaining window based on their last stored update.
+
 ## Feed health alerts
 
 Every 60s the daemon checks when each feed last fetched successfully. A feed is stale once that is older than its limit:
@@ -51,7 +53,7 @@ When a feed goes stale the daemon logs an error, and logs again when it recovers
 
 ## Deduplication
 
-Each feed keeps hashes in memory and skips what has not changed. They are lost on a restart, so the first poll after one stores everything again.
+Each feed keeps hashes in memory and skips what has not changed. They are lost on a restart, so the first poll after one stores everything again, apart from the restored movement follow-ups.
 
 1. **Trains**: one hash over every train's code and position. If any train moved, the whole snapshot is stored.
 2. **HACON trains**: one hash over the raw response, then one per train over status, position, last and next location and delay.
