@@ -361,6 +361,7 @@ class ArchiveDatabaseTests(unittest.IsolatedAsyncioTestCase):
             );
             INSERT INTO train_movements VALUES
                 ('2026-09-14','A1',1,'CORK','O',NULL,NULL,NULL,'09:02','2026-09-14 09:03'),
+                ('2026-09-14','A1',2,'HSTON','S',NULL,NULL,NULL,NULL,'2026-09-14 09:01'),
                 ('2026-09-14','A1',2,'HSTON','D',NULL,NULL,NULL,NULL,'2026-09-14 09:03'),
                 ('2026-09-14','A2',2,'COBH','D',NULL,NULL,NULL,NULL,'2026-09-14 09:03'),
                 ('2026-09-14','A3',2,'HSTON','D',NULL,NULL,'12:02',NULL,'2026-09-14 12:03')
@@ -414,6 +415,14 @@ class ArchiveDatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.collect())["empty"], 1)
             self.assertEqual((await self.collect())["empty"], 1)
         self.assertEqual(self.client.requested, ["A1", "A1", "A4"])
+
+    async def test_one_unusable_journey_is_skipped_but_a_run_of_them_stops(self):
+        self.client.text = AsyncMock(return_value=archived("OTHER"))
+        with patch.object(backfill, "FREE", 0):
+            self.assertEqual((await self.collect())["conflicts"], 1)
+            with patch.object(backfill, "CONFLICTS", 1), self.assertRaisesRegex(RuntimeError, "in a row"):
+                await self.collect()
+        self.assertEqual(self.client.requested, ["A1", "A4"])
 
     async def test_disk_slow_and_stale_stop_before_request(self):
         with patch.object(backfill, "FREE", 2**62), self.assertRaisesRegex(RuntimeError, "free"):

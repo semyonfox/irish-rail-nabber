@@ -24,18 +24,23 @@ from rail.rows import BACKFILL_INSERT_SQL, movement_row
 PAUSE = 2
 SLOW = 5
 FREE = 10 * 1024**3
+CONFLICTS = 5
 STALE = parse_feed_thresholds(os.getenv("FEED_STALE_SECONDS", ""), FEED_STALE_SECONDS)
 FEEDS = ("getCurrentTrainsXML", "getHaconTrainsXML", "getStationDataByCodeXML", "getTrainMovementsXML")
 
 LIVE = """
-SELECT train_code, location_order, location_code, location_type,
+SELECT train_code, location_order, location_code,
+       (array_agg(location_type ORDER BY fetched_at DESC))[1],
        scheduled_arrival, scheduled_departure,
        bool_or(actual_arrival IS NOT NULL), bool_or(actual_departure IS NOT NULL)
 FROM train_movements
 WHERE train_date = %s AND fetched_at >= %s AND fetched_at < %s AND train_code = ANY(%s)
-GROUP BY train_code, location_order, location_code, location_type,
-         scheduled_arrival, scheduled_departure
+GROUP BY train_code, location_order, location_code, scheduled_arrival, scheduled_departure
 """
+
+
+class Conflict(ValueError):
+    """One journey is unusable. The rest of the run can continue."""
 
 
 def read_plan(path, start, end, finals):
@@ -70,13 +75,13 @@ def parse_response(xml, code, day):
         if (item.tag != "objTrainMovements" or not row or row[0] != code
                 or datetime.strptime(stamp, "%d %b %Y").date() != day
                 or not row[2] or row[4] in rows or row[5] not in ("O", "S", "T", "C", "D")):
-            raise ValueError(f"invalid journey {day} {code}")
+            raise Conflict(f"invalid journey {day} {code}")
         for value in row[8:14]:
             timestamp(value)
         rows[row[4]] = row
     active = [rows[i][5] for i in sorted(rows) if rows[i][5] != "C"]
     if rows and (not active or active[0] != "O" or active[-1] != "D" or active.count("D") != 1):
-        raise ValueError(f"incomplete journey {day} {code}")
+        raise Conflict(f"incomplete journey {day} {code}")
     return rows
 
 
@@ -91,7 +96,7 @@ def additions(rows, live):
         if order in live:
             station, old_kind, sa, sd, has_aa, has_ad = live[order]
             if (station, old_kind, sa, sd) != (row[2], kind, timestamp(row[8]), timestamp(row[9])):
-                raise ValueError(f"changed schedule or stop at {row[0]} {row[1]} #{order}")
+                raise Conflict(f"changed schedule or stop at {row[0]} {row[1]} #{order}")
             if has_aa:
                 arrival = None
             if has_ad:
@@ -148,11 +153,14 @@ def pending(conn, day, jobs, all_gaps=False):
         return
     live = defaultdict(dict)
     bounds = day, day - timedelta(days=1), day + timedelta(days=3), sorted(codes)
+    changed = set()
     for code, order, *stop in conn.execute(LIVE, bounds):
         if order in live[code]:
-            raise ValueError(f"ambiguous live stop at {day} {code} #{order}")
+            changed.add(code)
         live[code][order] = stop
-    for code in sorted(codes):
+    if changed:
+        print(f"{day} skipped with a changed route: {sorted(changed)}", flush=True)
+    for code in sorted(codes - changed):
         reason = jobs[code]
         stops = live[code]
         if reason == "absent" and stops:
@@ -174,6 +182,7 @@ async def run(conn, client, plan, batch, disk, limit, apply, state, all_gaps=Fal
     journal = state / f"{batch}.empty"
     skipped = set(journal.read_text().splitlines()) if journal.exists() else set()
     totals = Counter()
+    conflicts = 0
     print(f"batch={batch} apply={apply}", flush=True)
     for day in sorted(plan, reverse=True):
         healthy(conn, disk)
@@ -182,9 +191,18 @@ async def run(conn, client, plan, batch, disk, limit, apply, state, all_gaps=Fal
             await asyncio.sleep(PAUSE)
             healthy(conn, disk)
             print(day, code, reason, flush=True)
-            rows = await request(client, code, day)
+            try:
+                rows = await request(client, code, day)
+                extra = additions(rows, live)
+                conflicts = 0
+            except Conflict as error:
+                print(f"skipped: {error}", flush=True)
+                rows, extra = {}, []
+                totals["conflicts"] += 1
+                conflicts += 1
+                if conflicts == CONFLICTS:
+                    raise RuntimeError("too many unusable journeys in a row") from error
             fetched_at = datetime.now(UTC)
-            extra = additions(rows, live)
             healthy(conn, disk)
             if any(row[5] == "D" and row[2] in ("COBH", "MDLTN") for row in rows.values()):
                 extra = []
@@ -196,7 +214,7 @@ async def run(conn, client, plan, batch, disk, limit, apply, state, all_gaps=Fal
                         print(f"{day},{code}", file=stream)
             totals["requests"] += 1
             totals["added"] += len(extra)
-            totals["empty"] += not rows
+            totals["empty"] += not rows and not conflicts
             print(f"received={len(rows)} add={len(extra)} totals={dict(totals)}", flush=True)
             if totals["requests"] >= limit:
                 return totals
