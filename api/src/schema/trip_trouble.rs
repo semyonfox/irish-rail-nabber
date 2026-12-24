@@ -17,8 +17,6 @@ pub(super) struct TripTrouble {
     trains: i32,
     lost_minutes: i32,
     until: String,
-    #[graphql(skip)]
-    pub(super) recheck_at: DateTime<Utc>,
 }
 
 #[derive(FromRow)]
@@ -91,10 +89,7 @@ fn warnings(
         };
         let loss = f64::from(p.change_s) - n.median_s;
         if loss >= 300.0 && seen.insert((pair, &p.train_code)) {
-            groups
-                .entry(pair)
-                .or_default()
-                .push((p.fetched_at, loss, p.closes_at));
+            groups.entry(pair).or_default().push((p.fetched_at, loss));
         }
     }
     for (pair, mut reports) in groups {
@@ -103,8 +98,6 @@ fn warnings(
         }
         let n = typical[&pair];
         let until = reports[1].0 + Duration::hours(1);
-        let oldest = reports[reports.len() - 1].0;
-        let close = reports[0].2;
         reports.sort_by(|a, b| a.1.total_cmp(&b.1));
         let count = reports.len();
         let median = (reports[(count - 1) / 2].1 + reports[count / 2].1) / 2.0;
@@ -118,7 +111,6 @@ fn warnings(
                 until: until
                     .and_utc()
                     .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
-                recheck_at: (oldest + Duration::hours(1)).and_utc().min(close),
             },
         );
     }

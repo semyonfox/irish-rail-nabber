@@ -390,17 +390,6 @@ impl RailTripQuery {
         );
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
-        if let Some(trip) = cache.rail_trips.get(&key).await {
-            let now = Utc::now();
-            if !trip
-                .trains
-                .iter()
-                .any(|t| t.trouble.as_ref().is_some_and(|p| p.recheck_at <= now))
-            {
-                return Ok(trip);
-            }
-            cache.rail_trips.invalidate(&key).await;
-        }
         cache
             .rail_trips
             .try_get_with(key.clone(), load_trip(pool, cache, key))
