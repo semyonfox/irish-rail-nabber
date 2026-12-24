@@ -8,7 +8,7 @@ const clock = new Intl.DateTimeFormat("en-IE", {
   minute: "2-digit",
   hourCycle: "h23",
 });
-const calendar = new Intl.DateTimeFormat("en-CA", { timeZone });
+const dublinCalendar = new Intl.DateTimeFormat("en-CA", { timeZone });
 const shortDate = new Intl.DateTimeFormat("en-IE", { timeZone, day: "numeric", month: "short" });
 
 const fullDate = new Intl.DateTimeFormat("en-GB", {
@@ -23,9 +23,8 @@ export function tripTime(instant: string) {
 }
 
 export function dayLabel(instant: string, now: number) {
-  // compare calendar days, including the 23 and 25 hour days at clock changes
-  const day = Date.parse(calendar.format(Date.parse(instant)));
-  const today = Date.parse(calendar.format(now));
+  const day = Date.parse(dublinCalendar.format(Date.parse(instant)));
+  const today = Date.parse(dublinCalendar.format(now));
   if (day === today) return "Today";
   if (day - today === 86_400_000) return "Tomorrow";
   return shortDate.format(Date.parse(instant));

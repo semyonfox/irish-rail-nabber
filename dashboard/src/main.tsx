@@ -4,8 +4,8 @@ import App from "./App.tsx";
 import { telemetry } from "./utils/telemetry";
 import { readTrips } from "./utils/savedTrips";
 
-// only on entry, before the router starts handling links to the live map
-if (location.pathname === "/" && !location.search && !location.hash && readTrips().length) {
+const openedAtRoot = location.pathname === "/" && !location.search && !location.hash;
+if (openedAtRoot && readTrips().length) {
   history.replaceState(history.state, "", "/trip");
 }
 

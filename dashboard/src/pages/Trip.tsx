@@ -15,8 +15,7 @@ function samePair(a: Trip, b: Trip) {
   return (a.from === b.from && a.to === b.to) || (a.from === b.to && a.to === b.from);
 }
 
-// a swap survives a visit to the map, but never changes the saved morning direction
-let swapped: Trip | undefined;
+let swapThisVisit: Trip | undefined;
 
 export default function MyTrip() {
   const [params, setParams] = useSearchParams();
@@ -35,10 +34,12 @@ export default function MyTrip() {
     requestPolicy: "network-only",
     pollInterval: 30_000,
   });
-  const [last, setLast] = useState<RailTrip>();
-  if (data?.railTrip && data.railTrip !== last) setLast(data.railTrip);
-  // urql can retain the previous route while the new query is in flight
-  const board = last?.from.code === trip.from && last.to.code === trip.to ? last : undefined;
+  const [lastLoadedTrip, setLastLoadedTrip] = useState<RailTrip>();
+  if (data?.railTrip && data.railTrip !== lastLoadedTrip) setLastLoadedTrip(data.railTrip);
+  const board =
+    lastLoadedTrip?.from.code === trip.from && lastLoadedTrip.to.code === trip.to
+      ? lastLoadedTrip
+      : undefined;
   const tripError =
     operation?.variables.from === trip.from && operation.variables.to === trip.to
       ? error
@@ -57,14 +58,16 @@ export default function MyTrip() {
   const first = saved[0];
   if (!trip.from && !trip.to && first) {
     const initial =
-      swapped && samePair(first, swapped) ? swapped : defaultDirection(first, openedAt);
+      swapThisVisit && samePair(first, swapThisVisit)
+        ? swapThisVisit
+        : defaultDirection(first, openedAt);
     return <Navigate replace to={{ search: new URLSearchParams(initial).toString() }} />;
   }
 
   function toggleSaved() {
     const updated = current ? saved.filter((item) => item !== current) : [...saved, trip];
     if (writeTrips(updated)) {
-      swapped = undefined;
+      swapThisVisit = undefined;
       setSaveError(false);
       setSaved(updated);
     } else {
@@ -96,7 +99,7 @@ export default function MyTrip() {
                 aria-label="Saved trips"
                 value=""
                 onChange={(event) => {
-                  swapped = undefined;
+                  swapThisVisit = undefined;
                   setParams(saved[Number(event.target.value)]);
                 }}
               >
@@ -138,8 +141,8 @@ export default function MyTrip() {
             aria-label="Swap stations"
             disabled={!trip.from && !trip.to}
             onClick={() => {
-              swapped = reverse(trip);
-              setParams(swapped);
+              swapThisVisit = reverse(trip);
+              setParams(swapThisVisit);
             }}
           >
             <Icon name="swap" />
