@@ -9,7 +9,7 @@ WITH direct AS (
     UNION ALL
     (SELECT * FROM direct WHERE departure >= $3 ORDER BY departure, train_code LIMIT $4)
 )
-SELECT c.service_date, c.train_code, c.departure, c.arrival,
+SELECT c.trip_id, c.service_date, c.train_code, c.departure, c.arrival,
        origin.station_desc AS origin, c.headsign AS destination,
        cancelled.trip_id IS NOT NULL AS cancelled
 FROM candidates c

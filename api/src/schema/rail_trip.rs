@@ -9,6 +9,8 @@ use crate::state::QueryCache;
 
 #[path = "arrival_range.rs"]
 mod arrival_range;
+#[path = "trip_trouble.rs"]
+pub(crate) mod trouble;
 use arrival_range::{add_run_details, ArrivalRange, ArriveBy};
 
 #[derive(Clone, SimpleObject)]
@@ -47,6 +49,7 @@ struct TripTrain {
     usual: Option<UsualRun>,
     arrival_range: Option<ArrivalRange>,
     arrive_by: Option<ArriveBy>,
+    trouble: Option<trouble::TripTrouble>,
 }
 
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
@@ -90,6 +93,7 @@ struct Stations {
 
 #[derive(FromRow)]
 struct Timetable {
+    trip_id: String,
     train_code: String,
     service_date: NaiveDate,
     departure: DateTime<Utc>,
@@ -121,6 +125,7 @@ struct Journey {
 }
 
 struct Run {
+    trip_id: Option<String>,
     working_arrival: DateTime<Utc>,
     day: NaiveDate,
     arrival: DateTime<Utc>,
@@ -229,8 +234,10 @@ impl Journey {
             usual: None,
             arrival_range: None,
             arrive_by: None,
+            trouble: None,
         };
         Some(Run {
+            trip_id: self.timetable.map(|t| t.trip_id),
             working_arrival: working_arrival.unwrap_or(arrival),
             day,
             departure,
@@ -323,6 +330,11 @@ async fn load_trip(pool: &PgPool, cache: &QueryCache, key: TripKey) -> Result<Ar
         .collect();
     let live_stale = feeds.len() != 2 || feeds.iter().any(|f| f.stale);
     add_run_details(pool, &mut runs, &to_codes, now, deadline, live_stale).await?;
+    if !live_stale && !runs.is_empty() {
+        if let Err(error) = trouble::check(pool, cache, &mut runs, &to_codes, now).await {
+            tracing::warn!(%error, "rail trouble unavailable");
+        }
+    }
     Ok(Arc::new(RailTrip {
         from: TripStation {
             code: from,
@@ -378,6 +390,17 @@ impl RailTripQuery {
         );
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
+        if let Some(trip) = cache.rail_trips.get(&key).await {
+            let now = Utc::now();
+            if !trip
+                .trains
+                .iter()
+                .any(|t| t.trouble.as_ref().is_some_and(|p| p.recheck_at <= now))
+            {
+                return Ok(trip);
+            }
+            cache.rail_trips.invalidate(&key).await;
+        }
         cache
             .rail_trips
             .try_get_with(key.clone(), load_trip(pool, cache, key))
@@ -396,6 +419,7 @@ mod tests {
 
     fn schedule() -> Timetable {
         Timetable {
+            trip_id: "trip".into(),
             train_code: "A203".into(),
             service_date: at(0).date_naive(),
             departure: at(0),
