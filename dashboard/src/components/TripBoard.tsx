@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import BusTripDetail from "./BusTripDetail";
 import TrainDetail from "./TrainDetail";
 import { arrivalAdvice, arrivalWindow, days } from "../utils/arriveBy";
-import { busEstimate, busStatus, scheduledOnly } from "../utils/tripBus";
+import { busEstimate, busStatus, positionLabel, scheduledOnly } from "../utils/tripBus";
 import type { BusTrip, TripBus, RailTrip, TripTrain } from "../graphql/trip";
 import {
   reportAge,
@@ -32,6 +32,8 @@ function TripTimes({
   const expectedDeparture = bus ? busEstimate(bus, "departure", now) : service.expectedDeparture;
   const cancelled = state === "CANCELLED";
   const estimate = bus ? busEstimate(bus, "arrival", now) : service.expectedArrival;
+  const positionDeparture = expectedDeparture && bus?.departureSource === "POSITION";
+  const positionArrival = estimate && bus?.arrivalSource === "POSITION";
   const arrives = estimate || scheduledArrival;
   const day = dayLabel(leaves, now);
   const arrivalDay = dayLabel(arrives, now);
@@ -57,6 +59,7 @@ function TripTimes({
                 ? `Scheduled ${tripTime(scheduledDeparture)}`
                 : "Departs"}
         </p>
+        {positionDeparture && !positionArrival && <p>{positionLabel}</p>}
       </div>
       {!cancelled && (
         <>
@@ -64,12 +67,13 @@ function TripTimes({
           <div>
             <strong>{tripTime(arrives)}</strong>
             <p>
-              {arrivalLabel}
+              {positionArrival && !positionDeparture ? positionLabel : arrivalLabel}
               {arrivalDay !== day && ` · ${arrivalDay}`}
             </p>
           </div>
         </>
       )}
+      {positionDeparture && positionArrival && <p className="col-span-full">{positionLabel}</p>}
     </div>
   );
 }
@@ -217,7 +221,7 @@ function Bus({
         </p>
       )}
       {headline && !scheduled && bus.lastSeenAt && (
-        <p className="text-muted">Last report {reportAge(bus.lastSeenAt, now)}</p>
+        <p className="text-muted">Last update {reportAge(bus.lastSeenAt, now)}</p>
       )}
     </>
   );

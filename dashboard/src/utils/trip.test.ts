@@ -324,6 +324,11 @@ test("distinguishes a reported bus delay from an earlier stop or no evidence", (
   );
   const zero = { ...bus, departureDelayMinutes: 0, expectedDeparture: bus.scheduledDeparture };
   expect(busStatus(zero, now, false)?.label).toBe("No delay reported");
+  const gps: TripBus = { ...zero, departureSource: "POSITION" };
+  expect(busStatus(gps, now, false)?.label).toBe("Estimated on time");
+  expect(busStatus({ ...bus, departureSource: "POSITION" }, now, true)?.label).toBe(
+    "Last estimate 10 min late",
+  );
   expect(busStatus({ ...zero, tracked: true }, now, true)?.label).toBe("Live time out of date");
   expect(
     busStatus(
@@ -338,6 +343,9 @@ test("only treats a bus arrival as an estimate when there is a usable report", (
   const now = Date.parse(bus.scheduledDeparture);
   const zero = { ...bus, expectedArrival: bus.scheduledArrival, arrivalDelayMinutes: 0 };
   expect(busEstimate(zero, "arrival", now)).toBeNull();
+  expect(busEstimate({ ...zero, arrivalSource: "POSITION" }, "arrival", now)).toBe(
+    bus.scheduledArrival,
+  );
   expect(busEstimate({ ...zero, tracked: true }, "arrival", now)).toBe(bus.scheduledArrival);
   expect(busEstimate({ ...bus, arrivalSource: "NONE" }, "arrival", now)).toBeNull();
   expect(busEstimate({ ...bus, arrivalSource: "REPORTED" }, "arrival", now)).toBe(
@@ -447,10 +455,11 @@ test("bus changes refer to the previous report, skipping predictions carried for
       expected: "2026-07-14T16:08:00Z",
     },
     { ...first, stopId: "3", sequence: 3, name: "Hospital", skipped: true },
+    { ...first, stopId: "4", sequence: 4, name: "Road", source: "POSITION", changeMinutes: 2 },
     {
       ...first,
-      stopId: "4",
-      sequence: 4,
+      stopId: "5",
+      sequence: 5,
       name: "University",
       expected: "2026-07-14T16:12:00Z",
       delayMinutes: 5,
@@ -462,7 +471,8 @@ test("bus changes refer to the previous report, skipping predictions carried for
   const list = busStops(journey, now, false);
   expect(list.next).toMatchObject({ name: "Cathedral", time: "17:08", change: null });
   expect(list.stops[2]).toMatchObject({ skipped: true, time: null, delay: null, change: null });
-  expect(list.stops[3].change).toBe("+2 since Eyre Square");
+  expect(list.stops[3]).toMatchObject({ note: "Worked out from its position", change: null });
+  expect(list.stops[4].change).toBe("+2 since Eyre Square");
   expect(busStops(journey, now, true).next).toBeUndefined();
   expect(busStops({ ...journey, state: "CANCELLED" }, now, false).stops[0].time).toBeNull();
 });

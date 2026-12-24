@@ -130,7 +130,7 @@ export const BUS_TRIP = gql`
   }
 `;
 
-type BusTimeSource = "REPORTED" | "CARRIED_FORWARD" | "NONE";
+type BusTimeSource = "REPORTED" | "CARRIED_FORWARD" | "POSITION" | "NONE";
 
 export interface TripBus {
   tripId: string;
