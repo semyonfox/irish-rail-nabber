@@ -3,6 +3,13 @@ set -e
 
 : "${DATABASE_URL:?set DATABASE_URL}"
 
+# every other service waits for migrate, so refusing here stops the whole copy.
+# only a plain host of db passes, query overrides like ?host= don't
+if [ -n "${OWN_DB_ONLY:-}" ] && ! [[ "$DATABASE_URL" =~ ^postgres(ql)?://([^/@?#]*@)?db(:[0-9]+)?/[^?#]*$ ]]; then
+  echo "this is the copy $OWN_DB_ONLY, so DATABASE_URL must point at its own db service" >&2
+  exit 1
+fi
+
 echo "Waiting for TimescaleDB to be ready..."
 until psql -v ON_ERROR_STOP=1 "$DATABASE_URL" -c "SELECT 1" >/dev/null 2>&1; do
   sleep 1

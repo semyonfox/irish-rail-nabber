@@ -15,13 +15,15 @@ services:
       retries: 5
 
   migrate:
-    image: irish-rail-nabber-daemon:latest
+    image: ${STACK_NAME:-irish}-rail-nabber-daemon:latest
     build:
       context: .
       dockerfile: Dockerfile
     container_name: ${STACK_NAME:-irish}_rail_migrate
     command: ["/bin/true"]
     environment:
+      # a named copy must only ever write to its own database
+      OWN_DB_ONLY: ${STACK_NAME:-}
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
     depends_on:
       db:
@@ -29,7 +31,7 @@ services:
     restart: "no"
 
   daemon:
-    image: irish-rail-nabber-daemon:latest
+    image: ${STACK_NAME:-irish}-rail-nabber-daemon:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -65,7 +67,7 @@ services:
         max-file: "3"
 
   bus-daemon:
-    image: irish-rail-nabber-daemon:latest
+    image: ${STACK_NAME:-irish}-rail-nabber-daemon:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -102,7 +104,7 @@ services:
         max-file: "3"
 
   api:
-    image: irish-rail-nabber-api:latest
+    image: ${STACK_NAME:-irish}-rail-nabber-api:latest
     build:
       context: ./api
       dockerfile: Dockerfile
@@ -155,7 +157,7 @@ services:
       start_period: 30s
 
   dashboard:
-    image: irish-rail-nabber-dashboard:latest
+    image: ${STACK_NAME:-irish}-rail-nabber-dashboard:latest
     build:
       context: ./dashboard
       dockerfile: Dockerfile
@@ -167,7 +169,9 @@ services:
   cloudflared:
     image: cloudflare/cloudflared:latest
     container_name: ${STACK_NAME:-irish}_rail_cloudflared
-    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    # a named copy with a copied .env would join the live tunnel and take real
+    # visitors, so the prefix spoils the token there
+    command: tunnel --no-autoupdate run --token ${STACK_NAME:+refused-in-a-copy-}${CLOUDFLARE_TUNNEL_TOKEN}
     depends_on:
       - dashboard
     restart: unless-stopped

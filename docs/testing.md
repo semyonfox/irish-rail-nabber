@@ -23,7 +23,7 @@ docker compose up -d db migrate api
 cd dashboard && vp dev   # proxies to API_PORT, and picks a free port itself
 ```
 
-Leave the daemons and `cloudflared` out unless you need them. Each daemon polls the live feeds, and the tunnel is public.
+A named copy builds its own images and has its own database volume. It refuses to start when `DATABASE_URL` points anywhere but its own `db` service, and its tunnel never connects, so a copied `.env` can't reach production. Leave the daemons out unless you need them, because each one polls the live feeds.
 
 ## Data collection check
 
