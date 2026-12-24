@@ -352,9 +352,10 @@ at `until` unless another report keeps it active. Before departure we check from
 the first station, only within an hour of leaving. The study covered running
 trains only.
 
-While there is trouble, `arriveBy` is null if at least 75% of the runs would
-have met the deadline. Show the warning and Irish Rail's estimate. Lower counts,
-arrival ranges and times stay unchanged. A null `trouble` can mean missing
+While there is trouble, `arrivalRange` is null, because the range held only 63%
+of the time in trouble. `arriveBy` is null if at least 75% of the runs would
+have met the deadline. Show the warning and Irish Rail's estimate. Lower counts
+and Irish Rail's times stay unchanged. A null `trouble` can mean missing
 history, stale feeds or no recent reports. It does not guarantee a clear route.
 
 ## Which trains a board shows

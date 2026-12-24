@@ -209,6 +209,7 @@ pub(super) async fn check(
         }
         if let Some(warning) = on_route(&alerts, run.day, &stops) {
             run.train.trouble = Some(warning);
+            run.train.arrival_range = None;
             run.train.arrive_by = run.train.arrive_by.take().filter(|a| !a.positive());
         }
     }

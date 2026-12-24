@@ -222,7 +222,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
-    async fn trouble_on_the_remaining_route_withholds_only_positive_promises() {
+    async fn trouble_on_the_remaining_route_withholds_the_range_and_positive_promises() {
         use super::super::{trouble, Journey, Timetable};
         use crate::state::QueryCache;
         use sqlx::postgres::PgPoolOptions;
@@ -299,7 +299,7 @@ mod tests {
                 let t = &run.train;
                 assert_eq!(t.trouble.is_some(), found, "{train} {time}");
                 assert_eq!(t.arrive_by.is_some(), !found || i == 0, "{train} {time}");
-                assert_eq!(t.arrival_range.is_some(), train != "next");
+                assert_eq!(t.arrival_range.is_some(), train != "next" && !found);
             }
             if train == "E208" && time == "08:34:21" {
                 use async_graphql::{EmptyMutation, EmptySubscription, Schema};
@@ -316,7 +316,7 @@ mod tests {
                     serde_json::json!({
                         "trouble": {"fromName":"Grand Canal Dock","toName":"Lansdowne Road","trains":3,
                                     "lostMinutes":13,"until":"2026-10-22T08:21:22Z"},
-                        "arriveBy": null, "arrivalRange": {"likely":"2026-10-22T08:30:00Z"}
+                        "arriveBy": null, "arrivalRange": null
                     })
                 );
             }
