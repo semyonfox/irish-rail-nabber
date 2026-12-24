@@ -32,6 +32,7 @@ const station = z.object({
 
 const stationEvent = z.object({
   trainCode: z.string(),
+  trainDate: text,
   origin: text,
   destination: text,
   trainType: text,
@@ -44,6 +45,21 @@ const stationEvent = z.object({
   lateMinutes: number,
   dueIn: number,
   lastLocation: text,
+});
+
+const journeyStop = z.object({
+  locationCode: text,
+  locationFullName: text,
+  locationOrder: z.number(),
+  trainOrigin: text,
+  trainDestination: text,
+  scheduledArrival: text,
+  scheduledDeparture: text,
+  expectedArrival: text,
+  expectedDeparture: text,
+  actualArrival: text,
+  actualDeparture: text,
+  stopType: text,
 });
 
 const busStop = z.object({
@@ -99,6 +115,7 @@ const me = z.object({
 });
 
 export type Station = z.infer<typeof station>;
+export type JourneyStop = z.infer<typeof journeyStop>;
 export type BusStop = z.infer<typeof busStop>;
 export type TokenGetter = () => Promise<string | null>;
 
@@ -214,7 +231,7 @@ export function createApi(getToken: TokenGetter) {
   const limits: Limits = { anonymous: { until: 0 }, signedIn: { until: 0 } };
   async function query(
     document: string,
-    variables: Record<string, string | number>,
+    variables: Record<string, string | number | null>,
     signal: AbortSignal,
   ) {
     const response = await request(
@@ -259,6 +276,21 @@ export function createApi(getToken: TokenGetter) {
       return {
         events: decode(z.array(stationEvent), field("stationBoard")),
         stale: feedIsStale(field("railFeedStatus"), "getStationDataByCodeXML"),
+      };
+    },
+    async trainJourney(
+      trainCode: string,
+      trainDate: string | null,
+      signal: AbortSignal,
+    ) {
+      const field = await query(
+        queries.TRAIN_JOURNEY,
+        { trainCode, trainDate },
+        signal,
+      );
+      return {
+        stops: decode(z.array(journeyStop), field("trainJourney")),
+        stale: feedIsStale(field("railFeedStatus"), "getTrainMovementsXML"),
       };
     },
     async busPositions(signal: AbortSignal) {

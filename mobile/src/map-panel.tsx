@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useWindowDimensions, View } from "react-native";
 
 import type { MapPoint } from "./map-data";
@@ -23,6 +23,7 @@ export function MapPanel({
   error,
   empty,
   retry,
+  details,
 }: {
   points: MapPoint[];
   mode: "rail" | "bus";
@@ -31,6 +32,7 @@ export function MapPanel({
   error?: string;
   empty: string;
   retry: () => void;
+  details?: (id: string) => ReactNode;
 }) {
   const colours = usePalette();
   const { height } = useWindowDimensions();
@@ -119,6 +121,7 @@ export function MapPanel({
           </View>
         ) : null}
       </Card>
+      {selected ? details?.(selected.id) : null}
     </View>
   );
 }

@@ -1,8 +1,13 @@
 import { useCallback, useMemo, useState } from "react";
 import { View } from "react-native";
 
-import type { Station } from "../src/api";
+import {
+  toggleSavedStation,
+  useSavedStations,
+  type SavedStation,
+} from "../src/saved-stations";
 import { useApi } from "../src/session";
+import { TrainJourney } from "../src/train-journey";
 import {
   Button,
   Card,
@@ -38,14 +43,35 @@ function minutesUntil(hhmm: string, at: number) {
   return ((minutesOf(hhmm) - now + 1440 + 60) % 1440) - 60;
 }
 
+type Train = { trainCode: string; trainDate: string | null };
+
+function TrainScreen({ train, onBack }: { train: Train; onBack: () => void }) {
+  useBack(onBack);
+  return (
+    <Screen title="Stations">
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <Copy variant="section" accessibilityRole="header" style={{ flex: 1 }}>
+          Train {train.trainCode}
+        </Copy>
+        <Button label="Back to board" onPress={onBack} />
+      </View>
+      <TrainJourney {...train} />
+    </Screen>
+  );
+}
+
 function RailBoard({
   station,
   onBack,
 }: {
-  station: Station;
+  station: SavedStation;
   onBack: () => void;
 }) {
   useBack(onBack);
+  const isSaved = useSavedStations().some(
+    ({ stationCode }) => stationCode === station.stationCode,
+  );
+  const [train, setTrain] = useState<Train | null>(null);
   const api = useApi();
   const load = useCallback(
     (signal: AbortSignal) => api.stationBoard(station.stationCode, signal),
@@ -77,6 +103,8 @@ function RailBoard({
     [board.data, mode, now],
   );
 
+  if (train) return <TrainScreen train={train} onBack={() => setTrain(null)} />;
+
   return (
     <Screen
       title="Stations"
@@ -94,7 +122,7 @@ function RailBoard({
         </View>
         <Button label="Change station" onPress={onBack} />
       </View>
-      <View style={{ flexDirection: "row", gap: 8 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         <Button
           label="Departures"
           selected={mode === "departures"}
@@ -105,6 +133,13 @@ function RailBoard({
           selected={mode === "arrivals"}
           onPress={() => setMode("arrivals")}
         />
+        <View style={{ marginLeft: "auto" }}>
+          <Button
+            label={isSaved ? "Saved" : "Save"}
+            selected={isSaved}
+            onPress={() => void toggleSavedStation(station)}
+          />
+        </View>
       </View>
       {board.error ? (
         <Notice
@@ -137,7 +172,11 @@ function RailBoard({
               mode === "departures" ? event.destination : event.origin;
             const cancelled = /cancel/i.test(event.status ?? "");
             return (
-              <Row key={event.trainCode} first={index === 0}>
+              <Row
+                key={event.trainCode}
+                first={index === 0}
+                onPress={() => setTrain(event)}
+              >
                 {/* the delay label already says how late, so the second line
                     is the countdown rather than the scheduled time */}
                 <View
@@ -208,10 +247,11 @@ function StationSearch({
   setSearch,
 }: {
   list: ReturnType<typeof useStations>;
-  onSelect: (station: Station) => void;
+  onSelect: (station: SavedStation) => void;
   search: string;
   setSearch: (search: string) => void;
 }) {
+  const saved = useSavedStations();
   const needle = search.trim().toLocaleLowerCase("en-IE");
   const matches = (list.data ?? [])
     .filter((station) =>
@@ -228,6 +268,26 @@ function StationSearch({
       refresh={list.refresh}
       refreshing={list.refreshing}
     >
+      {saved.length > 0 ? (
+        <View style={{ gap: 8 }}>
+          <Copy variant="section" accessibilityRole="header">
+            Saved
+          </Copy>
+          <Card>
+            {saved.map((station, index) => (
+              <Row
+                key={station.stationCode}
+                first={index === 0}
+                onPress={() => onSelect(station)}
+              >
+                <Copy variant="label" style={{ flex: 1 }}>
+                  {station.stationDesc}
+                </Copy>
+              </Row>
+            ))}
+          </Card>
+        </View>
+      ) : null}
       <Field
         label="Find a station"
         value={search}
@@ -291,7 +351,7 @@ function StationSearch({
 }
 
 export default function Stations() {
-  const [station, setStation] = useState<Station | null>(null);
+  const [station, setStation] = useState<SavedStation | null>(null);
   const [search, setSearch] = useState("");
   // held here so picking a station and coming back doesn't refetch the list
   const list = useStations();

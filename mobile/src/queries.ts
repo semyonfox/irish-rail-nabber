@@ -15,6 +15,7 @@ export const STATION_BOARD = `
   query StationBoard($stationCode: String!, $limit: Int) {
     stationBoard(stationCode: $stationCode, limit: $limit) {
       trainCode
+      trainDate
       origin
       destination
       trainType
@@ -27,6 +28,30 @@ export const STATION_BOARD = `
       lateMinutes
       dueIn
       lastLocation
+    }
+    railFeedStatus {
+      endpoint
+      lastSuccessAt
+      stale
+    }
+  }
+`;
+
+export const TRAIN_JOURNEY = `
+  query TrainJourney($trainCode: String!, $trainDate: String) {
+    trainJourney(trainCode: $trainCode, trainDate: $trainDate) {
+      locationCode
+      locationFullName
+      locationOrder
+      trainOrigin
+      trainDestination
+      scheduledArrival
+      scheduledDeparture
+      expectedArrival
+      expectedDeparture
+      actualArrival
+      actualDeparture
+      stopType
     }
     railFeedStatus {
       endpoint

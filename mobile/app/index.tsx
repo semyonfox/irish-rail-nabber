@@ -3,8 +3,18 @@ import { useMemo } from "react";
 import type { MapPoint } from "../src/map-data";
 import { MapPanel } from "../src/map-panel";
 import { useApi } from "../src/session";
+import { TrainJourney } from "../src/train-journey";
 import { Notice, Screen } from "../src/ui";
 import { useResource } from "../src/use-resource";
+
+const trainId = (train: { trainCode: string; trainDate: string | null }) =>
+  `${train.trainCode}:${train.trainDate ?? ""}`;
+
+const statuses = new Map([
+  ["R", "Running"],
+  ["N", "Not started"],
+  ["T", "Finished"],
+]);
 
 export default function Live() {
   const { trains } = useApi();
@@ -22,11 +32,15 @@ export default function Live() {
           return [];
         return [
           {
-            id: `${train.trainCode}:${train.trainDate ?? ""}`,
+            id: trainId(train),
             latitude,
             longitude,
             label: `Train ${train.trainCode}`,
-            detail: [train.trainType, train.trainStatus, train.direction]
+            detail: [
+              train.trainType,
+              statuses.get(train.trainStatus ?? "") ?? train.trainStatus,
+              train.direction,
+            ]
               .filter(Boolean)
               .join(" · "),
           },
@@ -41,6 +55,7 @@ export default function Live() {
       title="Live trains"
       refresh={live.refresh}
       refreshing={live.refreshing}
+      pull={false}
     >
       <MapPanel
         points={points}
@@ -54,6 +69,16 @@ export default function Live() {
             : "No train positions reported."
         }
         retry={live.refresh}
+        details={(id) => {
+          const train = records?.find((record) => trainId(record) === id);
+          return train ? (
+            <TrainJourney
+              key={id}
+              trainCode={train.trainCode}
+              trainDate={train.trainDate}
+            />
+          ) : null;
+        }}
       />
       {live.data?.stale && !live.error ? (
         <Notice title="Train positions may be out of date" retry={live.refresh}>
