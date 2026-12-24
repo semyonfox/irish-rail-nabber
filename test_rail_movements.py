@@ -156,9 +156,25 @@ class ArrivalRangeTests(unittest.TestCase):
         final = target._replace(fetched=datetime(2026, 12, 23, 0, 10),
                                 arrival=time(0, 9), expected=time(0, 9), auto=True)
         scores = defaultdict(Score)
-        score_trains([("P1", [source, target, final])], day, {3: (-120, -60, 0)}, {"Y"}, scores)
+        table = {("P1", "X", "Y"): (-120, -60, 0)}
+        score_trains([("P1", [source, target, final])], day, table, {"Y"}, scores)
         self.assertEqual(scores["P X>Y"].row(day, "P X>Y"),
                          (day, "P X>Y", 1, 0, 120, 60, [], [0]))
+
+    def test_replay_skips_runs_without_the_latest_station_pair(self):
+        day = date(2026, 12, 22)
+        fetched = datetime(2026, 12, 22, 8, 6)
+        start = Call(fetched, 1, "X", "O", None, time(8), None, None, time(8), False)
+        passing = Call(fetched, 2, "Z", "S", time(8, 4), time(8, 5), None,
+                       time(8, 4), time(8, 5), True)
+        target = Call(fetched, 3, "Y", "D", time(8, 10), None, time(8, 11),
+                      None, None, False)
+        final = target._replace(fetched=datetime(2026, 12, 22, 8, 12),
+                                arrival=time(8, 11), auto=True)
+        table = {("P1", "X", "Y"): (0, 60, 120), ("P2", "Z", "Y"): (0, 60, 120)}
+        scores = defaultdict(Score)
+        score_trains([("P1", [start, passing, target, final])], day, table, {"Y"}, scores)
+        self.assertFalse(scores)
 
     def test_the_scored_day_cannot_widen_its_own_range(self):
         first, next_day = date(2026, 12, 22), date(2026, 12, 23)

@@ -325,9 +325,9 @@ or arrived train, or when there are too few comparable runs.
   train's scheduled arrival and knows nothing about its progress today. Show
   today's delay and Irish Rail's current estimate alongside the count.
 - `LIVE` uses the change in delay after the train's latest recorded passing.
-  The count and `arrivalRange` use the same sample of at least 30 observations.
-  If there are too few runs for this train and station pair, the sample can
-  include other trains with similar time left and delay, then all eligible runs.
+  The count and `arrivalRange` use the same 30 to 60 runs of this train code
+  between that station and the destination. With fewer than 30 runs, the range
+  is null and the API returns a `USUAL` count if available.
 
 `arrivalRange` works without a deadline. `likely` is the median. The outer times
 aim to cover eight in ten recorded arrivals. A range appears only for a running

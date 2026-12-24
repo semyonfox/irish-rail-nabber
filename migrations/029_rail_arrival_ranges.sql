@@ -2,14 +2,9 @@ CREATE TABLE IF NOT EXISTS rail_arrival_ranges (
     train_code TEXT NOT NULL,
     from_code TEXT NOT NULL,
     to_code TEXT NOT NULL,
-    bucket SMALLINT NOT NULL,
     changes_s INTEGER[] NOT NULL,
-    cumulative INTEGER[],
-    runs INTEGER NOT NULL CHECK (runs >= 30),
-    PRIMARY KEY (train_code, from_code, to_code, bucket),
-    CHECK (CASE WHEN cumulative IS NULL THEN cardinality(changes_s) = runs
-                ELSE cardinality(changes_s) = cardinality(cumulative)
-                    AND cardinality(cumulative) > 0 AND cumulative[cardinality(cumulative)] = runs END)
+    runs INTEGER NOT NULL CHECK (runs BETWEEN 30 AND 60 AND runs = cardinality(changes_s)),
+    PRIMARY KEY (train_code, from_code, to_code)
 );
 
 CREATE TABLE IF NOT EXISTS rail_range_scores (

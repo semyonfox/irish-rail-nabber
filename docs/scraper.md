@@ -170,18 +170,19 @@ window backwards.
 automatic arrivals on the same journey in `rail_calls`. At least 80% of the
 recorded arrivals at a destination must have been automatic. A sample is the
 arrival delay minus the departure delay, in seconds. `rail_arrival_ranges` stores
-sorted samples by train code and ordered station pair, with at least 30 examples.
-For a smaller group use the time left until scheduled arrival (under 10, 10–29,
-30–59 or 60+ minutes) and current delay (early, 0–119, 120–299 or 300+ seconds),
-then the whole pool. The fallback rows store distinct changes with cumulative
-counts. Finished calls have no fetch timestamp, so their time left is measured
-from actual departure. Replay and live lookups use the report time.
+sorted samples by train code and ordered station pair. If a station appears
+twice, take the first valid pair in stop order. Each service date contributes
+at most once. Fewer than 30 runs in 60 days means no range or LIVE count. This
+usually affects Saturday and Sunday trains. Show Irish Rail's estimate and the
+USUAL count when available.
 
 **Replay.** Score against the previous publication, rebuilding from the preceding
 60 dates for backfills. `rail/arrival_replay.py` reads movement changes in fetch
-order up to 04:00 the following morning. On the first departure or timing point
-passing, apply the entire fetch and score stops beyond the furthest recorded
-movement with both a schedule and an estimate. Only then consult final outcomes.
+order up to 04:00 the following morning. Apply the whole fetch and use the latest
+departure or timing point passing. Score only stops beyond the furthest recorded
+movement with both a schedule and an estimate. Skip pairs missing from the
+model and score each train and station pair once per day. Only then consult
+final outcomes.
 The replay follows the backtest's strict checks for automatic, positive runs,
 including timing points and adjacent run errors of at most an hour. This is
 stricter than the sensor overlap allowance for `usual`.

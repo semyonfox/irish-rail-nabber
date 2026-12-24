@@ -31,7 +31,6 @@ struct Forecast {
     delay_s: i32,
     padding_s: i32,
     changes_s: Vec<i32>,
-    cumulative: Option<Vec<i32>>,
     runs: i32,
 }
 
@@ -66,11 +65,7 @@ impl Forecast {
         let at = |s: i32| base + Duration::seconds(s.into());
         let quantile = |decile| {
             let rank = (self.runs * decile + 9) / 10;
-            let index = match &self.cumulative {
-                Some(ranks) => ranks.partition_point(|&n| n < rank),
-                None => rank as usize - 1,
-            };
-            at(self.changes_s[index])
+            at(self.changes_s[rank as usize - 1])
         };
         let margin = Duration::seconds(self.padding_s.into());
         let range = ArrivalRange {
@@ -79,17 +74,10 @@ impl Forecast {
             latest: instant(quantile(9) + margin),
             runs: self.runs,
         };
-        let count = deadline.map(|by| {
-            let n = self.changes_s.partition_point(|&change| at(change) <= by);
-            let in_time = match &self.cumulative {
-                Some(ranks) if n > 0 => ranks[n - 1],
-                _ => n as i32,
-            };
-            ArriveBy {
-                in_time,
-                runs: self.runs,
-                basis: ArriveByBasis::Live,
-            }
+        let count = deadline.map(|by| ArriveBy {
+            in_time: self.changes_s.partition_point(|&change| at(change) <= by) as i32,
+            runs: self.runs,
+            basis: ArriveByBasis::Live,
         });
         (range, count)
     }
@@ -204,8 +192,7 @@ mod tests {
             delay_s: 300,
             padding_s: 60,
             runs: 40,
-            changes_s: vec![-180, -120, 0],
-            cumulative: Some(vec![5, 25, 40]),
+            changes_s: [vec![-180; 5], vec![-120; 20], vec![0; 15]].concat(),
         };
         let (range, count) = forecast.predict(scheduled, Some(by));
         assert_eq!(range.earliest, "2026-12-22T23:59:00Z");

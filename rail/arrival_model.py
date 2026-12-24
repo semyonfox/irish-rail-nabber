@@ -1,10 +1,8 @@
-"""Fit earlier finished days. Bucket -1 is a train and station pair, 16 is pooled."""
+"""Fit delay changes by train and ordered station pair on earlier finished days."""
 
-from bisect import bisect_left
 from datetime import timedelta
 
 MIN_GROUP = 30
-POOLED = 16
 
 TARGETS_SQL = """
 SELECT station_code
@@ -16,27 +14,24 @@ HAVING count(*) FILTER (WHERE auto_arrival) * 5 >= count(*) * 4
 """
 
 PUBLISHED_SQL = """
-SELECT train_code, from_code, to_code, bucket, changes_s, cumulative, runs
+SELECT train_code, from_code, to_code, changes_s, runs
 FROM rail_arrival_ranges
 """
 
 MODEL_SQL = """
 WITH history AS MATERIALIZED (
     SELECT service_date, train_code, stop_order, station_code, actual_departure,
-           scheduled_arrival, actual_arrival, arrival_delay_s, departure_delay_s,
+           actual_arrival, arrival_delay_s, departure_delay_s,
            valid_arrival, auto_arrival,
            lag(actual_departure) OVER (
                PARTITION BY service_date, train_code ORDER BY stop_order
            ) AS previous_departure
     FROM rail_calls
     WHERE service_date >= %(as_of)s::date - 60 AND service_date < %(as_of)s
-), pairs AS MATERIALIZED (
-    SELECT x.train_code, x.station_code AS from_code, y.station_code AS to_code,
-           y.arrival_delay_s - x.departure_delay_s AS change,
-           4 * width_bucket(
-               (extract(epoch FROM y.scheduled_arrival - x.actual_departure)::int
-                 + 129600) %% 86400 - 43200, ARRAY[600,1800,3600]
-           ) + width_bucket(x.departure_delay_s, ARRAY[0,120,300]) AS bucket
+), pairs AS (
+    SELECT DISTINCT ON (x.train_code, x.station_code, y.station_code, x.service_date)
+           x.train_code, x.station_code AS from_code, y.station_code AS to_code,
+           y.arrival_delay_s - x.departure_delay_s AS change
     FROM history x JOIN history y USING (service_date, train_code)
     WHERE x.stop_order < y.stop_order AND x.departure_delay_s IS NOT NULL
       AND y.valid_arrival AND y.auto_arrival AND y.arrival_delay_s IS NOT NULL
@@ -46,30 +41,14 @@ WITH history AS MATERIALIZED (
       AND (y.previous_departure IS NULL OR
            (extract(epoch FROM y.actual_arrival - y.previous_departure)::int
             + 129600) %% 86400 > 43200)
-), frequencies AS (
-    SELECT coalesce(bucket, 16) AS bucket, change, count(*)::int AS n
-    FROM pairs GROUP BY GROUPING SETS ((bucket, change), (change))
-), ranks AS (
-    SELECT bucket, change, sum(n) OVER (PARTITION BY bucket ORDER BY change)::int AS rank
-    FROM frequencies
+    ORDER BY x.train_code, x.station_code, y.station_code, x.service_date,
+             x.stop_order, y.stop_order
 )
-SELECT train_code, from_code, to_code, -1 AS bucket,
-       array_agg(change ORDER BY change) AS changes_s, NULL::int[] AS cumulative,
-       count(*)::int AS runs
+SELECT train_code, from_code, to_code, array_agg(change ORDER BY change), count(*)::int
 FROM pairs
 GROUP BY train_code, from_code, to_code
 HAVING count(*) >= %(minimum)s
-UNION ALL
-SELECT '', '', '', bucket, array_agg(change ORDER BY change),
-       array_agg(rank ORDER BY change), max(rank)
-FROM ranks GROUP BY bucket
-HAVING max(rank) >= %(minimum)s
 """
-
-
-def quantiles(changes, cumulative, runs):
-    ranks = [(runs * decile + 9) // 10 for decile in (1, 5, 9)]
-    return tuple(changes[bisect_left(cumulative, r) if cumulative else r - 1] for r in ranks)
 
 
 async def model_params(conn, as_of):
@@ -92,9 +71,10 @@ async def historical_model(conn, day):
             params = await model_params(conn, day)
             targets = params["targets"]
             await cursor.execute(MODEL_SQL, params)
-        async for train, source, target, bucket, changes, cumulative, runs in cursor:
-            key = (train, source, target) if train else bucket
-            table[key] = quantiles(changes, cumulative, runs)
+        async for train, source, target, changes, runs in cursor:
+            table[train, source, target] = tuple(
+                changes[(runs * decile - 1) // 10] for decile in (1, 5, 9)
+            )
     return table, set(targets)
 
 
@@ -103,7 +83,7 @@ async def publish_model(conn, as_of):
     await conn.execute("DELETE FROM rail_arrival_ranges")
     await conn.execute(
         """INSERT INTO rail_arrival_ranges
-           (train_code, from_code, to_code, bucket, changes_s, cumulative, runs)
+           (train_code, from_code, to_code, changes_s, runs)
         """ + MODEL_SQL, params,
     )
     return params["targets"]

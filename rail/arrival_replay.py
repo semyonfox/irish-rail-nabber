@@ -5,7 +5,6 @@ from itertools import groupby
 from operator import attrgetter
 from typing import NamedTuple
 
-from rail.arrival_model import POOLED
 from rail.calls import delay
 from rail.timetable import DUBLIN
 
@@ -45,32 +44,25 @@ def cutoff(day):
 
 
 def snapshots(rows, start, state):
-    seen = set()
+    last_order = -1
     for fetched, batch in groupby(rows, attrgetter("fetched")):
-        changed = []
         for call in batch:
             state[call.order] = call
-            if call.kind in ("O", "S", "T") and call.movement()[0] and call.order not in seen:
-                seen.add(call.order)
-                changed.append(call)
-        if not changed or fetched < start:
+        x = max((c for c in state.values() if c.kind in ("O", "S", "T") and c.movement()[0]),
+                key=attrgetter("order"), default=None)
+        if x is None or x.order <= last_order:
+            continue
+        last_order = x.order
+        actual, scheduled = x.movement()
+        if fetched < start or scheduled is None:
             continue
         origin = next((c.station for c in state.values() if c.kind == "O"), "?")
         dest = next((c.station for c in state.values() if c.kind == "D"), "?")
-        clock = fetched.replace(tzinfo=UTC).astimezone(DUBLIN).time()
         furthest = max(c.order for c in state.values() if c.arrival or c.departure)
-        for x in changed:
-            actual, scheduled = x.movement()
-            if scheduled is None:
-                continue
-            late = delay(actual, scheduled)
-            for y in state.values():
-                if y.order <= furthest or y.kind not in ("S", "D") or not y.sa or not y.expected:
-                    continue
-                remaining = delay(y.sa, clock)
-                horizon = (remaining >= 600) + (remaining >= 1800) + (remaining >= 3600)
-                band = (late >= 0) + (late >= 120) + (late >= 300)
-                yield origin, dest, x, y, late, horizon * 4 + band
+        late = delay(actual, scheduled)
+        for y in sorted(state.values(), key=attrgetter("order")):
+            if y.order > furthest and y.kind in ("S", "D") and y.sa and y.expected:
+                yield origin, dest, x, y, late
 
 
 def outcomes(state):
@@ -120,15 +112,17 @@ def score_trains(trains, day, table, targets, scores):
         state = {}
         predictions = list(snapshots(rows, start, state))
         labels = outcomes(state)
-        for origin, dest, x, y, late, bucket in predictions:
+        seen = set()
+        for origin, dest, x, y, late in predictions:
+            key = (train, x.station, y.station)
+            if key in seen or key not in table:
+                continue
+            seen.add(key)
             label = labels.get(y.order)
             if not label or label.station != y.station or y.station not in targets:
                 continue
             if delay(label.arrival, x.movement()[0]) <= 0:
                 continue
-            changes = (table.get((train, x.station, y.station)) or table.get(bucket)
-                       or table.get(POOLED))
-            if changes:
-                scores[f"{train[0]} {origin}>{dest}"].record(
-                    late, delay(y.expected, y.sa), delay(label.arrival, y.sa), changes
-                )
+            scores[f"{train[0]} {origin}>{dest}"].record(
+                late, delay(y.expected, y.sa), delay(label.arrival, y.sa), table[key]
+            )
