@@ -20,6 +20,7 @@ import {
   useBack,
   dueText,
   useNow,
+  useTimeColumn,
 } from "../src/ui";
 import { useResource } from "../src/use-resource";
 
@@ -78,9 +79,8 @@ function LiveBuses({ onStops }: { onStops: () => void }) {
         if (vehicle.latitude === 0 && vehicle.longitude === 0) return [];
         return [
           {
-            id:
-              vehicle.entityId ||
-              [vehicle.vehicleId, vehicle.routeId, index].join(":"),
+            // the feed hands entityId to a different bus on every update
+            id: vehicle.vehicleId || [vehicle.entityId, index].join(":"),
             latitude: vehicle.latitude,
             longitude: vehicle.longitude,
             label: routeName(vehicle.routeShortName, vehicle.routeId),
@@ -94,7 +94,12 @@ function LiveBuses({ onStops }: { onStops: () => void }) {
   );
 
   return (
-    <Screen title="Buses" refresh={live.refresh} refreshing={live.refreshing}>
+    <Screen
+      title="Buses"
+      refresh={live.refresh}
+      refreshing={live.refreshing}
+      pull={false}
+    >
       <View
         style={{
           flexDirection: "row",
@@ -245,6 +250,7 @@ function BusBoard({ stop, onBack }: { stop: BusStop; onBack: () => void }) {
   );
   const board = useResource(load, { interval: 60_000 });
   const now = useNow();
+  const timeColumn = useTimeColumn();
 
   return (
     <Screen title="Buses" refresh={board.refresh} refreshing={board.refreshing}>
@@ -300,7 +306,7 @@ function BusBoard({ stop, onBack }: { stop: BusStop; onBack: () => void }) {
                 first={index === 0}
               >
                 <View
-                  style={{ width: 80, alignItems: "flex-end" }}
+                  style={timeColumn}
                   accessible
                   accessibilityLabel={[time, due].filter(Boolean).join(", ")}
                 >
