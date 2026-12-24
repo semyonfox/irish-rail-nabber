@@ -263,20 +263,21 @@ unmetered for CORS preflight.
 
 Use POST /graphql. Pass the device token and subscription as variables.
 Only offer alerts on a saved direct trip when `tripAlertConfig.enabled` is true.
-Hide browser push if `webPushPublicKey` is null.
+Hide browser push if `webPushPublicKey` is null, and phone alerts if `androidPush` is false.
 
 ```graphql
 extend type Query { tripAlertConfig: TripAlertConfig! }
-type TripAlertConfig { enabled: Boolean!, webPushPublicKey: String }
+type TripAlertConfig { enabled: Boolean!, androidPush: Boolean!, webPushPublicKey: String }
 type Mutation {
  registerAlertDevice(input: AlertDeviceInput!): RegisteredAlertDevice!
  alertDevice(token: String!): AlertDevice!
+ setAlertAddress(token: String!, endpoint: String!): Boolean!
  setAlertQuietHours(token: String!, startsAt: String!, endsAt: String!): Boolean!
  saveTripAlert(token: String!, input: TripAlertInput!, id: String): TripAlert!
  deleteTripAlert(token: String!, id: String!): Boolean!
  deleteAlertDevice(token: String!): Boolean!
 }
-enum AlertDeviceKind { EXPO WEB }
+enum AlertDeviceKind { ANDROID WEB }
 enum AlertMode { RAIL BUS }
 input AlertDeviceInput { kind: AlertDeviceKind!, endpoint: String!, keys: PushKeys }
 input PushKeys { p256dh: String!, auth: String! }
@@ -286,11 +287,13 @@ type AlertDevice { id: String!, quietStartsAt: String!, quietEndsAt: String!, al
 type TripAlert { id: String!, mode: AlertMode!, from: String!, to: String!, days: [Int!]!, startsAt: String!, endsAt: String!, minDelayMinutes: Int! }
 ```
 
-Register after permission is granted. Send the Expo address without keys,
+Register after permission is granted. Send the phone's Firebase token without keys,
 or the browser subscription endpoint with its two base64url keys.
 Keep the returned token on the device. It is returned only once. Registering
 the same address again replaces the device and deletes its rules, so a client
 that lost its token can start again.
+Google sometimes gives a phone a new token. Send it with `setAlertAddress`,
+which keeps the rules and quiet hours.
 On opening My trip call `alertDevice`, a mutation because it records use at
 most once a day. Missing tokens and unknown or unowned alert IDs give
 `Alert not found` for otherwise valid requests.

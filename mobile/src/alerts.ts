@@ -12,6 +12,7 @@ export type AlertRoute = { mode: "rail" | "bus"; from: string; to: string };
 
 const key = "alert-device";
 const credentials = z.object({ id: z.string(), token: z.string().min(1) });
+const storedDevice = credentials.extend({ address: z.string() });
 const time = z.iso.time({ precision: -1 });
 const alert = z.object({
   id: z.string(),
@@ -29,7 +30,7 @@ const device = z.object({
   quietEndsAt: time,
   alerts: z.array(alert),
 });
-const config = z.object({ enabled: z.boolean() });
+const config = z.object({ enabled: z.boolean(), androidPush: z.boolean() });
 
 export type TripAlert = z.infer<typeof alert>;
 export type AlertSettings = Pick<
@@ -87,7 +88,7 @@ export function alertError(error: unknown) {
 async function stored() {
   try {
     const value = await SecureStore.getItemAsync(key);
-    return value ? credentials.parse(JSON.parse(value)) : undefined;
+    return value ? storedDevice.parse(JSON.parse(value)) : undefined;
   } catch {
     return undefined;
   }
@@ -111,14 +112,31 @@ async function call<T>(
   }
 }
 
+// google replaces a phone's address now and then, and the old one stops working
+async function updateAddress(api: Api, saved: z.infer<typeof storedDevice>) {
+  const address = await pushAddress().catch(() => saved.address);
+  if (address === saved.address) return;
+  await call(api, queries.SET_ALERT_ADDRESS, z.literal(true), {
+    token: saved.token,
+    endpoint: address,
+  });
+  await SecureStore.setItemAsync(key, JSON.stringify({ ...saved, address }));
+}
+
 async function load(api: Api) {
   if (!pushSupported) return;
   const saved = await stored();
   try {
-    const { enabled } = await call(api, queries.ALERT_CONFIG, config);
+    const { enabled, androidPush } = await call(
+      api,
+      queries.ALERT_CONFIG,
+      config,
+    );
     if (!enabled) set({ kind: saved ? "paused" : "hidden" });
+    else if (!androidPush) set({ kind: saved ? "paused" : "unavailable" });
     else if (!saved) set({ kind: "ready" });
     else {
+      await updateAddress(api, saved);
       const current = await call(api, queries.ALERT_DEVICE, device, {
         token: saved.token,
       });
@@ -152,10 +170,11 @@ async function ready() {
 }
 
 async function register(api: Api) {
+  const address = await pushAddress();
   const created = await call(api, queries.REGISTER_ALERT_DEVICE, credentials, {
-    input: { kind: "EXPO", endpoint: await pushAddress() },
+    input: { kind: "ANDROID", endpoint: address },
   });
-  await SecureStore.setItemAsync(key, JSON.stringify(created));
+  await SecureStore.setItemAsync(key, JSON.stringify({ ...created, address }));
   set({
     kind: "ready",
     device: await call(api, queries.ALERT_DEVICE, device, {

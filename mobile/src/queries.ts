@@ -253,7 +253,14 @@ export const ALERT_CONFIG = `
   query TripAlertConfig {
     result: tripAlertConfig {
       enabled
+      androidPush
     }
+  }
+`;
+
+export const SET_ALERT_ADDRESS = `
+  mutation SetAlertAddress($token: String!, $endpoint: String!) {
+    result: setAlertAddress(token: $token, endpoint: $endpoint)
   }
 `;
 

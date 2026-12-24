@@ -37,15 +37,11 @@ For browser development use `pnpm start --web`. Leaflet provides the web map. A 
 
 ## Delay alerts
 
-The app offers alerts only when `tripAlertConfig.enabled` is true and the build names an Expo project. Without the project a saved trip says alerts are not available in the app yet, and everything else works.
+Android only for now. The app gets its own Firebase token and Traein's server sends straight to Firebase, so there is no push service in between and no Expo account involved.
 
-Android push needs these once, from the person who owns the accounts:
+The build needs the Firebase app file for `ie.semyon.traein`, saved as `mobile/google-services.json`. `app.config.js` picks it up when it exists and Git ignores it. Without it a saved trip says alerts are not available in the app yet, and everything else works. The file changes the native build, so adding it needs a new APK.
 
-1. An Expo account and `pnpm dlx eas-cli init`, which writes `extra.eas.projectId` into `app.json`.
-2. A Firebase project with an Android app for `ie.semyon.traein`. Save its `google-services.json` in `mobile/` and set `android.googleServicesFile` to `./google-services.json` in `app.json`.
-3. A Firebase service account key for FCM V1, uploaded with `pnpm dlx eas-cli credentials`. It is a secret and stays out of the repository.
-
-Both `app.json` changes alter the native build, so they need a new APK. [Trip alerts](../docs/trip-alerts.md) covers the server side.
+The server needs a Firebase service account key. [Trip alerts](../docs/trip-alerts.md) covers that side.
 
 ## Builds and over-the-air updates
 

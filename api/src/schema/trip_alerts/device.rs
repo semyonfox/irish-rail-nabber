@@ -81,14 +81,10 @@ pub(super) fn public_key() -> Option<String> {
     .then_some(key)
 }
 
-pub(super) fn expo_address(s: &str) -> bool {
-    s.strip_prefix("ExponentPushToken[")
-        .and_then(|s| s.strip_suffix(']'))
-        .is_some_and(|s| {
-            (20..=64).contains(&s.len())
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        })
+pub(super) fn android_address(s: &str) -> bool {
+    (32..=1024).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
 }
 
 pub(super) fn missing() -> Error {

@@ -43,11 +43,14 @@ services:
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       TRIP_ALERTS_ALLOW: ${TRIP_ALERTS_ALLOW:-}
-      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+      FCM_KEY_FILE: /run/secrets/fcm.json
       RAIL_NOTICES: ${RAIL_NOTICES:-1}
       FEED_ALERT_WEBHOOK_URL: ${FEED_ALERT_WEBHOOK_URL:-}
       FEED_STALE_SECONDS: ${FEED_STALE_SECONDS:-}
       WEATHER_ARCHIVE_FROM: ${WEATHER_ARCHIVE_FROM:-2013-06-01}
+    volumes:
+      # an empty path mounts nothing useful, and phone alerts stay off
+      - ${FCM_KEY_FILE:-/dev/null}:/run/secrets/fcm.json:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -120,6 +123,7 @@ services:
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       TRIP_ALERTS_MAX_DEVICES: ${TRIP_ALERTS_MAX_DEVICES:-5000}
+      ANDROID_PUSH: ${FCM_KEY_FILE:+on}
       CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY:-}
       CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
       CORS_ORIGINS: "https://traein.semyon.ie"

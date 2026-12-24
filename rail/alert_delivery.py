@@ -52,7 +52,7 @@ async def capacity(cur, count):
 async def targets(pool, ids):
     async with pool.connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         await cur.execute("""
-            SELECT l.id,s.kind FROM rail_trip_alert_log l JOIN rail_push_subscribers s ON s.id=l.subscriber_id
+            SELECT l.id FROM rail_trip_alert_log l JOIN rail_push_subscribers s ON s.id=l.subscriber_id
             WHERE l.id=ANY(%s) AND l.stage='send' AND l.claimed_at IS NULL
               AND l.decision IN ('delayed','delay_increased','cancelled')
               AND (%s::uuid[] IS NULL OR s.id=ANY(%s))
@@ -60,18 +60,19 @@ async def targets(pool, ids):
             ORDER BY l.id LIMIT 201
         """, (ids, allowed(), allowed()))
         rows = await cur.fetchall()
-        return rows if await capacity(cur, len(rows)) else []
+        return [r["id"] for r in rows] if await capacity(cur, len(rows)) else []
 
 
 async def claim(pool, ids, thresholds, retry=False):
     async with pool.connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         await cur.execute("SET LOCAL statement_timeout='5s'")
         await cur.execute("""
-            SELECT l.*,s.endpoint,s.p256dh,s.auth_secret,s.quiet_start,s.quiet_end
+            SELECT l.*,a.min_delay_minutes,s.kind,s.endpoint,s.p256dh,s.auth_secret,s.quiet_start,s.quiet_end
             FROM rail_trip_alert_log l
             JOIN rail_push_subscribers s ON s.id=l.subscriber_id
             JOIN rail_trip_alerts a ON a.id=l.alert_id AND a.subscriber_id=s.id
-            WHERE l.id=ANY(%s) AND stage='send' AND (claimed_at IS NOT NULL)=%s AND retried_at IS NULL
+            WHERE l.id=ANY(%s) AND stage='send' AND (retry_at IS NOT NULL)=%s
+              AND (claimed_at IS NOT NULL)=(retry_at IS NOT NULL) AND retried_at IS NULL
               AND decision IN ('delayed','delay_increased','cancelled')
               AND (%s::uuid[] IS NULL OR s.id=ANY(%s))
               AND a.updated_at=(l.evidence->>'updated_at')::timestamptz
@@ -98,69 +99,67 @@ async def claim(pool, ids, thresholds, retry=False):
                 if mode == "rail" and stale_data(live, now, thresholds):
                     continue
                 expected, delay = forecast(live)
-                if (expected or live["departure"]) <= now or delay != row["delay_minutes"]:
+                if (expected or live["departure"]) <= now:
+                    continue
+                if retry and not row["cancelled"] and delay is not None and delay >= row["min_delay_minutes"]:
+                    # a minute has passed, so say what is true now
+                    row.update(expected_departure=expected, delay_minutes=delay)
+                elif delay != row["delay_minutes"]:
                     continue
                 if quiet(now, row["quiet_start"], row["quiet_end"]):
                     continue
                 ready.append(row)
         if not ready or not await capacity(cur, len(ready)):
             return []
-        query = "UPDATE rail_trip_alert_log SET retried_at=clock_timestamp() WHERE id=ANY(%s)" if retry else """
-            UPDATE rail_trip_alert_log SET claimed_at=clock_timestamp(),
-                alert_number=coalesce((evidence->>'previous')::int,0)+1
-            WHERE id=ANY(%s)
-        """
-        await cur.execute(query, ([r["id"] for r in ready],))
+        if retry:
+            await cur.executemany("""
+                UPDATE rail_trip_alert_log SET retried_at=clock_timestamp(),
+                    expected_departure=%s,delay_minutes=%s WHERE id=%s
+            """, [(r["expected_departure"], r["delay_minutes"], r["id"]) for r in ready])
+        else:
+            await cur.execute("""
+                UPDATE rail_trip_alert_log SET claimed_at=clock_timestamp(),
+                    alert_number=coalesce((evidence->>'previous')::int,0)+1
+                WHERE id=ANY(%s)
+            """, ([r["id"] for r in ready],))
     return ready
 
 
-async def complete(pool, rows, results, receipts=False):
+async def complete(pool, rows, results):
     async with pool.connection() as conn, conn.transaction():
-        for row, (status, ticket) in zip(rows, results, strict=True):
+        for row, (status, wait) in zip(rows, results, strict=True):
             if status == push.REFUSED:
                 await conn.execute("DELETE FROM rail_push_subscribers WHERE id=%s", (row["subscriber_id"],))
-            elif receipts:
-                await conn.execute("UPDATE rail_trip_alert_log SET receipt_id=NULL WHERE id=%s", (row["id"],))
             elif status == push.SENT:
-                await conn.execute("UPDATE rail_trip_alert_log SET sent_at=now(),receipt_id=%s WHERE id=%s",
-                                   (ticket, row["id"]))
+                await conn.execute("UPDATE rail_trip_alert_log SET sent_at=now() WHERE id=%s", (row["id"],))
+            elif status in (push.RETRY, push.LIMITED):
+                await conn.execute("UPDATE rail_trip_alert_log SET retry_at=now()+%s*interval '1 second' WHERE id=%s",
+                                   (wait, row["id"]))
+        if wait := max((r.wait for r in results if r.status == push.LIMITED), default=0):
+            await conn.execute("""
+                UPDATE trip_alert_checks
+                SET blocked_until=greatest(blocked_until, now()+%s*interval '1 second')
+            """, (wait,))
 
 
-async def check_receipts(pool, session):
+async def due(pool):
     async with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute("""
-            SELECT id, subscriber_id, receipt_id FROM rail_trip_alert_log
-            WHERE receipt_id IS NOT NULL AND subscriber_id IS NOT NULL
-              AND sent_at <= now()-interval '15 minutes'
-              AND (%s::uuid[] IS NULL OR subscriber_id=ANY(%s))
-            ORDER BY sent_at LIMIT 100
-        """, (allowed(), allowed()))
-        rows = await cur.fetchall()
+            SELECT id FROM rail_trip_alert_log
+            WHERE retry_at<=now() AND retried_at IS NULL AND decided_at>now()-interval '5 minutes'
+            ORDER BY id LIMIT 200
+        """)
+        return [r["id"] for r in await cur.fetchall()]
+
+
+async def submit(session, pool, ids, thresholds, retry):
+    rows = await claim(pool, ids, thresholds, retry)
+    now = datetime.now(UTC)
+    rows = [r for r in rows if now-r["decided_at"] <= timedelta(minutes=5)
+            and (r["expected_departure"] or r["scheduled_departure"]) > now
+            and not quiet(now, r["quiet_start"], r["quiet_end"])]
     if rows:
-        results = await push.expo(session, rows, receipts=True)
-        if results[0][0] == push.RETRY:
-            results = await push.expo(session, rows, receipts=True)
-        await complete(pool, rows, results, receipts=True)
-
-
-async def submit(session, pool, ids, kind, thresholds):
-    for retry in (False, True):
-        rows = await claim(pool, ids, thresholds, retry)
-        now = datetime.now(UTC)
-        rows = [r for r in rows if now-r["decided_at"] <= timedelta(minutes=5)
-                and (r["expected_departure"] or r["scheduled_departure"]) > now
-                and not quiet(now, r["quiet_start"], r["quiet_end"])]
-        if not rows:
-            return
-        if kind == "expo":
-            results = await push.expo(session, rows)
-        else:
-            statuses = await asyncio.gather(*(push.browser(session, row) for row in rows))
-            results = [(s, None) for s in statuses]
-        await complete(pool, rows, results)
-        ids = [row["id"] for row, result in zip(rows, results) if result[0] == push.RETRY]
-        if not ids:
-            return
+        await complete(pool, rows, await asyncio.gather(*(push.send(session, row) for row in rows)))
 
 
 async def deliver(pool, pending, thresholds):
@@ -168,11 +167,6 @@ async def deliver(pool, pending, thresholds):
         return
     async with aiohttp.ClientSession(headers={"Accept-Encoding": "identity"},
                                      cookie_jar=aiohttp.DummyCookieJar()) as session:
-        await check_receipts(pool, session)
-        if not pending:
-            return
-        rows = await targets(pool, pending)
-        for kind, size in (("expo", 100), ("web", 8)):
-            ids = [r["id"] for r in rows if r["kind"] == kind]
-            for i in range(0, len(ids), size):
-                await submit(session, pool, ids[i:i+size], kind, thresholds)
+        for ids, retry in ((await due(pool), True), (await targets(pool, pending), False)):
+            for i in range(0, len(ids), 8):
+                await submit(session, pool, ids[i:i+8], thresholds, retry)

@@ -14,12 +14,15 @@ The bus daemon writes the trip ID and service date on its next NTA poll.
   Only `send` contacts providers. A change of stage never replays old decisions.
 - Set `TRIP_ALERTS_ALLOW` on the rail daemon to a comma-separated list of device
   UUIDs for a limited trial. Only the exact value `all` opens delivery to everyone.
-  An unset, empty or malformed list blocks all sends and receipt checks.
+  An unset, empty or malformed list blocks all sends.
   A trailing comma or mixing `all` with UUIDs invalidates the whole list.
 - `TRIP_ALERTS_MAX_DEVICES` caps registrations on the API, initially at 5,000.
   The daily limits are 100 operations and 20 registration attempts per IP,
   and 30 operations per device. A device can have ten rules.
-- The rail daemon accepts an optional `EXPO_ACCESS_TOKEN`. Browser push needs
+- Android push needs `FCM_KEY_FILE`, the path on the host to a Firebase service
+  account key. Compose mounts it read-only into the rail daemon and tells the API
+  only that it is set. Without it the app says alerts are not available.
+- Browser push needs
   `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT`. Use the uncompressed
   public key in unpadded base64url, a base64url private key accepted by py-vapid
   and a contact URI. Only the public key goes to the client.
@@ -49,17 +52,23 @@ blocked by the ten-minute pause or a changed prediction, before evaluating
 live data again. Overlapping rules share the same limit.
 
 A committed claim survives a restart. A crash can lose a notice.
-One network or server error permits one retry. If the provider accepted a
-request before a timeout the retry can duplicate it. A batch that would
+One network, server or rate limit error permits one retry, at the first check
+after the provider's `Retry-After`, or after 10 seconds (60 for a rate limit).
+The retry reads the live delay again. If the provider accepted a request before
+a timeout the retry can duplicate it, though on Android it replaces the first.
+A Firebase rate limit also pauses new notices for the same time. A batch that would
 exceed 200 attempts in ten minutes pauses delivery for ten minutes.
 
-Push messages expire after ten minutes. Expo uses the `trip-alerts` Android
-channel and batches of up to 100. The daemon checks receipts after 15 minutes.
-Both clients get `alertId`, `mode` (`rail` or `bus`), `from` and `to` in `data`.
+Push messages expire after ten minutes. Android notices go straight to
+Firebase's HTTP v1 API on the `trip-alerts` channel, one request each. The key
+signs a request to Google for an access token, which is reused for about an hour.
+Both clients get `alertId`, `mode` (`rail` or `bus`), `from` and `to` in `data`,
+which for Android is JSON inside `data.body`.
 Browser JSON also contains `title` and `body`. Match the saved trip by mode
 and endpoints when a person taps the notice.
 
-Expo's DeviceNotRegistered or browser push HTTP 404 or 410 removes the device.
+Firebase's UNREGISTERED or browser push HTTP 404 or 410 removes the device.
+Other refusals are logged by code and keep it.
 Expiry removes devices after 90 days without a visit and records after 30 days.
 Removing a device deletes its rules and clears both references in the decision log.
 

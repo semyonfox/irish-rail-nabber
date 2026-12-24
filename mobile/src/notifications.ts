@@ -1,15 +1,15 @@
 import Constants from "expo-constants";
+import { Platform } from "react-native";
 import * as Notifications from "expo-notifications";
+import { AndroidImportance } from "expo-notifications";
 import { z } from "zod";
 
 import type { AlertRoute } from "./alerts";
 
-const project = z
-  .object({ eas: z.object({ projectId: z.uuid() }) })
-  .safeParse(Constants.expoConfig?.extra);
-
-// expo only hands out push addresses to a build that names its project
-export const pushSupported = project.success;
+// google only hands out push addresses to a build that carries its firebase file
+export const pushSupported =
+  Platform.OS === "android" &&
+  Boolean(Constants.expoConfig?.android?.googleServicesFile);
 
 const channel = "trip-alerts";
 const payload = z.object({
@@ -37,16 +37,21 @@ export async function askForPush() {
   await Notifications.setNotificationChannelAsync(channel, {
     name: "Trip alerts",
     description: "Delays and cancellations on your saved trips",
-    importance: Notifications.AndroidImportance.HIGH,
+    importance: AndroidImportance.HIGH,
   });
   return (await Notifications.requestPermissionsAsync()).granted;
 }
 
 export async function pushAddress() {
-  if (!project.success) throw new Error("This build can't receive alerts.");
-  const { projectId } = project.data.eas;
-  const token = await Notifications.getExpoPushTokenAsync({ projectId });
-  return token.data;
+  try {
+    const token = await Notifications.getDevicePushTokenAsync();
+    return z.string().min(1).parse(token.data);
+  } catch (error) {
+    console.warn("no push address", error);
+    throw new Error(
+      "Google didn't give this phone an address for alerts, so they can't be turned on. Check that you're online and Google Play services is up to date, then try again.",
+    );
+  }
 }
 
 export function onAlertOpened(open: (route: AlertRoute) => void) {
