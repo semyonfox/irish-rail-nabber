@@ -249,6 +249,16 @@ GET `/graphql` serves only the playground HTML, so it remains unmetered.
 GraphQL queries execute via POST and count towards the quota. OPTIONS remains
 unmetered for CORS preflight.
 
+## Which trains a board shows
+
+The collector stores a board entry only when it changes and the feed never says that a train has left a board, so `stationBoard` works it out from the newest entry per train in the last 3 hours. A train leaves the board when:
+
+- it has terminated
+- another station's board has shown it at a newer location for more than 2 minutes, while this one has not
+- it is 5 minutes past its expected time and not in the latest list of current trains
+
+A late train that is still running stays, however far past its expected time it is. `dueIn` is counted from the expected time when the request is made, and stops at 0. The placeholder times at the two ends of a journey, an origin's arrival and a destination's departure, are null.
+
 ## Live rail stream
 
 `GET /live/rail` sends server-sent events with a JSON snapshot in each `data` message. The top-level fields are `liveTrains`, with the live map's GraphQL train fields, `countryBoard`, with up to 100 entries of `{ "lateMinutes": number | null }` from the last 45 minutes, and `railFeedStatus`. New connections receive the current snapshot at once, or the next one if the producer was idle.
