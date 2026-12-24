@@ -10,6 +10,7 @@ import {
   nextDepartureLabel,
   dayLabel,
   heustonNotice,
+  shareText,
   departure,
   trainStatus,
   tripBoard,
@@ -275,6 +276,33 @@ function StopSheet({
   );
 }
 
+function ShareArrival({ text }: { text: string }) {
+  const [result, setResult] = useState("");
+  async function share() {
+    setResult("");
+    try {
+      if (navigator.share) await navigator.share({ text });
+      else {
+        await navigator.clipboard.writeText(text);
+        setResult("Copied. Paste it into a message.");
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setResult(`Your browser blocked sharing. Copy this instead: ${text}`);
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <button type="button" className="btn btn-quiet min-h-11" onClick={() => void share()}>
+        Share arrival time
+      </button>
+      <span className="text-sm text-muted" role="status">
+        {result}
+      </span>
+    </div>
+  );
+}
+
 function serviceKey(service: TripBus | TripTrain) {
   return "tripId" in service
     ? `${service.tripId}-${service.serviceDate}`
@@ -382,7 +410,10 @@ export default function TripBoard({
       )}
       {notice && <p className="font-semibold text-balance">{notice}</p>}
       {next ? (
-        <Card>{row(next, "headline")}</Card>
+        <>
+          <Card>{row(next, "headline")}</Card>
+          {!stale && <ShareArrival text={shareText(next, trip.to.name, now)} />}
+        </>
       ) : (
         <Card>
           <Empty>

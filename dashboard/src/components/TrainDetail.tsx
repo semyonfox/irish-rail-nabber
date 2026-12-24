@@ -39,7 +39,7 @@ export default function TrainDetail({ trainCode, trainDate, onClose, trip, stale
     (row) => row.label === "Expected" && row.time && row.sequence > (position?.sequence ?? -1),
   );
   const delays = rows.flatMap((row) => (row.delay === null ? [] : [row.delay]));
-  const delayedStops = delays.filter((delay) => delay >= 5);
+  const delayedStops = delays.filter((delay) => delay > 5);
   const severeStops = delays.filter((delay) => delay >= 15);
 
   return (

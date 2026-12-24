@@ -57,7 +57,7 @@ export default function StationDetail({ station, onClose }: Props) {
     if (pressure !== 0) return pressure;
     return (a.dueIn ?? 9999) - (b.dueIn ?? 9999);
   });
-  const delayed = board.filter((event) => (event.lateMinutes ?? 0) >= 5);
+  const delayed = board.filter((event) => (event.lateMinutes ?? 0) > 5);
   const severe = board.filter((event) => (event.lateMinutes ?? 0) >= 15);
   const dueSoon = board.filter(
     (event) => event.dueIn != null && event.dueIn >= 0 && event.dueIn <= 10,

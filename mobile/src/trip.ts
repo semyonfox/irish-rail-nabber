@@ -39,6 +39,20 @@ export function tripTime(instant: string, now: number, departureDay = "") {
     .join(" ");
 }
 
+export function countdown(instant: string, now: number) {
+  if (dayLabel(instant, now)) return "";
+  const minutes = Math.ceil((Date.parse(instant) - now) / 60_000);
+  return minutes > 0 ? `in ${minutes} min` : "due now";
+}
+
+export function nextDayNotice(instant: string, now: number) {
+  const day = dayLabel(instant, now);
+  if (!day) return null;
+  return day === "Tomorrow"
+    ? "No more trains today. The next one runs tomorrow."
+    : `No more trains today. The next one is on ${day}.`;
+}
+
 export function departure(train: TripTrain) {
   return train.state === "CANCELLED"
     ? train.scheduledDeparture
@@ -103,9 +117,9 @@ export function tripStatus(
     const arrived = state === "ARRIVED";
     const actual = arrived ? expectedArrival : expectedDeparture;
     return {
-      label: [arrived ? "Arrived" : "Left", actual && tripTime(actual, now)]
-        .filter(Boolean)
-        .join(" "),
+      label:
+        (arrived ? "Arrived" : "Left") +
+        (actual ? ` at ${tripTime(actual, now)}` : ""),
       tone: "secondary",
     };
   }
@@ -117,12 +131,31 @@ export function tripStatus(
   )
     return { label: "No live time yet", tone: "secondary" };
   if (delay === 0) {
-    if (stale) return { label: "Live time out of date", tone: "secondary" };
+    if (stale) return { label: "Live time out of date", tone: "warn" };
     if (!train.tracked)
       return { label: "No delay reported", tone: "secondary" };
   }
   const status = delayStatus(delay);
-  return stale ? { ...status, label: `Last report: ${status.label}` } : status;
+  return stale
+    ? { label: `Last report: ${status.label}`, tone: "warn" }
+    : status;
+}
+
+// the website's shareText says the same
+export function shareText(
+  service: Pick<TripTrain, "scheduledDeparture" | "scheduledArrival">,
+  expectedArrival: string | null,
+  vehicle: "train" | "bus",
+  to: string,
+  now: number,
+) {
+  const arrives = expectedArrival ?? service.scheduledArrival;
+  const day = dayLabel(arrives, now);
+  const when = day === "Tomorrow" ? "tomorrow " : day && `on ${day} `;
+  const time = dublinTime.format(Date.parse(arrives));
+  const left = dublinTime.format(Date.parse(service.scheduledDeparture));
+  const unsure = expectedArrival ? "" : " if it runs to time";
+  return `I'll be there ${when}about ${time}${unsure}. I'm getting the ${left} ${vehicle} to ${to}.`;
 }
 
 export const days = {

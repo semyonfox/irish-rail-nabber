@@ -23,6 +23,7 @@ export function busEstimate(bus: TripBus, point: "arrival" | "departure", now: n
 export function busStatus(bus: TripBus, now: number, stale: boolean) {
   if (bus.state === "CANCELLED") return { label: "Cancelled", tone: "bad" };
   if (bus.state === "SCHEDULED") return { label: "Timetable only", tone: "neutral" };
+  if (bus.state === "UNKNOWN") return { label: "Live status unavailable", tone: "neutral" };
   if (scheduledOnly(bus, now)) return null;
   const delay = bus.departureDelayMinutes;
   if (delay === null || !busEstimate(bus, "departure", now)) {

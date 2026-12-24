@@ -68,7 +68,7 @@ export default function RouteDetail({ route, onClose }: Props) {
     if (delaySort !== 0) return delaySort;
     return (a.dueIn ?? 9999) - (b.dueIn ?? 9999);
   });
-  const delayed = endpointRows.filter((event) => (event.lateMinutes ?? 0) >= 5).length;
+  const delayed = endpointRows.filter((event) => (event.lateMinutes ?? 0) > 5).length;
   const severe = endpointRows.filter((event) => (event.lateMinutes ?? 0) >= 15).length;
   const worstDelay = endpointRows.reduce((max, event) => Math.max(max, event.lateMinutes ?? 0), 0);
   const loading = fetchingFrom || fetchingTo;

@@ -6,7 +6,7 @@ export function delayTone(minutes: number | null | undefined): DelayTone {
   if (minutes == null) return "muted";
   if (minutes <= 0) return "ok";
   if (minutes <= 5) return "neutral";
-  if (minutes <= 15) return "warn";
+  if (minutes < 15) return "warn";
   return "bad";
 }
 

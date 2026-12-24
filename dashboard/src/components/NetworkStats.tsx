@@ -31,7 +31,7 @@ export default function NetworkStats({
 }: Props) {
   const mapped = trains.filter((train) => train.latitude != null && train.longitude != null);
   const unavailable = trains.filter((train) => train.latitude == null || train.longitude == null);
-  const delayed = board.filter((row) => (row.lateMinutes ?? 0) >= 5).length;
+  const delayed = board.filter((row) => (row.lateMinutes ?? 0) > 5).length;
   const severe = board.filter((row) => (row.lateMinutes ?? 0) >= 15).length;
 
   return (
@@ -49,7 +49,7 @@ export default function NetworkStats({
           label: "Late",
           value: known ? delayed : "--",
           tone: delayed > 0 ? "warn" : undefined,
-          title: "Services 5+ minutes late on boards over the next 45 minutes",
+          title: "Services more than 5 minutes late on boards over the next 45 minutes",
         },
         {
           label: "Severe",

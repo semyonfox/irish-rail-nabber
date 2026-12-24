@@ -1,5 +1,5 @@
 import { useCallback, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Share, View } from "react-native";
 
 import { dublinTime, type TripBus, type TripTrain } from "./api";
 import { arrivalText, assessment, deadlineFor } from "./arrive-by";
@@ -9,6 +9,7 @@ import { BusAttribution, BusRoute } from "./bus-stops";
 import {
   busArrival,
   busDeparture,
+  busExpectedArrival,
   busStatus,
   operatorInfo,
   orderBuses,
@@ -21,10 +22,13 @@ import { spokenStatus } from "./stop-list";
 import { TrainJourney } from "./train-journey";
 import { TripAlerts } from "./trip-alerts";
 import {
+  countdown,
   dayLabel,
   departure,
   heustonNotice,
+  nextDayNotice,
   orderTrains,
+  shareText,
   tripStatus,
   tripTime,
   usualRecord,
@@ -169,7 +173,7 @@ function TrainRow({
   const result = assessment(train, deadline, stale, now, headline);
   const verdict = result?.label;
   const count = headline ? result?.count : null;
-  const marker = lastLikely ? "Last train shown with this chance" : null;
+  const marker = lastLikely ? "Last train marked ‘Very likely in time’" : null;
   const details = [
     `Train ${train.trainCode}`,
     Date.parse(scheduled) !== Date.parse(leaving) &&
@@ -411,11 +415,36 @@ export function TripBoard({
   );
   const finished = rail?.hasTimetable && noMoreToday;
   const cancelled = !next || headline.length > 1;
+  const leaving = buses?.next
+    ? busDeparture(buses.next, now)
+    : next && departure(next);
+  const soon = leaving && !stale ? countdown(leaving, now) : "";
   const title = finished
-    ? "No more trains today"
+    ? ((next && nextDayNotice(departure(next), now)) ?? "No more trains today")
     : deadline
       ? "Next departure"
       : "Next train";
+
+  const upNext = bus ? buses?.next : next;
+  const share =
+    upNext && data && !stale ? (
+      <Button
+        label="Share arrival time"
+        onPress={() =>
+          void Share.share({
+            message: shareText(
+              upNext,
+              "tripId" in upNext
+                ? busExpectedArrival(upNext, now)
+                : upNext.expectedArrival,
+              bus ? "bus" : "train",
+              data.to.name,
+              now,
+            ),
+          }).catch(() => undefined)
+        }
+      />
+    ) : null;
 
   const alerts = saved ? (
     <TripAlerts
@@ -430,7 +459,9 @@ export function TripBoard({
     return (
       <View style={{ gap: 8 }}>
         <Copy variant="section" accessibilityRole="header">
-          {title}
+          {soon && (rows === headline || rows === buses?.headline)
+            ? `${title} · ${soon}`
+            : title}
         </Copy>
         <Card>
           {rows.map((row, index) =>
@@ -527,6 +558,7 @@ export function TripBoard({
                   : "Next bus",
               buses.headline,
             )}
+          {share}
           {children}
           {alerts}
           {buses && group("Later buses", buses.later)}
@@ -555,6 +587,7 @@ export function TripBoard({
                 : title,
             headline,
           )}
+          {share}
           {children}
           {alerts}
           {group("Later trains", later)}

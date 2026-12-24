@@ -3,17 +3,19 @@ export type DelayStatus = {
   tone: "secondary" | "ok" | "warn" | "bad";
 };
 
+// same steps as the website's delayTone, up to 5 minutes counts as to time
+function delayTone(minutes: number): DelayStatus["tone"] {
+  if (minutes <= 0) return "ok";
+  if (minutes <= 5) return "secondary";
+  return minutes < 15 ? "warn" : "bad";
+}
+
 export function delayStatus(minutes: number): DelayStatus {
-  if (minutes > 0) {
-    return {
-      label: `+${minutes} min`,
-      tone: minutes >= 15 ? "bad" : "warn",
-    };
-  }
-  if (minutes < 0)
-    return {
-      label: `${Math.abs(minutes)} min early`,
-      tone: "secondary",
-    };
-  return { label: "On time", tone: "ok" };
+  const label =
+    minutes > 0
+      ? `+${minutes} min`
+      : minutes < 0
+        ? `${Math.abs(minutes)} min early`
+        : "On time";
+  return { label, tone: delayTone(minutes) };
 }

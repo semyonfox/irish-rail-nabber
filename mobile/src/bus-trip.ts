@@ -43,8 +43,9 @@ export function busStatus(
   if (!hasDeparture(bus) || delay === null)
     return { label: "No delay reported", tone: "secondary" };
   if (stale && delay === 0)
-    return { label: "Live time out of date", tone: "secondary" };
-  const { label, tone } = delayStatus(delay);
+    return { label: "Live time out of date", tone: "warn" };
+  const { label, tone: current } = delayStatus(delay);
+  const tone = stale ? "warn" : current;
   if (bus.departureSource === "POSITION")
     return {
       label: `${stale ? "Last estimate" : "Estimated"} ${label === "On time" ? "on time" : label}`,
@@ -63,17 +64,23 @@ export function operatorInfo(
   return bus.operatorName;
 }
 
-export function busArrival(bus: TripBus, now: number, stale: boolean) {
-  if (bus.state === "CANCELLED") return null;
-  const day = dayLabel(busDeparture(bus, now), now);
+export function busExpectedArrival(bus: TripBus, now: number) {
   if (
     scheduledOnly(bus, now) ||
-    !bus.expectedArrival ||
     bus.arrivalSource === "NONE" ||
     (!bus.tracked &&
       bus.arrivalSource !== "POSITION" &&
       bus.arrivalDelayMinutes === 0)
   )
+    return null;
+  return bus.expectedArrival;
+}
+
+export function busArrival(bus: TripBus, now: number, stale: boolean) {
+  if (bus.state === "CANCELLED") return null;
+  const day = dayLabel(busDeparture(bus, now), now);
+  const expected = busExpectedArrival(bus, now);
+  if (!expected)
     return `Scheduled arrival ${tripTime(bus.scheduledArrival, now, day)}`;
   const sameSource =
     bus.departureSource === "CARRIED_FORWARD" && hasDeparture(bus);
@@ -82,7 +89,7 @@ export function busArrival(bus: TripBus, now: number, stale: boolean) {
       ? " from an earlier stop"
       : "";
   const label = stale ? "Last arrival estimate" : "Expected arrival";
-  return `${label} ${tripTime(bus.expectedArrival, now, day)}${source}`;
+  return `${label} ${tripTime(expected, now, day)}${source}`;
 }
 
 export function positionNote(bus: TripBus, now: number) {
