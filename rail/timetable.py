@@ -9,6 +9,7 @@ import math
 import zipfile
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
+from functools import cache
 from zoneinfo import ZoneInfo
 
 DUBLIN = ZoneInfo("Europe/Dublin")
@@ -83,31 +84,55 @@ def expand(data, stations, today):
         start = max(today - timedelta(days=1), first)
         end = min(today + timedelta(days=8), last)
         days = service_days(rows(archive, "calendar"), rows(archive, "calendar_dates"), start, end)
-        codes = {s["stop_id"]: nearest_station(s, stations) for s in rows(archive, "stops")}
-        trips = {t["trip_id"]: t for t in rows(archive, "trips")}
-        stops = defaultdict(list)
+        stops = {s["stop_id"]: s for s in rows(archive, "stops")}
+        trips = {}
+        duplicates = set()
+        for trip in rows(archive, "trips"):
+            trip_id = trip["trip_id"]
+            if trip_id in trips:
+                duplicates.add(trip_id)
+            trips[trip_id] = trip
+        stop_times = defaultdict(list)
         for row in rows(archive, "stop_times"):
-            stops[row["trip_id"]].append((
-                int(row["stop_sequence"]), codes[row["stop_id"]],
-                elapsed(row["arrival_time"]), elapsed(row["departure_time"]),
-                row["pickup_type"], row["drop_off_type"],
-            ))
+            stop_times[row["trip_id"]].append(row)
 
-    if stops.keys() != trips.keys() or set(codes.values()) != {s[1] for route in stops.values() for s in route}:
-        raise ValueError("rail trips and stop times disagree")
+    @cache
+    def station(stop_id):
+        return nearest_station(stops[stop_id], stations)
+
     calls = []
+    bad = 0
     for trip_id, trip in trips.items():
-        code = trip["trip_short_name"].strip()
-        route = sorted(stops[trip_id])
-        if not code or not trip_id or len(route) < 2 or route[0][5] != "1" or route[-1][4] != "1":
-            raise ValueError(f"incomplete rail trip {trip_id}")
-        if any(a[0] == b[0] or a[3] > b[2] for a, b in zip(route, route[1:])):
-            raise ValueError(f"invalid stop sequence for {trip_id}")
-        for day in days[trip["service_id"]]:
+        try:
+            code = (trip["trip_short_name"] or "").strip()
+            route = sorted(stop_times[trip_id], key=lambda row: int(row["stop_sequence"]))
+            if not code or not trip_id or trip_id in duplicates or len(route) < 2:
+                raise ValueError("missing or duplicate trip data")
+            if route[0]["drop_off_type"] != "1" or route[-1]["pickup_type"] != "1":
+                raise ValueError("incomplete rail trip")
+            service = days[trip["service_id"]]
+            headsign = trip["trip_headsign"] or None
+            times = []
+            for row in route:
+                order = int(row["stop_sequence"])
+                arrival = elapsed(row["arrival_time"] or "")
+                departure = elapsed(row["departure_time"] or "")
+                if not 0 <= order <= 2147483647 or arrival > departure:
+                    raise ValueError("invalid rail call")
+                if times and (order == times[-1][0] or arrival < times[-1][3]):
+                    raise ValueError("invalid stop sequence")
+                times.append((order, station(row["stop_id"]), arrival, departure))
+        except (KeyError, TypeError, ValueError) as error:
+            logger.warning("skipping rail trip %s: %s", trip_id, error)
+            bad += 1
+            continue
+        for day in service:
             base = service_start(day)
-            for order, station, arrival, departure, _, _ in route:
-                calls.append((day, code, trip_id, order, station, base + arrival,
-                              base + departure, trip["trip_headsign"] or None))
+            for order, station_code, arrival, departure in times:
+                calls.append((day, code, trip_id, order, station_code, base + arrival,
+                              base + departure, headsign))
+    if bad * 100 > 2 * len(trips):
+        raise ValueError(f"invalid rail trips: {bad} of {len(trips)}")
     if not calls:
         raise ValueError("empty rail timetable")
     return calls, (first, last, start, end)

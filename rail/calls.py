@@ -8,7 +8,8 @@ from typing import NamedTuple
 from rail.rollups import RAIL_SEGMENT_DAYS_PER_RUN, RAIL_SEGMENT_LOOKBACK_DAYS, rail_day_params
 
 logger = logging.getLogger(__name__)
-RAIL_CALL_LOGIC = 1
+RAIL_CALL_LOGIC = 2
+SENSOR_OVERLAP_SECONDS = 180
 
 MOVEMENTS = """
 SELECT DISTINCT ON (train_code, location_order)
@@ -56,19 +57,21 @@ def final_calls(day, movements):
             departure = row.departure if row.kind != "D" else None
             late = delay(arrival, sa)
             valid = late is not None
+            overlap = SENSOR_OVERLAP_SECONDS if row.auto_arrival else 0
             if valid and last_auto is not None:
-                valid = delay(arrival, last_auto) >= 0
+                valid = delay(arrival, last_auto) >= -overlap
             if valid and previous_departure is not None:
-                valid = delay(arrival, previous_departure) > 0
+                run = delay(arrival, previous_departure)
+                valid = run >= -overlap if row.auto_arrival else run > 0
                 if valid and previous_schedule is not None:
                     gain = late - delay(previous_departure, previous_schedule)
-                    run = (seconds(sa) - seconds(previous_schedule)) % 86400
-                    valid = abs(gain) <= 3600 and run <= 21600 and run + gain > 0
+                    scheduled_run = (seconds(sa) - seconds(previous_schedule)) % 86400
+                    valid = abs(gain) <= 3600 and scheduled_run <= 21600
 
-            if row.auto_departure and departure is not None:
-                last_auto = departure
-            elif row.auto_arrival and arrival is not None:
-                last_auto = arrival
+            for automatic, passing in ((row.auto_arrival, arrival), (row.auto_departure, departure)):
+                if automatic and passing is not None:
+                    if last_auto is None or delay(passing, last_auto) > 0:
+                        last_auto = passing
             if row.kind == "T" or not row.station:
                 continue
             previous_departure, previous_schedule = departure, sd

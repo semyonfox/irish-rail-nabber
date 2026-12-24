@@ -1,5 +1,7 @@
 """Regression coverage for the movement fix recovered from legacy master."""
+import io
 import unittest
+import zipfile
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, time
 from unittest.mock import AsyncMock
@@ -7,7 +9,7 @@ from unittest.mock import AsyncMock
 from daemon import TYPE_MAP_REFRESH_INTERVAL, TYPE_MAP_RETRY_SECONDS, IrishRailDaemon
 from rail.calls import Movement, final_calls
 from rail.notices import classify_service_alert, parse_service_alert
-from rail.timetable import WEEKDAYS, elapsed, service_days, service_start
+from rail.timetable import WEEKDAYS, elapsed, expand, service_days, service_start
 
 
 def movement(location, order, arrival="12:00", date="14 Sep 2026"):
@@ -71,6 +73,37 @@ class TimetableTests(unittest.TestCase):
         self.assertEqual(autumn, datetime(2026, 10, 25, tzinfo=UTC))
         self.assertEqual(spring + elapsed("25:19:00"), datetime(2026, 3, 30, 0, 19, tzinfo=UTC))
 
+    def test_bad_trips_are_skipped_up_to_two_per_cent(self):
+        def archive(second_bad=False):
+            data = io.BytesIO()
+            trips = ["trip_id,service_id,trip_short_name,trip_headsign"]
+            stops = ["trip_id,stop_sequence,stop_id,arrival_time,departure_time,pickup_type,drop_off_type"]
+            for number in range(50):
+                trips.append(f"{number},a,T{number},Heuston")
+                origin = "unmapped" if number == 0 else "cork"
+                arrival = "bad" if second_bad and number == 1 else "08:00:00"
+                stops.append(f"{number},1,{origin},06:00:00,06:00:00,0,1")
+                stops.append(f"{number},2,hston,{arrival},08:00:00,1,0")
+            with zipfile.ZipFile(data, "w") as feed:
+                feed.writestr("feed_info.txt", "feed_start_date,feed_end_date\n20261224,20261224")
+                feed.writestr("calendar.txt", "service_id," + ",".join(WEEKDAYS) +
+                              ",start_date,end_date\na,1,1,1,1,1,1,1,20261224,20261224")
+                feed.writestr("calendar_dates.txt", "service_id,date,exception_type")
+                feed.writestr("stops.txt", "stop_id,stop_name,stop_lat,stop_lon\n"
+                              "cork,Cork,51.9,-8.5\nhston,Heuston,53.3,-6.3\n"
+                              "unused,Unused,,\nunmapped,Unknown,0,0")
+                feed.writestr("trips.txt", "\n".join(trips))
+                feed.writestr("stop_times.txt", "\n".join(stops))
+            return data.getvalue()
+
+        stations = [("CORK", 51.9, -8.5), ("HSTON", 53.3, -6.3)]
+        with self.assertLogs("rail.timetable", "WARNING"):
+            calls, _ = expand(archive(), stations, date(2026, 12, 24))
+            self.assertEqual(len(calls), 98)
+            self.assertNotIn("T0", {call[1] for call in calls})
+            with self.assertRaisesRegex(ValueError, "2 of 50"):
+                expand(archive(second_bad=True), stations, date(2026, 12, 24))
+
 
 class FinalCallTests(unittest.TestCase):
     def test_manual_arrival_before_an_automatic_pass_is_invalid(self):
@@ -84,7 +117,20 @@ class FinalCallTests(unittest.TestCase):
         later, = final_calls(day, [passing, destination._replace(arrival=time(8, 39))])
         self.assertTrue(later[-1])
 
-    def test_midnight_wrap_and_copied_arrival(self):
+    def test_overlapping_sensors_do_not_move_the_last_passing_back(self):
+        day = date(2026, 12, 22)
+        point = Movement("D302", 5, "T1", "T", None, None, None, time(8, 10, 42), False, True)
+        stop = Movement("D302", 7, "PHNPK", "S", time(8, 5, 30), time(8, 6),
+                        time(8, 7, 42), time(8, 9, 48), True, True)
+        manual = Movement("D302", 8, "CNOCK", "D", time(8, 11), None,
+                          time(8, 10), None, False, False)
+        first, second = final_calls(day, [point, stop, manual])
+        self.assertTrue(first[-1])
+        self.assertFalse(second[-1])
+        earlier, = final_calls(day, [point, stop._replace(arrival=time(8, 7, 41))])
+        self.assertFalse(earlier[-1])
+
+    def test_midnight_wrap_and_simultaneous_automatic_reports(self):
         origin = Movement("E1", 1, "BRAY", "O", time(0), time(23, 55),
                           None, time(23, 57), False, True)
         stop = Movement("E1", 2, "SHILL", "S", time(23, 58), None,
@@ -92,8 +138,8 @@ class FinalCallTests(unittest.TestCase):
         day = date(2026, 12, 23)
         _, call = final_calls(day, [origin, stop])
         self.assertEqual(call[8:], (300, None, True, True))
-        _, copied = final_calls(day, [origin, stop._replace(arrival=origin.departure)])
-        self.assertFalse(copied[-1])
+        _, simultaneous = final_calls(day, [origin, stop._replace(arrival=origin.departure)])
+        self.assertTrue(simultaneous[-1])
 
 
 class MovementDedupTests(unittest.IsolatedAsyncioTestCase):

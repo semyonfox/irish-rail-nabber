@@ -131,7 +131,10 @@ yesterday through eight days ahead in one transaction. If a new feed begins toda
 yesterday's calls stay for trains still running after midnight. `rail_timetable_import`
 records the file hash, validators, import time, feed dates and expanded window. A day
 with no service can fall inside that window. GTFS times count from local noon minus
-twelve elapsed hours, including on clock changes.
+twelve elapsed hours, including on clock changes. The importer ignores unused
+stops and logs each trip it cannot expand. An unmapped stop affects only trips
+that use it. If more than 2% of trips fail or the window is empty, the daemon
+keeps the previous timetable.
 
 After storing bus data the bus daemon matches cancelled trips in the full TripUpdates
 snapshot against the timetable by service date and trip ID. It removes withdrawn
@@ -140,8 +143,10 @@ write leaves the bus poll intact.
 
 `rail/calls.py` keeps each finished train's last report per stop in `rail_calls`.
 The delays use Irish Rail's working times. The rollup checks arrivals against the
-previous departure and the last automatic passing, including timing points. It
-keeps rejected observations with `valid_arrival` false. Raise `RAIL_CALL_LOGIC`
+previous departure and the last automatic passing, including timing points.
+Sensors can overlap by up to three minutes. The rollup accepts that overlap for
+automatic arrivals only and keeps the latest passing as the reference for the
+next stop. It keeps rejected observations with `valid_arrival` false. Raise `RAIL_CALL_LOGIC`
 to reprocess days recorded in `rail_call_rollup_days` with an earlier version.
 The lookback and 04:00 cut-off follow the segment rollup.
 
