@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# builds one production image, or reuses the running one when none of its inputs changed.
-# compares with the commit the running image was built from, so a failed deploy never hides a change
-# usage: build-image.sh <cache name> <repository> <context> "<running containers>" <pathspec>...
 set -euo pipefail
 
 name=$1 repository=$2 context=$3 containers=$4

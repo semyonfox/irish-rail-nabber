@@ -100,7 +100,6 @@ struct Timetable {
     arrival: DateTime<Utc>,
     origin: Option<String>,
     destination: Option<String>,
-    /// when NTA last listed the train as cancelled
     cancelled: Option<DateTime<Utc>>,
 }
 
@@ -318,7 +317,6 @@ async fn load_trip(pool: &PgPool, cache: &QueryCache, key: TripKey) -> Result<Ar
     } else {
         vec![]
     };
-    // every good poll renews or removes these, so an old one means the feed stopped
     let old_cancellation = timetable.iter().any(|t| {
         t.cancelled
             .is_some_and(|seen| now - seen >= Duration::minutes(4))
