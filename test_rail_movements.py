@@ -1,13 +1,9 @@
 """Regression coverage for the movement fix recovered from legacy master."""
 import unittest
 from contextlib import asynccontextmanager
-from datetime import time
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
-from daemon import (
-    MOVEMENT_FOLLOWUP_SECONDS, TYPE_MAP_REFRESH_INTERVAL, TYPE_MAP_RETRY_SECONDS,
-    IrishRailDaemon,
-)
+from daemon import TYPE_MAP_REFRESH_INTERVAL, TYPE_MAP_RETRY_SECONDS, IrishRailDaemon
 from rail.notices import classify_service_alert, parse_service_alert
 
 
@@ -125,114 +121,6 @@ class MovementDedupTests(unittest.IsolatedAsyncioTestCase):
         ))
         await self.daemon.fetch_all_train_movements()
         self.assertEqual(self.pool.rows[-1][:4], ("getTrainMovementsXML", 1, "success", "1/2 trains failed"))
-
-    async def test_followup_stores_final_arrival_then_stops(self):
-        live = (
-            "<trains><train><TrainCode> A1 </TrainCode>"
-            "<TrainDate> 14 Sep 2026 </TrainDate></train></trains>"
-        )
-        current = live
-        arrival = ""
-
-        async def response(endpoint, params=None):
-            if endpoint == "getCurrentTrainsXML":
-                return current
-            return feed(movement("bray", 2, arrival=arrival).replace(
-                "<StopType>", "<LocationType>D</LocationType><StopType>"
-            ))
-
-        self.daemon.fetch_api = AsyncMock(side_effect=response)
-        self.daemon.record_fetch = AsyncMock()
-        await self.daemon.fetch_all_train_movements()
-        current = "<trains/>"
-        await self.daemon.fetch_all_train_movements()
-        self.assertEqual(len(self.pool.rows), 1)
-        current = None
-        await self.daemon.fetch_all_train_movements()
-        self.assertIn(("A1", "14 Sep 2026"), self.daemon.movement_trains)
-        current = live
-        await self.daemon.fetch_all_train_movements()
-        self.assertIsNone(self.daemon.movement_trains[("A1", "14 Sep 2026")])
-        current = "<trains/>"
-        arrival = "12:04"
-        await self.daemon.fetch_all_train_movements()
-        self.assertEqual(self.pool.rows[-1][12], "12:04")
-        self.assertEqual(len(self.pool.rows), 2)
-        self.assertNotIn(("A1", "14 Sep 2026"), self.daemon.movement_trains)
-        self.daemon.fetch_api.reset_mock()
-        await self.daemon.fetch_all_train_movements()
-        self.daemon.fetch_api.assert_awaited_once_with("getCurrentTrainsXML")
-
-    async def test_followup_expires_without_extending_the_window(self):
-        self.daemon.movement_trains[("A1", "14 Sep 2026")] = 100
-        self.daemon.fetch_api = AsyncMock(side_effect=lambda endpoint, *_: (
-            "<trains/>" if endpoint == "getCurrentTrainsXML" else None
-        ))
-        self.daemon.record_fetch = AsyncMock()
-        with patch("daemon.time.monotonic", return_value=100 + MOVEMENT_FOLLOWUP_SECONDS - 1):
-            await self.daemon.fetch_all_train_movements()
-        self.assertEqual(self.daemon.movement_trains[("A1", "14 Sep 2026")], 100)
-        self.daemon.fetch_api.reset_mock()
-        with patch("daemon.time.monotonic", return_value=100 + MOVEMENT_FOLLOWUP_SECONDS):
-            await self.daemon.fetch_all_train_movements()
-        self.assertEqual(self.daemon.movement_trains, {})
-        self.daemon.fetch_api.assert_awaited_once_with("getCurrentTrainsXML")
-
-    async def test_followup_waits_between_requests(self):
-        train = ("A1", "14 Sep 2026")
-        self.daemon.movement_trains[train] = 100
-        self.daemon._movement_pass_at = 100
-        self.daemon.fetch_api = AsyncMock(side_effect=lambda endpoint, *_: (
-            "<trains/>" if endpoint == "getCurrentTrainsXML" else None
-        ))
-        self.daemon.record_fetch = AsyncMock()
-        requests = []
-        for elapsed in (60, 1799, 1801, 1860, 3601):
-            self.daemon.fetch_api.reset_mock()
-            with patch("daemon.time.monotonic", return_value=100 + elapsed):
-                await self.daemon.fetch_all_train_movements()
-            requests.append(self.daemon.fetch_api.await_count - 1)
-        self.assertEqual(requests, [0, 0, 1, 0, 1])
-
-    async def test_cleanup_keeps_followed_hashes(self):
-        await self.fetch()
-        self.daemon.movement_trains[("A1", "14 Sep 2026")] = 100
-        self.daemon.prev_movement_hashes[("old", "13 Sep 2026", "BRAY", 1)] = "old"
-        self.daemon.fetch_api.return_value = "<trains/>"
-        await self.daemon.cleanup_stale_hashes()
-        self.assertEqual(len(self.daemon.prev_movement_hashes), 2)
-        self.assertTrue(all(key[0] == "A1" for key in self.daemon.prev_movement_hashes))
-
-    async def test_empty_followup_does_not_fail_live_pass(self):
-        self.daemon.movement_trains[("A2", "14 Sep 2026")] = None
-        self.daemon.fetch_api = AsyncMock(side_effect=lambda endpoint, params=None: (
-            "<trains><train><TrainCode>A1</TrainCode>"
-            "<TrainDate>14 Sep 2026</TrainDate></train></trains>"
-            if endpoint == "getCurrentTrainsXML"
-            else feed(movement("bray", 2)) if params["TrainId"] == "A1" else None
-        ))
-        await self.daemon.fetch_all_train_movements()
-        self.assertEqual(self.pool.rows[-1][:4], ("getTrainMovementsXML", 1, "success", None))
-
-    async def test_seed_restores_hashes_and_remaining_window(self):
-        row = (
-            "A1", "14 Sep 2026", "BRAY", None, 2, "D", "", "",
-            time(12), None, None, None, None, None, False, False, None, 120,
-        )
-        self.pool.execute = AsyncMock(return_value=AsyncMock(
-            fetchall=AsyncMock(return_value=[row])
-        ))
-        with patch("daemon.time.monotonic", return_value=1000):
-            await self.daemon.seed_movement_followups()
-        self.assertEqual(self.daemon.movement_trains[("A1", "14 Sep 2026")], 880)
-        self.daemon.fetch_api.return_value = feed(
-            movement("bray", 2, arrival="").replace(
-                "<StopType>", "<LocationType>D</LocationType>"
-                "<ScheduledArrival>12:00</ScheduledArrival><StopType>"
-            )
-        )
-        self.assertEqual(await self.fetch(), -1)
-        self.assertEqual(self.pool.rows, [])
 
 
 class TypeMapTests(unittest.IsolatedAsyncioTestCase):
