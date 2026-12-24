@@ -3,7 +3,7 @@ import HistoryCharts from "../components/HistoryCharts";
 import RequestError from "../components/RequestError";
 import { Card, Empty, Kpi, PageHeader, Segmented } from "../components/ui";
 import { STATIONS } from "../graphql/queries";
-import { delayTone, formatPct } from "../utils/format";
+import { delayTone, formatPct, parseRailTimestamp } from "../utils/format";
 import { type StoredDelayPoint, useHistorySync } from "../utils/useHistorySync";
 import { usePollingQuery } from "../utils/usePollingQuery";
 
@@ -28,14 +28,20 @@ const buckets: { value: Bucket; label: string }[] = [
 ];
 
 const hourFormatter = new Intl.DateTimeFormat("en-IE", {
+  timeZone: "Europe/Dublin",
   weekday: "short",
   hour: "2-digit",
   minute: "2-digit",
 });
-const dayFormatter = new Intl.DateTimeFormat("en-IE", { day: "numeric", month: "short" });
+const dublinDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Dublin" });
+const dayFormatter = new Intl.DateTimeFormat("en-IE", {
+  timeZone: "UTC",
+  day: "numeric",
+  month: "short",
+});
 
 function bucketLabel(value: string, bucket: Bucket) {
-  const date = new Date(value);
+  const date = parseRailTimestamp(value);
   if (bucket === "hour") {
     return hourFormatter.format(date);
   }
@@ -45,19 +51,21 @@ function bucketLabel(value: string, bucket: Bucket) {
   return dayFormatter.format(date);
 }
 
+// the Irish day or week an hour falls in, as midnight on its first date
+function bucketStart(hour: Date, bucket: "day" | "week") {
+  const date = new Date(dublinDate.format(hour));
+  if (bucket === "week") date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  return date.toISOString().slice(0, 19);
+}
+
 function aggregateHistory(points: StoredDelayPoint[], hours: number, bucket: Bucket) {
   const cutoff = hours === 0 ? 0 : Date.now() - hours * 60 * 60 * 1000;
   const groups = new Map<string, StoredDelayPoint[]>();
 
   for (const point of points) {
-    const date = new Date(point.bucket);
-    if (date.getTime() < cutoff) continue;
-    if (bucket === "day") date.setUTCHours(0, 0, 0, 0);
-    if (bucket === "week") {
-      date.setUTCHours(0, 0, 0, 0);
-      date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
-    }
-    const key = bucket === "hour" ? point.bucket : date.toISOString().slice(0, 19);
+    const hour = parseRailTimestamp(point.bucket);
+    if (hour.getTime() < cutoff) continue;
+    const key = bucket === "hour" ? point.bucket : bucketStart(hour, bucket);
     const list = groups.get(key);
     if (list) list.push(point);
     else groups.set(key, [point]);

@@ -11,7 +11,7 @@ import {
 } from "recharts";
 import { HOURLY_DELAYS } from "../graphql/queries";
 import { usePollingQuery } from "../utils/usePollingQuery";
-import { CHART, CHART_TOOLTIP_STYLE } from "../utils/format";
+import { CHART, CHART_TOOLTIP_STYLE, parseRailTimestamp } from "../utils/format";
 import { ChartLegend, Empty } from "./ui";
 
 interface HourlyDelay {
@@ -30,6 +30,22 @@ interface Props {
   stationCode?: string;
   hours?: number;
 }
+
+const hourFormat = new Intl.DateTimeFormat("en-IE", {
+  timeZone: "Europe/Dublin",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+const tooltipFormat = new Intl.DateTimeFormat("en-IE", {
+  timeZone: "Europe/Dublin",
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
 
 const AXIS_WIDTH = 44;
 const axisProps = {
@@ -57,7 +73,7 @@ export default function DelayChart({ stationCode, hours = 24 }: Props) {
   >();
   for (const d of data?.hourlyDelays ?? []) {
     if (d.avgLateMinutes == null) continue;
-    const key = d.hour.slice(0, 13);
+    const key = d.hour;
     const eventCount = Math.max(d.eventCount ?? 1, 1);
     const existing = byHour.get(key) || { weightedDelay: 0, events: 0, maxDelay: null };
     existing.weightedDelay += d.avgLateMinutes * eventCount;
@@ -72,7 +88,7 @@ export default function DelayChart({ stationCode, hours = 24 }: Props) {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([hour, { weightedDelay, events, maxDelay }]) => ({
       hour,
-      label: hour.slice(11, 13) + ":00",
+      label: hourFormat.format(parseRailTimestamp(hour)),
       avgDelay: +(weightedDelay / events).toFixed(2),
       maxDelay,
       events,
@@ -83,8 +99,10 @@ export default function DelayChart({ stationCode, hours = 24 }: Props) {
     return <Empty className="!min-h-64">No delay data available</Empty>;
   }
 
-  const tooltipLabel = (_: unknown, payload?: readonly { payload?: { hour?: string } }[]) =>
-    payload?.[0]?.payload?.hour?.replace("T", " ") ?? "";
+  const tooltipLabel = (_: unknown, payload?: readonly { payload?: { hour?: string } }[]) => {
+    const hour = payload?.[0]?.payload?.hour;
+    return hour ? tooltipFormat.format(parseRailTimestamp(hour)) : "";
+  };
 
   return (
     <div>
