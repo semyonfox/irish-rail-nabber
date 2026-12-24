@@ -28,51 +28,73 @@ export function deadlineFor(time: string | undefined, now: number) {
   return null;
 }
 
+const likelyShare = 0.75;
+
 function verdict(inTime: number, runs: number) {
   const share = inTime / runs;
   if (share >= 0.95) return "Very likely in time";
-  if (share >= 0.75) return "Probably in time";
+  if (share >= likelyShare) return "Probably in time";
   if (share >= 0.4) return "Could go either way";
   return "Probably late";
+}
+
+function deadlineOverride(train: TripTrain, deadline: string) {
+  if (
+    train.expectedArrival &&
+    Date.parse(train.expectedArrival) > Date.parse(deadline)
+  )
+    return "Expected after your deadline";
+  if (
+    (train.departureDelayMinutes ?? 0) > 5 ||
+    (train.arrivalDelayMinutes ?? 0) > 5
+  )
+    return "Already running late";
+  return null;
 }
 
 export function assessment(
   train: TripTrain,
   deadline: string | null,
   stale: boolean,
+  now: number,
   headline = false,
 ) {
-  const result = train.arriveBy;
+  if (train.state === "CANCELLED" || train.state === "ARRIVED") return null;
+  const { trouble, arriveBy } = train;
+  const active = trouble && Date.parse(trouble.until) > now;
+  const note =
+    active && !stale
+      ? `Trains are losing time between ${trouble.fromName} and ${trouble.toName}.`
+      : null;
   if (
     !deadline ||
-    Date.parse(train.scheduledArrival) < Date.parse(deadline) - 6 * hour ||
-    train.state === "CANCELLED" ||
-    train.state === "ARRIVED"
+    Date.parse(train.scheduledArrival) < Date.parse(deadline) - 6 * hour
   )
-    return null;
-  if (!result)
+    return headline && note ? { label: null, count: null, note } : null;
+
+  if (!arriveBy || (active && arriveBy.inTime / arriveBy.runs >= likelyShare)) {
+    if (note) {
+      const override = deadlineOverride(train, deadline);
+      return override
+        ? { label: override, count: null, note }
+        : {
+            label: `${note} We can't say if you'll make it.`,
+            count: null,
+            note: null,
+          };
+    }
     return headline && !stale
-      ? { label: "Not enough runs to judge", count: null }
+      ? { label: "Not enough runs to judge", count: null, note: null }
       : null;
-  const { inTime, runs, basis } = result;
+  }
+  const { inTime, runs, basis } = arriveBy;
   if (stale && basis === "LIVE") return null;
   const count =
     basis === "LIVE"
       ? `In time on ${inTime} of ${runs} similar runs`
       : `In time on ${inTime} of its last ${runs} ${train.usual ? days[train.usual.dayKind] : "runs"}`;
-  if (basis === "USUAL") {
-    if (
-      train.expectedArrival &&
-      Date.parse(train.expectedArrival) > Date.parse(deadline)
-    )
-      return { label: "Expected after your deadline", count };
-    if (
-      (train.departureDelayMinutes ?? 0) > 5 ||
-      (train.arrivalDelayMinutes ?? 0) > 5
-    )
-      return { label: "Already running late", count };
-  }
-  return { label: verdict(inTime, runs), count };
+  const override = basis === "USUAL" ? deadlineOverride(train, deadline) : null;
+  return { label: override ?? verdict(inTime, runs), count, note };
 }
 
 export function arrivalText(

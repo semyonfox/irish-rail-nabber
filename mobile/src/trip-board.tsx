@@ -160,7 +160,7 @@ function TrainRow({
     day,
     stale ? "stale" : headline ? "range" : "estimate",
   );
-  const result = assessment(train, deadline, stale, headline);
+  const result = assessment(train, deadline, stale, now, headline);
   const verdict = result?.label;
   const count = headline ? result?.count : null;
   const marker = lastLikely ? "Last train shown with this chance" : null;
@@ -186,6 +186,7 @@ function TrainRow({
     arrival,
     verdict,
     count,
+    result?.note,
     marker,
     report && `Last report: ${report}`,
     record,
@@ -235,6 +236,11 @@ function TrainRow({
               </Copy>
             ) : null}
           </View>
+        ) : null}
+        {result?.note ? (
+          <Copy variant="small" tone="secondary">
+            {result.note}
+          </Copy>
         ) : null}
         {report || record ? (
           <View style={{ gap: 2 }}>
@@ -383,7 +389,7 @@ export function TripBoard({
   const stale = !!board.error || !!data?.liveStale;
   const lastLikely = later.findLast(
     (train) =>
-      assessment(train, deadline, stale)?.label === "Very likely in time",
+      assessment(train, deadline, stale, now)?.label === "Very likely in time",
   );
   const finished = rail?.hasTimetable && noMoreToday;
   const cancelled = !next || headline.length > 1;

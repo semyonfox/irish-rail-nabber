@@ -78,6 +78,14 @@ const arriveByResult = z
   })
   .refine(({ inTime, runs }) => inTime <= runs);
 
+const tripTrouble = z.object({
+  fromName: z.string().trim().min(1),
+  toName: z.string().trim().min(1),
+  trains: z.int().min(2),
+  lostMinutes: z.int().positive(),
+  until: instant,
+});
+
 const tripTrain = z.object({
   trainCode: z.string(),
   trainDate: z.iso.date(),
@@ -101,6 +109,7 @@ const tripTrain = z.object({
   lastSeenAt: instant.nullable(),
   arrivalRange: arrivalRange.nullable(),
   arriveBy: arriveByResult.nullable(),
+  trouble: tripTrouble.nullish().catch(null),
   usual: usualRun.nullable(),
 });
 
@@ -369,6 +378,7 @@ const envelope = z.object({
 
 export function createApi(getToken: TokenGetter) {
   const limits: Limits = { anonymous: { until: 0 }, signedIn: { until: 0 } };
+  let legacyRailTrip = false;
   let legacyBusTrip = false;
   let stopsUnsupported = false;
   async function query(
@@ -394,6 +404,10 @@ export function createApi(getToken: TokenGetter) {
             message ?? "",
           )?.[1] === name,
       );
+    if (document === queries.RAIL_TRIP && missing("trouble")) {
+      legacyRailTrip = true;
+      return query(queries.LEGACY_RAIL_TRIP, variables, signal);
+    }
     if (document === queries.BUS_TRIP_STOPS && missing("busTripStops")) {
       stopsUnsupported = true;
     }
@@ -406,7 +420,15 @@ export function createApi(getToken: TokenGetter) {
     }
     return (field: string) => {
       if (
-        parsed.errors?.some(({ path }) => path == null || path[0] === field)
+        parsed.errors?.some(({ path }) => {
+          if (path == null) return true;
+          if (path[0] !== field) return false;
+          return !(
+            field === "railTrip" &&
+            path[1] === "trains" &&
+            path[3] === "trouble"
+          );
+        })
       ) {
         throw new Error("Traein could not load this data. Try again.");
       }
@@ -444,7 +466,7 @@ export function createApi(getToken: TokenGetter) {
       signal: AbortSignal,
     ) {
       const field = await query(
-        queries.RAIL_TRIP,
+        legacyRailTrip ? queries.LEGACY_RAIL_TRIP : queries.RAIL_TRIP,
         { from, to, arriveBy },
         signal,
       );

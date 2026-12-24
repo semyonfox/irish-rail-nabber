@@ -37,7 +37,7 @@ export const STATION_BOARD = `
   }
 `;
 
-export const RAIL_TRIP = `
+const railTrip = (trouble: string) => `
   query RailTrip($from: String!, $to: String!, $arriveBy: String) {
     railTrip(from: $from, to: $to, arriveBy: $arriveBy) {
       from { code name }
@@ -67,6 +67,7 @@ export const RAIL_TRIP = `
           latest
           runs
         }
+        ${trouble}
         arriveBy {
           inTime
           runs
@@ -85,6 +86,11 @@ export const RAIL_TRIP = `
     }
   }
 `;
+
+export const RAIL_TRIP = railTrip(
+  "trouble { fromName toName trains lostMinutes until }",
+);
+export const LEGACY_RAIL_TRIP = railTrip("");
 
 export const TRAIN_JOURNEY = `
   query TrainJourney($trainCode: String!, $trainDate: String) {
