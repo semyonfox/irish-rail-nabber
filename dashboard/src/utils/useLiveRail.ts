@@ -16,7 +16,7 @@ export function useLiveRail() {
   const usingPoll = status === "fallback";
   const [poll, retry] = usePollingQuery<LiveRailOverviewData>({
     query: LIVE_RAIL_OVERVIEW,
-    variables: { boardLimit: 100, boardMinutes: 45 },
+    variables: { boardLimit: 200, boardMinutes: 45 },
     pause: !usingPoll,
     requestPolicy: "network-only",
     pollInterval: 60_000,

@@ -5,8 +5,7 @@ use sqlx::PgPool;
 use super::bounds::{clamp_i32, STATION_BOARD_LIMIT};
 use super::rail_cutoff;
 use super::sql::{
-    country_board_delay_outlier, delay_exceeds_twelve_hours, early_delay_threshold,
-    irish_coordinates, null_if_midnight, timetable_early_outlier,
+    delay_exceeds_twelve_hours, early_delay_threshold, irish_coordinates, timetable_early_outlier,
 };
 use super::train::latest_trains_at;
 use super::types::{CountryBoardEvent, Station, StationEvent};
@@ -209,14 +208,17 @@ impl StationQuery {
         Ok(rows.into_iter().map(StationEvent::from).collect())
     }
 
+    /// Calls across the network in the next `minutes`. With `onePerTrain`, only
+    /// each train's next call, which makes rows countable as trains.
     async fn country_board(
         &self,
         ctx: &Context<'_>,
         #[graphql(default = 80)] limit: i32,
         #[graphql(default = 45)] minutes: i32,
+        #[graphql(default = false)] one_per_train: bool,
     ) -> Result<Vec<CountryBoardEvent>> {
         let pool = ctx.data::<PgPool>()?;
-        let rows = fetch_country_board(pool, limit, minutes).await?;
+        let rows = fetch_country_board(pool, limit, minutes, one_per_train).await?;
 
         Ok(rows.into_iter().map(CountryBoardEvent::from).collect())
     }
@@ -226,75 +228,54 @@ pub(crate) async fn fetch_country_board(
     pool: &PgPool,
     limit: i32,
     minutes: i32,
+    one_per_train: bool,
 ) -> sqlx::Result<Vec<CountryBoardEventRow>> {
     let bounded_limit = limit.clamp(20, 200);
     let bounded_minutes = minutes.clamp(5, 180);
+    let trains_at = latest_trains_at(pool, BOARD_LOOKBACK).await?;
 
-    sqlx::query_as::<_, CountryBoardEventRow>(
-        concat!(
-            "WITH latest AS (
-                SELECT DISTINCT ON (se.train_code, se.station_code, se.train_date)
-                    se.train_code,
-                    se.station_code,
-                    s.station_desc,
-                    se.train_date,
-                    NULLIF(BTRIM(se.origin), '') AS origin,
-                    NULLIF(BTRIM(se.destination), '') AS destination,
-                    NULLIF(BTRIM(se.train_type), '') AS train_type,
-                    NULLIF(BTRIM(se.direction), '') AS direction,
-                    NULLIF(BTRIM(se.status), '') AS status,
-                    ", null_if_midnight!("se.scheduled_arrival"), " AS scheduled_arrival,
-                    ", null_if_midnight!("se.scheduled_departure"), " AS scheduled_departure,
-                    ", null_if_midnight!("se.expected_arrival"), " AS expected_arrival,
-                    ", null_if_midnight!("se.expected_departure"), " AS expected_departure,
-                    CASE
-                        WHEN ", country_board_delay_outlier!(), " THEN NULL
-                        ELSE se.late_minutes
-                    END AS late_minutes,
-                    NULLIF(BTRIM(se.last_location), '') AS last_location,
-                    se.due_in,
-                    se.fetched_at
-                FROM station_events se
-                JOIN stations s ON s.station_code = se.station_code
-                WHERE se.fetched_at > $1
-                    AND (se.due_in IS NULL OR se.due_in >= -5)
-                    AND (se.late_minutes IS NULL OR se.late_minutes >= ", early_delay_threshold!(), ")
-                    AND COALESCE(se.expected_departure, se.expected_arrival, se.scheduled_departure, se.scheduled_arrival) IS NOT NULL
-                ORDER BY se.train_code, se.station_code, se.train_date, se.fetched_at DESC
-            )
-            SELECT
-                train_code,
-                station_code,
-                station_desc,
-                train_date,
-                origin,
-                destination,
-                train_type,
-                direction,
-                status,
-                scheduled_arrival,
-                scheduled_departure,
-                expected_arrival,
-                expected_departure,
-                late_minutes,
-                last_location,
-                due_in,
-                fetched_at
-            FROM latest
-            ORDER BY
-                CASE
-                    WHEN late_minutes >= 15 THEN 0
-                    WHEN late_minutes >= 5 THEN 1
-                    WHEN COALESCE(due_in, 9999) <= 10 THEN 2
-                    ELSE 3
-                END,
-                COALESCE(due_in, 9999),
-                COALESCE(expected_departure, expected_arrival, scheduled_departure, scheduled_arrival),
-                fetched_at DESC
-            LIMIT $2"
-        ),
-    )
-    .bind(rail_cutoff(Duration::minutes(i64::from(bounded_minutes))))
+    sqlx::query_as::<_, CountryBoardEventRow>(concat!(
+        board_calls_sql!(""),
+        ", upcoming AS (
+            SELECT calls.*, s.station_desc,
+                ROW_NUMBER() OVER (PARTITION BY train_code, train_date ORDER BY leaves_in) AS call_number
+            FROM calls JOIN stations s USING (station_code)
+            WHERE leaves_in <= $4
+                AND (late_minutes IS NULL OR late_minutes >= ",
+        early_delay_threshold!(),
+        ")
+         )
+         SELECT
+            train_code, station_code, station_desc, train_date,
+            NULLIF(BTRIM(origin), '') AS origin,
+            NULLIF(BTRIM(destination), '') AS destination,
+            NULLIF(BTRIM(train_type), '') AS train_type,
+            NULLIF(BTRIM(direction), '') AS direction,
+            NULLIF(BTRIM(status), '') AS status,
+            scheduled_arrival, scheduled_departure, expected_arrival, expected_departure,
+            CASE WHEN NOT (",
+        delay_exceeds_twelve_hours!("late_minutes"),
+        ") THEN late_minutes END AS late_minutes,
+            NULLIF(BTRIM(last_location), '') AS last_location,
+            due_in, fetched_at
+         FROM upcoming
+         WHERE call_number = 1 OR NOT $5
+         ORDER BY
+            CASE
+                WHEN late_minutes BETWEEN 15 AND 720 THEN 0
+                WHEN late_minutes BETWEEN 5 AND 14 THEN 1
+                WHEN due_in <= 10 THEN 2
+                ELSE 3
+            END,
+            leaves_in,
+            train_code
+         LIMIT $6"
+    ))
+    .bind(rail_cutoff(BOARD_LOOKBACK))
+    .bind(rail_cutoff(BOARD_SETTLE))
+    .bind(trains_at)
+    .bind(bounded_minutes)
+    .bind(one_per_train)
     .bind(bounded_limit as i64)
     .persistent(false)
     .fetch_all(pool)

@@ -73,18 +73,7 @@ macro_rules! timetable_delay_outlier {
     };
 }
 
-macro_rules! country_board_delay_outlier {
-    () => {
-        concat!(
-            $crate::schema::sql::delay_exceeds_twelve_hours!("se.late_minutes"),
-            " OR se.late_minutes < ",
-            $crate::schema::sql::early_delay_threshold!()
-        )
-    };
-}
-
 pub(super) use {
-    country_board_delay_outlier, delay_exceeds_twelve_hours, early_delay_threshold,
-    irish_coordinates, null_if_midnight, scheduled_time, timetable_delay_outlier,
-    timetable_early_outlier, zero_coordinates,
+    delay_exceeds_twelve_hours, early_delay_threshold, irish_coordinates, null_if_midnight,
+    scheduled_time, timetable_delay_outlier, timetable_early_outlier, zero_coordinates,
 };
