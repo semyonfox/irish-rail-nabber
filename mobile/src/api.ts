@@ -445,6 +445,10 @@ export function createApi(getToken: TokenGetter) {
       const field = await query(queries.LIVE_TRAINS, {}, signal);
       return {
         trains: decode(z.array(train), field("liveTrains")),
+        delays: decode(
+          z.array(z.object({ lateMinutes: z.int().nullable() })),
+          field("countryBoard"),
+        ).map(({ lateMinutes }) => lateMinutes ?? 0),
         stale: feedIsStale(field("railFeedStatus"), "getCurrentTrainsXML"),
       };
     },

@@ -10,7 +10,7 @@ export function useStations(enabled = true) {
   return useResource(stations, { enabled, maxAge: 1_800_000 });
 }
 
-function searchText(value: string) {
+export function searchText(value: string) {
   return value
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")

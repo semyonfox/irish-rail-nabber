@@ -203,6 +203,9 @@ export const LIVE_TRAINS = `
       trainType
       fetchedAt
     }
+    countryBoard(limit: 200, minutes: 45, onePerTrain: true) {
+      lateMinutes
+    }
     railFeedStatus {
       endpoint
       lastSuccessAt
