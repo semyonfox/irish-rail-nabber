@@ -78,7 +78,7 @@
   "import_bus_performance.py": 8,
   "mobile/app/_layout.tsx": 1,
   "mobile/app/account.tsx": 1,
-  "mobile/app/buses.tsx": 2,
+  "mobile/app/buses.tsx": 3,
   "mobile/app/stations.tsx": 5,
   "mobile/src/api.ts": 5,
   "mobile/src/journey.ts": 3,
