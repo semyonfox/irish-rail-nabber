@@ -9,10 +9,11 @@ export interface TransportLink {
   paid?: boolean;
 }
 
-const railPaths = ["/stations", "/analytics", "/history", "/chat"];
+const railPaths = ["/trip", "/stations", "/analytics", "/history", "/chat"];
 
 export const transportLinks: Record<TransportMode, TransportLink[]> = {
   rail: [
+    { to: "/trip", label: "My trip", icon: "bookmark" },
     { to: "/", label: "Live", icon: "map" },
     { to: "/stations", label: "Stations", icon: "pin" },
     { to: "/analytics", label: "Network", icon: "activity", paid: true },

@@ -47,6 +47,10 @@ test("keeps a cancellation above the next train, even if a delay changes the run
   expect(board.next).toBe(earlier);
   expect(board.later).toEqual([train]);
   expect(board.recent).toEqual([departed, arrived, expired]);
+
+  const last = tripBoard([cancelled, departed], Date.parse("2026-07-14T23:10:00Z"));
+  expect(last.next).toBeUndefined();
+  expect(last.cancellations).toEqual([cancelled]);
 });
 
 test("only claims on time for current live times", () => {

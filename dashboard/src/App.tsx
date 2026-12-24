@@ -11,6 +11,7 @@ const RegisterPage = lazy(() => import("./auth/RegisterPage"));
 const AccountPage = lazy(() => import("./billing/AccountPage"));
 const PricingPage = lazy(() => import("./billing/PricingPage"));
 const ChatAssistant = lazy(() => import("./pages/ChatAssistant"));
+const MyTrip = lazy(() => import("./pages/Trip"));
 const Stations = lazy(() => import("./pages/Stations"));
 const Buses = lazy(() => import("./pages/Buses"));
 const BusRoutes = lazy(() => import("./pages/BusRoutes"));
@@ -39,6 +40,7 @@ export default function App() {
             <Routes>
               <Route element={<Layout />}>
                 <Route index element={<LiveMap />} />
+                <Route path="trip" element={<MyTrip />} />
                 <Route path="stations" element={<Stations />} />
                 <Route path="buses" element={<Buses />} />
                 <Route path="buses/stops" element={<Buses view="stops" />} />

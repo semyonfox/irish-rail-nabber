@@ -24,6 +24,21 @@ export function dayLabel(instant: string, now: number) {
   return shortDate.format(Date.parse(instant));
 }
 
+export function reportAge(instant: string, now: number) {
+  const minutes = Math.floor((now - Date.parse(instant)) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const day = dayLabel(instant, now);
+  return `${day === "Today" ? "" : day + " "}${tripTime(instant)}`;
+}
+
+export function nextDepartureLabel(instant: string, now: number, stale: boolean) {
+  const day = dayLabel(instant, now);
+  if (stale || day !== "Today") return day;
+  const minutes = Math.ceil((Date.parse(instant) - now) / 60_000);
+  return minutes > 0 ? `in ${minutes} min` : "due now";
+}
+
 export type Trip = { from: string; to: string };
 
 export function reverse({ from, to }: Trip) {
@@ -55,9 +70,13 @@ export function tripBoard(trains: TripTrain[], now: number) {
   }
   upcoming.sort((a, b) => Date.parse(departure(a)) - Date.parse(departure(b)));
   const index = upcoming.findIndex((train) => train.state !== "CANCELLED");
-  const cancellations = upcoming.slice(0, index === -1 ? upcoming.length : index);
-  const later = upcoming.slice(cancellations.length);
-  return { cancellations, next: later.shift(), later, recent };
+  if (index < 0) return { cancellations: upcoming, next: undefined, later: [], recent };
+  return {
+    cancellations: upcoming.slice(0, index),
+    next: upcoming[index],
+    later: upcoming.slice(index + 1),
+    recent,
+  };
 }
 
 export function trainStatus(train: TripTrain, stale: boolean) {

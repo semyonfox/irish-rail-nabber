@@ -3,12 +3,19 @@ import { describe, expect, test } from "vite-plus/test";
 import { transportLinks, transportModeForPath, transportModePath } from "./transportNavigation";
 
 describe("transport navigation", () => {
-  test.each(["/", "/stations", "/analytics", "/history", "/chat"])(
+  test.each(["/trip", "/", "/stations", "/analytics", "/history", "/chat"])(
     "treats %s as Rail",
     (pathname) => {
       expect(transportModeForPath(pathname)).toBe("rail");
     },
   );
+
+  test("puts My trip before the live rail map", () => {
+    expect(transportLinks.rail.slice(0, 2).map(({ label, to }) => [label, to])).toEqual([
+      ["My trip", "/trip"],
+      ["Live", "/"],
+    ]);
+  });
 
   test("keeps the bus deep link in Bus mode", () => {
     expect(transportModeForPath("/buses")).toBe("bus");
