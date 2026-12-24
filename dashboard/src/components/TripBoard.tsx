@@ -96,7 +96,10 @@ function Train({
   const day = dayLabel(leaves, now);
   const status = trainStatus(train, stale);
   const range = headline && arrivalWindow(train, now, stale);
-  const advice = headline || section === "later" ? arrivalAdvice(train, deadline, stale) : null;
+  const advice =
+    headline || (section === "later" && deadline)
+      ? arrivalAdvice(train, deadline, stale, now)
+      : null;
   const Heading = headline || section === "cancelled" ? "h2" : "h3";
   return (
     <>
@@ -120,21 +123,26 @@ function Train({
       <TripTimes service={train} now={now} leaves={leaves} />
       {range && <p className="font-medium text-ink-2">{range}</p>}
       {advice && (
-        <div
-          className={`tone-block px-3 py-2${lastLikely ? " border-l-4 border-ok" : ""}`}
-          data-tone={advice.tone}
-          role="status"
-          aria-atomic="true"
-        >
-          <p className={advice.count ? "font-bold" : undefined}>
-            {lastLikely ? "Last train marked ‘Very likely in time’" : advice.label}
-          </p>
-          {headline && advice.count && (
-            <p>
-              {advice.count}
-              {advice.historicalOnly && ". This count excludes today’s live times."}
+        <div role="status" aria-atomic="true">
+          <div
+            className={
+              deadline
+                ? `tone-block px-3 py-2${lastLikely ? " border-l-4 border-ok" : ""}`
+                : "text-muted"
+            }
+            data-tone={advice.tone}
+          >
+            <p className={advice.count ? "font-bold" : undefined}>
+              {lastLikely ? "Last train marked ‘Very likely in time’" : advice.label}
             </p>
-          )}
+            {headline && advice.count && (
+              <p>
+                {advice.count}
+                {advice.historicalOnly && ". This count excludes today’s live times."}
+              </p>
+            )}
+          </div>
+          {advice.warning && <p className="mt-1 text-ink-2">{advice.warning}</p>}
         </div>
       )}
       {train.lastLocation && (
@@ -281,7 +289,7 @@ export default function TripBoard({
   const { cancellations, next, later, recent } = tripBoard(bus ? trip.buses : trip.trains, now);
   const notice = next && !bus && trip.hasTimetable && nextDayNotice(departure(next, now), now);
   const lastLikely = later.findLast(
-    (train) => "trainCode" in train && arrivalAdvice(train, deadline, stale)?.veryLikely,
+    (train) => "trainCode" in train && arrivalAdvice(train, deadline, stale, now)?.veryLikely,
   );
   const row = (service: TripBus | TripTrain, section: Section) => {
     const isBus = "tripId" in service;

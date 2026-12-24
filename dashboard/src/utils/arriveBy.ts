@@ -3,16 +3,43 @@ import { dayLabel, tripTime } from "./trip";
 
 export const days = { WEEKDAY: "weekdays", SATURDAY: "Saturdays", SUNDAY: "Sundays" };
 
-export function arrivalAdvice(train: TripTrain, deadline: string | undefined, stale: boolean) {
-  const { arriveBy, usual, expectedArrival, departureDelayMinutes, arrivalDelayMinutes } = train;
+export function arrivalAdvice(
+  train: TripTrain,
+  deadline: string | undefined,
+  stale: boolean,
+  now: number,
+) {
+  const { arriveBy, usual, expectedArrival, departureDelayMinutes, arrivalDelayMinutes, trouble } =
+    train;
+  if (train.state === "CANCELLED" || train.state === "ARRIVED") return null;
+  const warning =
+    trouble && !stale && Date.parse(trouble.until) > now
+      ? `Trains are losing time between ${trouble.fromName} and ${trouble.toName}.`
+      : undefined;
+  if (!deadline) return warning ? { label: warning, tone: "neutral" } : null;
   if (
-    !deadline ||
-    train.state === "CANCELLED" ||
-    train.state === "ARRIVED" ||
     Date.parse(deadline) - Date.parse(train.scheduledArrival) > 6 * 3_600_000 ||
     (stale && arriveBy?.basis === "LIVE")
   )
     return null;
+
+  const afterDeadline = expectedArrival && Date.parse(expectedArrival) > Date.parse(deadline);
+  const late = (departureDelayMinutes ?? 0) > 5 || (arrivalDelayMinutes ?? 0) > 5;
+  const priority = afterDeadline
+    ? "Expected after your deadline"
+    : late
+      ? "Already running late"
+      : null;
+
+  if (warning && (!arriveBy?.runs || arriveBy.inTime / arriveBy.runs >= 0.75)) {
+    const message = `${warning} We can't say if you'll make it.`;
+    return {
+      label: priority ?? message,
+      warning: priority ? message : undefined,
+      tone: "warn",
+      veryLikely: false,
+    };
+  }
   if (!arriveBy?.runs) return { label: "Not enough data to judge.", tone: "neutral" };
 
   const { inTime, runs, basis } = arriveBy;
@@ -22,13 +49,15 @@ export function arrivalAdvice(train: TripTrain, deadline: string | undefined, st
       ? `In time on ${inTime} of ${runs} similar runs`
       : `In time on ${inTime} of its last ${runs} ${usual ? days[usual.dayKind] : "runs"}`;
 
-  if (basis === "USUAL") {
-    const afterDeadline = expectedArrival && Date.parse(expectedArrival) > Date.parse(deadline);
-    const late = (departureDelayMinutes ?? 0) > 5 || (arrivalDelayMinutes ?? 0) > 5;
-    if (afterDeadline || late) {
-      const label = afterDeadline ? "Expected after your deadline" : "Already running late";
-      return { label, count, tone: "warn", veryLikely: false, historicalOnly: true };
-    }
+  if (basis === "USUAL" && priority) {
+    return {
+      label: priority,
+      count,
+      warning,
+      tone: "warn",
+      veryLikely: false,
+      historicalOnly: true,
+    };
   }
 
   const label =
@@ -42,6 +71,7 @@ export function arrivalAdvice(train: TripTrain, deadline: string | undefined, st
   return {
     label,
     count,
+    warning,
     tone: share >= 0.75 ? "ok" : share >= 0.4 ? "warn" : "bad",
     veryLikely: share >= 0.95,
     historicalOnly: false,

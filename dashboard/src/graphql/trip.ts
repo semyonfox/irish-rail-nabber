@@ -35,6 +35,13 @@ export const RAIL_TRIP = gql`
           runs
           basis
         }
+        trouble {
+          fromName
+          toName
+          trains
+          lostMinutes
+          until
+        }
         lastLocation
         lastSeenAt
         usual {
@@ -60,6 +67,13 @@ export interface TripTrain {
   arrivalDelayMinutes: number | null;
   arrivalRange: { earliest: string; latest: string; runs: number } | null;
   arriveBy: { inTime: number; runs: number; basis: "USUAL" | "LIVE" } | null;
+  trouble: {
+    fromName: string;
+    toName: string;
+    trains: number;
+    lostMinutes: number;
+    until: string;
+  } | null;
   lastLocation: string | null;
   lastSeenAt: string | null;
   usual: {
