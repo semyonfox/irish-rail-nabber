@@ -56,7 +56,7 @@ STATION_EVENT_INSERT_SQL = """INSERT INTO station_events
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
             %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())"""
 
-MOVEMENT_INSERT_SQL = """INSERT INTO train_movements
+_MOVEMENT_VALUES = """INSERT INTO {table}
     (train_code, train_date, location_code,
      location_full_name, location_order,
      location_type, train_origin, train_destination,
@@ -64,9 +64,13 @@ MOVEMENT_INSERT_SQL = """INSERT INTO train_movements
      expected_arrival, expected_departure,
      actual_arrival, actual_departure,
      auto_arrival, auto_departure,
-     stop_type, fetched_at)
+     stop_type, fetched_at{columns})
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-            %s, %s, %s, %s, %s, %s, %s, NOW())"""
+            %s, %s, %s, %s, %s, %s, %s, {fetched})"""
+MOVEMENT_INSERT_SQL = _MOVEMENT_VALUES.format(table="train_movements", columns="", fetched="NOW()")
+BACKFILL_INSERT_SQL = _MOVEMENT_VALUES.format(
+    table="rail_backfill_calls", columns=", run_id", fetched="%s, %s"
+)
 
 
 def station_row(

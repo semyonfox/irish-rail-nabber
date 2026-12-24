@@ -1,13 +1,20 @@
 """Feed staleness rules behind the daemon's feed-health alerts."""
+import os
+import tempfile
 import time
 import unittest
 from contextlib import asynccontextmanager
+from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import aiohttp
+import psycopg
 
 from daemon import MOVEMENT_FOLLOWUP_SECONDS, IrishRailDaemon, day_time
+from rail import backfill
 from rail.feed_health import (
     FeedEvent,
     FeedHealth,
@@ -291,6 +298,142 @@ class MovementFollowupTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(await self.fetch(), -1)
         self.assertEqual(self.pool.rows, [])
+
+
+def archived(code="A1"):
+    calls = []
+    for order, station, kind, event in [
+        (1, "CORK", "O", "<Departure>09:05</Departure>"),
+        (2, "HSTON", "D", "<Arrival>12:01</Arrival>"),
+        (3, "OTHER", "C", ""),
+    ]:
+        calls.append(
+            f"<objTrainMovements><TrainCode>{code}</TrainCode><TrainDate>14 Sep 2026</TrainDate>"
+            f"<LocationCode>{station}</LocationCode><LocationOrder>{order}</LocationOrder>"
+            f"<LocationType>{kind}</LocationType>{event}</objTrainMovements>"
+        )
+    return "<ArrayOfObjTrainMovements>" + "".join(calls) + "</ArrayOfObjTrainMovements>"
+
+
+class ArchiveClient:
+    def __init__(self, status=200):
+        self.status = status
+        self.requested = []
+
+    @asynccontextmanager
+    async def get(self, url, params, allow_redirects):
+        self.requested.append(params["TrainId"])
+        yield self
+
+    async def text(self):
+        return archived(self.requested[-1])
+
+
+class ArchiveResponseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_bad_or_slow_responses_are_not_retried(self):
+        day = date(2026, 9, 14)
+        for status, timeout, error in [(429, 5, RuntimeError), (200, 0, TimeoutError)]:
+            client = ArchiveClient(status)
+            with patch.object(backfill, "SLOW", timeout), self.assertRaises(error):
+                await backfill.request(client, "A1", day)
+            self.assertEqual(client.requested, ["A1"])
+        with self.assertRaises(ValueError):
+            backfill.parse_response(archived(), "A2", day)
+        with self.assertRaises(ValueError):
+            backfill.parse_response(archived(), "A1", date(2026, 9, 15))
+
+
+@unittest.skipUnless(os.getenv("RAIL_BACKFILL_TEST_SOCKET"), "needs a disposable PostgreSQL socket")
+class ArchiveDatabaseTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.conn = psycopg.connect(host=os.environ["RAIL_BACKFILL_TEST_SOCKET"],
+                                    dbname="postgres", autocommit=True)
+        self.addCleanup(self.conn.close)
+        self.conn.execute("SET search_path = pg_temp")
+        self.conn.execute("""
+            CREATE TEMP TABLE fetch_history (
+                endpoint text, status text, fetched_at timestamp, duration_ms int
+            );
+            CREATE TEMP TABLE train_movements (
+                train_date date, train_code text, location_order int, location_code text,
+                location_type text, scheduled_arrival time, scheduled_departure time,
+                actual_arrival time, actual_departure time, fetched_at timestamp
+            );
+            INSERT INTO train_movements VALUES
+                ('2026-09-14','A1',1,'CORK','O',NULL,NULL,NULL,'09:02','2026-09-14 09:03'),
+                ('2026-09-14','A1',2,'HSTON','D',NULL,NULL,NULL,NULL,'2026-09-14 09:03'),
+                ('2026-09-14','A2',2,'COBH','D',NULL,NULL,NULL,NULL,'2026-09-14 09:03'),
+                ('2026-09-14','A3',2,'HSTON','D',NULL,NULL,'12:02',NULL,'2026-09-14 12:03')
+        """)
+        self.conn.execute(Path("migrations/031_rail_backfill.sql").read_text())
+        self.conn.execute("""
+            INSERT INTO fetch_history SELECT feed, 'success',
+                (now() AT TIME ZONE 'UTC') - n * interval '1 second', 100
+            FROM unnest(%s::text[]) AS f(feed), generate_series(1,33) AS n
+        """, (list(backfill.FEEDS),))
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.disk = Path(folder.name)
+        (self.disk / "PG_VERSION").touch()
+        self.batch = uuid4()
+        self.client = ArchiveClient()
+        self.plan = {date(2026, 9, 14): {"A1": "final", "A2": "final", "A3": "final", "A4": "absent"}}
+
+    async def collect(self, apply=True):
+        with patch.object(backfill, "PAUSE", 0):
+            return await backfill.run(self.conn, self.client, self.plan, self.batch,
+                                      self.disk, 1, apply, self.disk)
+
+    async def test_resume_only_missing_fields_and_undo_one_batch(self):
+        with patch.object(backfill, "FREE", 0):
+            self.assertEqual((await self.collect(False))["added"], 1)
+            self.assertEqual((await self.collect())["added"], 1)
+            first = self.batch
+            self.batch = uuid4()
+            self.assertEqual((await self.collect())["added"], 2)
+            self.assertFalse(await self.collect())
+        self.assertEqual(self.client.requested, ["A1", "A1", "A4"])
+        self.assertEqual(self.conn.execute("""
+            SELECT location_code, actual_arrival::text, actual_departure, expected_arrival
+            FROM rail_backfill_calls WHERE train_code='A1'
+        """).fetchall(), [("HSTON", "12:01:00", None, None)])
+        backfill.undo(self.conn, first, True)
+        self.assertEqual(self.conn.execute("SELECT DISTINCT train_code FROM rail_backfill_calls").fetchall(),
+                         [("A4",)])
+        self.assertEqual(self.conn.execute("""
+            SELECT actual_departure::text FROM train_movements WHERE location_code='CORK'
+        """).fetchone(), ("09:02:00",))
+
+    async def test_empty_response_is_checkpointed_but_failure_is_not(self):
+        self.client.status = 503
+        with patch.object(backfill, "FREE", 0):
+            with self.assertRaises(RuntimeError):
+                await self.collect()
+            self.client.status = 200
+            self.client.text = AsyncMock(return_value="<ArrayOfObjTrainMovements/>")
+            self.assertEqual((await self.collect())["empty"], 1)
+            self.assertEqual((await self.collect())["empty"], 1)
+        self.assertEqual(self.client.requested, ["A1", "A1", "A4"])
+
+    async def test_disk_slow_and_stale_stop_before_request(self):
+        with patch.object(backfill, "FREE", 2**62), self.assertRaisesRegex(RuntimeError, "free"):
+            await self.collect()
+        self.conn.execute("""
+            UPDATE fetch_history SET duration_ms=1200
+            WHERE fetched_at IN (SELECT DISTINCT fetched_at FROM fetch_history ORDER BY 1 DESC LIMIT 3)
+        """)
+        with patch.object(backfill, "FREE", 0):
+            with self.assertRaisesRegex(RuntimeError, "slow"):
+                await self.collect()
+            self.conn.execute("UPDATE fetch_history SET status = 'failed'")
+            with self.assertRaisesRegex(RuntimeError, "poll failed"):
+                await self.collect()
+            self.conn.execute("""
+                UPDATE fetch_history SET status = 'success', fetched_at = fetched_at - interval '1 day'
+            """)
+            with self.assertRaisesRegex(RuntimeError, "stale"):
+                await self.collect()
+        self.assertFalse(self.client.requested)
 
 
 if __name__ == "__main__":
