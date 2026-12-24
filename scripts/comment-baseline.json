@@ -72,7 +72,7 @@
   "dashboard/src/utils/format.ts": 4,
   "dashboard/src/utils/railGeometry.test.ts": 4,
   "dashboard/src/utils/telemetry.ts": 2,
-  "dashboard/src/utils/useHistorySync.ts": 1,
+  "dashboard/src/utils/useHistorySync.ts": 3,
   "dashboard/src/utils/useLiveRail.ts": 2,
   "dashboard/src/utils/usePollingQuery.ts": 2,
   "dashboard/vite.config.ts": 1,
