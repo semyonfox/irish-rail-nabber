@@ -1,5 +1,5 @@
 runs AS (
-    SELECT t.trip_id, t.route_id, t.trip_headsign, l.trip_instance_key, l.last_seen_at,
+    SELECT t.trip_id, t.route_id, t.shape_id, t.trip_headsign, l.trip_instance_key, l.last_seen_at,
            COALESCE(l.cancelled, false) AS cancelled,
            ($3::date + time '12:00') AT TIME ZONE 'Europe/Dublin' - interval '12 hours' AS base
     FROM bus_trips t
@@ -10,7 +10,7 @@ runs AS (
             AND d.service_id = t.service_id AND d.service_date = $3
       ))
 )
-SELECT r.last_seen_at, r.cancelled, r.base,
+SELECT route.agency_id, r.shape_id, r.last_seen_at, r.cancelled, r.base,
        (SELECT fetched_at AT TIME ZONE 'UTC' FROM fetch_history
         WHERE endpoint = 'nta_trip_updates' AND status = 'success'
         ORDER BY fetched_at DESC LIMIT 1) AS live_updated_at,

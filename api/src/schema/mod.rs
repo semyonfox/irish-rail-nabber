@@ -22,6 +22,7 @@ use bus::BusQuery;
 use bus_history::BusHistoryQuery;
 use bus_live::BusLiveQuery;
 use bus_published::BusPublishedQuery;
+pub(crate) use bus_trip::position::PositionCache;
 use bus_trip::BusTripQuery;
 use insights::InsightsQuery;
 use rail_trip::RailTripQuery;
@@ -53,6 +54,7 @@ pub struct Query(
 pub type AppSchema = Schema<Query, async_graphql::EmptyMutation, async_graphql::EmptySubscription>;
 
 pub fn build_schema(pool: PgPool, cache: QueryCache) -> AppSchema {
+    bus_trip::position::warn_if_expiring(chrono::Utc::now().date_naive());
     Schema::build(
         Query::default(),
         async_graphql::EmptyMutation,

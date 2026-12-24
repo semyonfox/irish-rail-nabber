@@ -19,7 +19,7 @@ use crate::schema::types::{
     BusDeparture, BusRealtimeStatus, BusRouteDelay, BusRouteShape, BusStop, BusVehicle,
     DelayHistoryPoint, NetworkSummary, RouteReliability, StationDelayStats,
 };
-use crate::schema::AppSchema;
+use crate::schema::{AppSchema, PositionCache};
 
 #[derive(Clone)]
 pub struct QueryCache {
@@ -43,6 +43,7 @@ pub struct QueryCache {
     pub bus_live_route_shapes: Cache<i32, Arc<Vec<BusRouteShape>>>,
     pub bus_scheduled_route_shapes: Cache<String, Arc<Vec<BusRouteShape>>>,
     pub bus_shape_geometry: Cache<ShapeKey, Arc<Vec<LatLon>>>,
+    pub(crate) bus_positions: PositionCache,
     pub bus_bunching: Cache<(), Arc<Vec<BusBunch>>>,
     pub bus_service_notices: Cache<(), Arc<Vec<BusServiceNotice>>>,
     pub bus_realtime_status: Cache<(), Arc<BusRealtimeStatus>>,
@@ -78,6 +79,7 @@ impl QueryCache {
             // shapes are fixed per feed version, so this only bounds memory
             // across a feed change. a day covers every shape a day's buses use
             bus_shape_geometry: cache(Duration::from_secs(86_400), 20_000),
+            bus_positions: PositionCache::new(),
             bus_bunching: cache(Duration::from_secs(30), 1),
             bus_service_notices: cache(Duration::from_secs(60), 1),
             bus_realtime_status: cache(Duration::from_secs(15), 1),
