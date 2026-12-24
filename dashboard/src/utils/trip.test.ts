@@ -1,6 +1,6 @@
 import { arrivalAdvice, arrivalWindow } from "./arriveBy";
 import { expect, test } from "vite-plus/test";
-import { busStatus } from "./tripBus";
+import { busEstimate, busStatus } from "./tripBus";
 import { busStops, railStops, type Movement } from "./journeyStops";
 import type { BusTripStop, TripBus, TripTrain } from "../graphql/trip";
 import {
@@ -308,6 +308,7 @@ const bus: TripBus = {
   departureSource: "REPORTED",
   scheduledArrival: "2026-07-14T16:55:00Z",
   expectedArrival: "2026-07-14T17:05:00Z",
+  arrivalDelayMinutes: 10,
   arrivalSource: "CARRIED_FORWARD",
   lastSeenAt: "2026-07-14T15:59:00Z",
   tracked: false,
@@ -333,6 +334,18 @@ test("distinguishes a reported bus delay from an earlier stop or no evidence", (
   ).toBe("No delay reported");
 });
 
+test("only treats a bus arrival as an estimate when there is a usable report", () => {
+  const now = Date.parse(bus.scheduledDeparture);
+  const zero = { ...bus, expectedArrival: bus.scheduledArrival, arrivalDelayMinutes: 0 };
+  expect(busEstimate(zero, "arrival", now)).toBeNull();
+  expect(busEstimate({ ...zero, tracked: true }, "arrival", now)).toBe(bus.scheduledArrival);
+  expect(busEstimate({ ...bus, arrivalSource: "NONE" }, "arrival", now)).toBeNull();
+  expect(busEstimate({ ...bus, arrivalSource: "REPORTED" }, "arrival", now)).toBe(
+    bus.expectedArrival,
+  );
+  expect(busEstimate(bus, "arrival", now)).toBe(bus.expectedArrival);
+});
+
 test("uses scheduled bus times beyond 45 minutes but always shows cancellations", () => {
   const now = Date.parse("2026-07-14T15:50:00Z");
   expect(busStatus(bus, now, false)?.label).toBe("10 min late");
@@ -355,6 +368,7 @@ test("an unreported timetable bus stays neutral even beyond the live window", ()
     expectedArrival: null,
     departureDelayMinutes: null,
     departureSource: "NONE",
+    arrivalDelayMinutes: null,
     arrivalSource: "NONE",
   };
   const time = Date.parse(scheduled.scheduledDeparture);

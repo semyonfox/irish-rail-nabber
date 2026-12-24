@@ -121,6 +121,7 @@ export const BUS_TRIP = gql`
         departureSource
         scheduledArrival
         expectedArrival
+        arrivalDelayMinutes
         arrivalSource
         lastSeenAt
         tracked
@@ -146,6 +147,7 @@ export interface TripBus {
   departureSource: BusTimeSource;
   scheduledArrival: string;
   expectedArrival: string | null;
+  arrivalDelayMinutes: number | null;
   arrivalSource: BusTimeSource;
   lastSeenAt: string | null;
   tracked: boolean;

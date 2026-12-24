@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import BusTripDetail from "./BusTripDetail";
 import TrainDetail from "./TrainDetail";
 import { arrivalAdvice, arrivalWindow, days } from "../utils/arriveBy";
-import { busStatus, scheduledOnly } from "../utils/tripBus";
+import { busEstimate, busStatus, scheduledOnly } from "../utils/tripBus";
 import type { BusTrip, TripBus, RailTrip, TripTrain } from "../graphql/trip";
 import {
   reportAge,
@@ -27,12 +27,11 @@ function TripTimes({
   now: number;
   leaves: string;
 }) {
-  const { scheduledDeparture, expectedDeparture, scheduledArrival, expectedArrival, state } =
-    service;
+  const { scheduledDeparture, scheduledArrival, state } = service;
   const bus = "tripId" in service ? service : null;
-  const scheduled = bus && scheduledOnly(bus, now);
+  const expectedDeparture = bus ? busEstimate(bus, "departure", now) : service.expectedDeparture;
   const cancelled = state === "CANCELLED";
-  const estimate = !scheduled && bus?.arrivalSource !== "NONE" && expectedArrival;
+  const estimate = bus ? busEstimate(bus, "arrival", now) : service.expectedArrival;
   const arrives = estimate || scheduledArrival;
   const day = dayLabel(leaves, now);
   const arrivalDay = dayLabel(arrives, now);
@@ -50,7 +49,7 @@ function TripTimes({
       <div>
         <strong>{tripTime(leaves)}</strong>
         <p>
-          {cancelled || !expectedDeparture || scheduled || bus?.departureSource === "NONE"
+          {cancelled || !expectedDeparture
             ? "Scheduled departure"
             : state === "DEPARTED" || state === "ARRIVED"
               ? "Left"
