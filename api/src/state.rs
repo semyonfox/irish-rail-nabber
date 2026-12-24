@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use moka::future::Cache;
 use sqlx::PgPool;
@@ -31,6 +31,7 @@ pub struct QueryCache {
     pub station_delay_stats: Cache<String, Arc<Vec<StationDelayStats>>>,
     pub network_summary: Cache<(), Arc<NetworkSummary>>,
     pub route_reliability: Cache<String, Arc<Vec<RouteReliability>>>,
+    pub live_bus_operators: Cache<(), Arc<HashSet<String>>>,
     pub bus_stops: Cache<String, Arc<Vec<BusStop>>>,
     pub bus_stop_boards: Cache<String, Arc<Vec<BusDeparture>>>,
     pub bus_route_delays: Cache<String, Arc<Vec<BusRouteDelay>>>,
@@ -61,6 +62,7 @@ impl QueryCache {
             station_delay_stats: cache(Duration::from_secs(60), 32),
             network_summary: cache(Duration::from_secs(10), 1),
             route_reliability: cache(Duration::from_secs(60), 32),
+            live_bus_operators: cache(Duration::from_secs(21_600), 1),
             bus_stops: cache(Duration::from_secs(900), 256),
             bus_stop_boards: cache(Duration::from_secs(20), 1_024),
             bus_route_delays: cache(Duration::from_secs(60), 128),

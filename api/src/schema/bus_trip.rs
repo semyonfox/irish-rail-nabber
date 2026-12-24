@@ -1,9 +1,12 @@
+use std::{collections::HashSet, sync::Arc};
+
 use async_graphql::{Context, Enum, Error, Object, Result, SimpleObject};
 use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
 use sqlx::{types::Json, FromRow, PgPool};
 
 use super::bus::validate_identifier;
+use crate::state::QueryCache;
 
 #[derive(Default)]
 pub struct BusTripQuery;
@@ -31,8 +34,10 @@ struct TripBus {
     service_date: String,
     route_short_name: Option<String>,
     headsign: Option<String>,
+    operator_name: Option<String>,
     origin: Option<String>,
     destination: Option<String>,
+    operator_has_live: bool,
     state: TripBusState,
     scheduled_departure: String,
     expected_departure: Option<String>,
@@ -42,12 +47,13 @@ struct TripBus {
     expected_arrival: Option<String>,
     arrival_delay_minutes: Option<i32>,
     arrival_source: BusTimeSource,
-    last_seen_at: String,
+    last_seen_at: Option<String>,
     tracked: bool,
 }
 
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
 enum TripBusState {
+    Scheduled,
     Live,
     Cancelled,
 }
@@ -62,6 +68,8 @@ enum BusTimeSource {
 #[derive(FromRow)]
 struct Stops {
     version: i64,
+    day: NaiveDate,
+    has_timetable: bool,
     imported_at: Option<DateTime<Utc>>,
     from_name: String,
     to_name: String,
@@ -74,13 +82,14 @@ struct Run {
     service_date: NaiveDate,
     route_short_name: Option<String>,
     headsign: Option<String>,
+    operator_name: Option<String>,
     origin: Option<String>,
     destination: Option<String>,
     boarding: i32,
     alighting: i32,
     departure: DateTime<Utc>,
     arrival: DateTime<Utc>,
-    last_seen_at: DateTime<Utc>,
+    last_seen_at: Option<DateTime<Utc>>,
     cancelled: bool,
     updates: Json<Vec<Update>>,
 }
@@ -152,8 +161,34 @@ fn instant(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
+async fn live_operators(ctx: &Context<'_>) -> Result<Arc<HashSet<String>>> {
+    let pool = ctx.data::<PgPool>()?;
+    ctx.data::<QueryCache>()?
+        .live_bus_operators
+        .try_get_with((), async {
+            let names = sqlx::query_scalar::<_, String>(include_str!("bus_trip/operators.sql"))
+                .bind(Utc::now() - Duration::days(7))
+                .persistent(false)
+                .fetch_all(pool)
+                .await?;
+            Ok::<_, sqlx::Error>(Arc::new(names.into_iter().collect()))
+        })
+        .await
+        .map_err(|error| Error::new(error.to_string()))
+}
+
+fn bus_state(cancelled: bool, seen: Option<DateTime<Utc>>) -> TripBusState {
+    if cancelled {
+        TripBusState::Cancelled
+    } else if seen.is_some() {
+        TripBusState::Live
+    } else {
+        TripBusState::Scheduled
+    }
+}
+
 impl Run {
-    fn bus(self, after: DateTime<Utc>) -> Option<TripBus> {
+    fn bus(self, after: DateTime<Utc>, operators: &HashSet<String>) -> Option<TripBus> {
         let updates = if self.cancelled {
             &[][..]
         } else {
@@ -171,11 +206,12 @@ impl Run {
             headsign: self.headsign,
             origin: self.origin,
             destination: self.destination,
-            state: if self.cancelled {
-                TripBusState::Cancelled
-            } else {
-                TripBusState::Live
-            },
+            operator_has_live: self
+                .operator_name
+                .as_ref()
+                .is_some_and(|name| operators.contains(name)),
+            operator_name: self.operator_name,
+            state: bus_state(self.cancelled, self.last_seen_at),
             scheduled_departure: instant(self.departure),
             expected_departure: departure.expected.map(instant),
             departure_delay_minutes: departure.minutes,
@@ -184,7 +220,7 @@ impl Run {
             expected_arrival: arrival.expected.map(instant),
             arrival_delay_minutes: arrival.minutes,
             arrival_source: arrival.source,
-            last_seen_at: instant(self.last_seen_at),
+            last_seen_at: self.last_seen_at.map(instant),
             tracked: false,
         })
     }
@@ -219,19 +255,33 @@ impl BusTripQuery {
         let stops = sqlx::query_as::<_, Stops>(include_str!("bus_trip/stops.sql"))
             .bind(&from)
             .bind(&to)
+            .bind(after)
             .fetch_optional(pool)
             .await?
             .ok_or_else(|| Error::new("Unknown stop ID"))?;
+        let limit = limit.unwrap_or(6).clamp(1, 12);
         let runs = sqlx::query_as::<_, Run>(include_str!("bus_trip/direct.sql"))
             .bind(stops.version)
             .bind(&from)
             .bind(&to)
+            .bind(after)
+            .bind(stops.has_timetable)
+            .bind(stops.day)
+            .bind(i64::from(limit))
             .persistent(false)
             .fetch_all(pool)
             .await?;
-        let mut buses: Vec<_> = runs.into_iter().filter_map(|run| run.bus(after)).collect();
-        buses.sort_by(|a, b| a.scheduled_departure.cmp(&b.scheduled_departure));
-        buses.truncate(limit.unwrap_or(6).clamp(1, 12) as usize);
+        let operators = live_operators(ctx).await?;
+        let mut buses: Vec<_> = runs
+            .into_iter()
+            .filter_map(|run| run.bus(after, &operators))
+            .collect();
+        buses.sort_by(|a, b| {
+            (&a.scheduled_departure, &a.trip_id).cmp(&(&b.scheduled_departure, &b.trip_id))
+        });
+        let mut seen = HashSet::new();
+        buses.retain(|bus| seen.insert((bus.trip_id.clone(), bus.service_date.clone())));
+        buses.truncate(limit as usize);
         Ok(BusTrip {
             from: TripStop {
                 stop_id: from,
@@ -242,7 +292,7 @@ impl BusTripQuery {
                 name: stops.to_name,
             },
             buses,
-            has_timetable: false,
+            has_timetable: stops.has_timetable,
             timetable_updated_at: stops.imported_at.map(instant),
             live_updated_at: stops.live_updated_at.map(instant),
             live_stale: stops
@@ -305,18 +355,20 @@ mod tests {
             service_date: departure.date_naive().pred_opt().unwrap(),
             route_short_name: None,
             headsign: None,
+            operator_name: None,
             origin: None,
             destination: None,
             boarding: 3,
             alighting: 9,
             departure,
             arrival: departure + Duration::minutes(20),
-            last_seen_at: departure,
+            last_seen_at: Some(departure),
             cancelled,
             updates: Json(vec![update(1, "SCHEDULED", None, Some(151))]),
         };
         let after = departure + Duration::minutes(2);
-        let bus = run(false).bus(after).unwrap();
+        let operators = HashSet::new();
+        let bus = run(false).bus(after, &operators).unwrap();
         assert_eq!(bus.service_date, "2026-12-24");
         assert_eq!(bus.departure_source, BusTimeSource::CarriedForward);
         assert_eq!(bus.departure_delay_minutes, Some(3));
@@ -324,10 +376,25 @@ mod tests {
             bus.expected_arrival.as_deref(),
             Some("2026-12-25T00:24:31Z")
         );
-        assert!(run(true).bus(after).is_none());
-        let cancelled = run(true).bus(departure).unwrap();
+        assert!(run(true).bus(after, &operators).is_none());
+        let cancelled = run(true).bus(departure, &operators).unwrap();
         assert_eq!(cancelled.state, TripBusState::Cancelled);
         assert_eq!(cancelled.arrival_source, BusTimeSource::None);
         assert_eq!(cancelled.expected_departure, None);
+
+        let scheduled = Run {
+            last_seen_at: None,
+            updates: Json(Vec::new()),
+            operator_name: Some("Bus Éireann".into()),
+            ..run(false)
+        }
+        .bus(departure, &HashSet::from(["Bus Éireann".into()]))
+        .unwrap();
+        assert_eq!(scheduled.state, TripBusState::Scheduled);
+        assert!(scheduled.operator_has_live);
+        assert_eq!(scheduled.departure_source, BusTimeSource::None);
+        assert_eq!(scheduled.expected_departure, None);
+        assert_eq!(scheduled.arrival_delay_minutes, None);
+        assert_eq!(scheduled.last_seen_at, None);
     }
 }

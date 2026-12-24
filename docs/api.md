@@ -54,7 +54,7 @@ The root `Query` is a `MergedObject`:
 #[derive(MergedObject, Default)]
 pub struct Query(
     StationQuery, TrainQuery, RailTripQuery, AnalyticsQuery, BusQuery,
-    BusHistoryQuery, BusLiveQuery, BusPublishedQuery, InsightsQuery,
+    BusHistoryQuery, BusLiveQuery, BusPublishedQuery, BusTripQuery, InsightsQuery,
 );
 ```
 
@@ -313,6 +313,19 @@ the service dates must match by `WEEKDAY`, `SATURDAY` or `SUNDAY`. Fewer than fi
 runs gives null. Historical delays use Irish Rail's working schedule. Early arrivals
 count in `within5`, and the other buckets count delays over five through ten minutes
 and over ten minutes respectively.
+
+### Direct buses
+
+`busTrip(fromStopId: String!, toStopId: String!, after: String, limit: Int = 6)`
+returns direct buses in scheduled departure order. Limits are clamped to 1 to 12. The
+default start is ten minutes ago. `hasTimetable` requires coverage from the
+previous Dublin service day through six days after the start date. Otherwise
+only `LIVE` and `CANCELLED` buses appear.
+
+A `SCHEDULED` bus has no live report. Expected times, delays and `lastSeenAt`
+are null. Sources are `REPORTED`, `CARRIED_FORWARD` or `NONE`. `operatorHasLive`
+means a route for that operator had delay samples in the last seven days,
+cached for six hours. Silence does not confirm a cancellation.
 
 ### Will I make it?
 

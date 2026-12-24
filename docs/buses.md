@@ -6,7 +6,7 @@ The bus collector adds NTA GTFS schedules, realtime trip updates and current veh
 
 | Data | URL | Access | Refresh |
 |---|---|---|---|
-| Matching GTFS schedule | `https://www.transportforireland.ie/transitData/Data/GTFS_Realtime.zip` | public | daily |
+| Matching GTFS schedule | `https://www.transportforireland.ie/transitData/Data/GTFS_All.zip` | public | daily |
 | TripUpdates | `https://api.nationaltransport.ie/gtfsr/v2/gtfsr?format=json` | `x-api-key` | alternating, normally about every two minutes |
 | Vehicles | `https://api.nationaltransport.ie/gtfsr/v2/Vehicles?format=json` | `x-api-key` | alternating, normally about every two minutes |
 | Alerts | `https://api.nationaltransport.ie/gtfsr/v2/Alerts?format=json` | `x-api-key` | one slot every 10 minutes, set `NTA_ALERTS_URL=` to turn off |
@@ -50,6 +50,7 @@ transit_feed_versions
   ├── bus_agencies
   ├── bus_routes
   ├── bus_trips
+  ├── bus_service_dates
   ├── bus_stops
   ├── bus_stop_times
   └── bus_shape_points
@@ -117,7 +118,11 @@ Differential feeds are rejected because absence only means removal in a full-dat
 
 When a prediction has no stop ID, the collector looks up its trip and stop sequence in the same timetable version as the live row. If there is no match, the live row keeps a null stop ID and does not appear on the board. The observation archive keeps the stop ID as received.
 
-The current NTA archive contains about 6.6 million bus stop-time rows. Route, trip and stop metadata remains versioned so historical IDs can still be interpreted, but stop times and shape points for inactive versions are removed after the replacement feed activates. Each successfully imported static ZIP is kept by content hash under `BUS_GTFS_ARCHIVE_DIRECTORY/versions` so the matching schedule can be restored; older versions that predate this archive may lack their ZIP. Stop prediction changes, trip observations and full vehicle snapshots have no retention limit. The observation hypertables compress after three hours; no bus or train history retention policy deletes old observations. Finite disks still need capacity monitoring as the archive grows.
+The full NTA archive has about 10.6 million bus stop times. Inactive versions
+keep their metadata. The collector prunes shapes and stop times, then restores
+them from ZIPs kept under `BUS_GTFS_ARCHIVE_DIRECTORY/versions` if needed.
+Older versions may lack a ZIP. Observation history has no expiry and compresses
+after three hours. Monitor disk space.
 
 See [bus operations](bus-operations.md) for configuration, checks, [history windows](bus-operations.md#history-windows), archive upkeep, published performance and regional coverage.
 
@@ -176,19 +181,18 @@ seven days through the route-delay API.
 
 Identical stop searches, boards, delay aggregates, vehicle snapshots and route shapes are coalesced and cached in the API. Non-empty scheduled geometry uses a 15-minute cache because it changes only when the static feed changes. Empty scheduled-shape results are evicted immediately, so a request made during the initial shape import cannot hide the completed import for 15 minutes.
 
-The live dashboard polls positions and selected-stop boards every 15 seconds.
-It fetches map geometry separately every 60 seconds, so a slow shape query does
-not delay positions. The network page refreshes route statistics every minute.
-These browser requests read our cached API and consume no additional NTA
-requests. The map transition ends at each reported position; it does not
-predict movement between upstream polls.
+The dashboard polls positions and stop boards every 15 seconds, geometry and
+route statistics every minute. It never projects positions past the last fix.
 
-`busTrip` pairs stops in timetable order for the latest NTA TripUpdates poll.
-The importer keeps service IDs without calendars, so `hasTimetable` is false.
-An empty list means no confirmed match. Dated keys use the first departure or
-no start time, including cancellations without stop rows. Each time source is
-`REPORTED`, `CARRIED_FORWARD` or `NONE`. Estimates go stale after four minutes.
-`tracked` stays false because the feed cannot confirm actual arrivals.
+The 24 December GTFS_All feed covers 23 December 2026 to 23 December 2027
+inclusive. Weekly rules and exceptions yield 19,147 dates across 246 bus
+service IDs. Each date starts at Dublin noon minus 12 hours. A 24:32 call
+belongs to the previous service day.
+
+`busTrip` matches the latest NTA poll by trip and service date. A cancellation
+can have no stop rows. Until a new feed imports its calendar, or outside its
+coverage, `hasTimetable` is false and only reported trips appear. Predictions
+go stale after four minutes. `tracked` stays false.
 
 ## How much does carrying a delay help?
 
