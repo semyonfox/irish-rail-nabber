@@ -1,8 +1,8 @@
 import { gql } from "urql";
 
 export const RAIL_TRIP = gql`
-  query RailTrip($from: String!, $to: String!) {
-    railTrip(from: $from, to: $to) {
+  query RailTrip($from: String!, $to: String!, $arriveBy: String) {
+    railTrip(from: $from, to: $to, arriveBy: $arriveBy) {
       from {
         code
         name
@@ -24,6 +24,17 @@ export const RAIL_TRIP = gql`
         departureDelayMinutes
         scheduledArrival
         expectedArrival
+        arrivalDelayMinutes
+        arrivalRange {
+          earliest
+          latest
+          runs
+        }
+        arriveBy {
+          inTime
+          runs
+          basis
+        }
         lastLocation
         lastSeenAt
         usual {
@@ -46,6 +57,9 @@ export interface TripTrain {
   departureDelayMinutes: number | null;
   scheduledArrival: string;
   expectedArrival: string | null;
+  arrivalDelayMinutes: number | null;
+  arrivalRange: { earliest: string; latest: string; runs: number } | null;
+  arriveBy: { inTime: number; runs: number; basis: "USUAL" | "LIVE" } | null;
   lastLocation: string | null;
   lastSeenAt: string | null;
   usual: {

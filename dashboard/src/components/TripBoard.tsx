@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { arrivalAdvice, arrivalWindow, days } from "../utils/arriveBy";
 import type { RailTrip, TripTrain } from "../graphql/trip";
 import {
   reportAge,
@@ -12,8 +12,6 @@ import {
 } from "../utils/trip";
 import { Card, Empty, Icon } from "./ui";
 
-const days = { WEEKDAY: "weekdays", SATURDAY: "Saturdays", SUNDAY: "Sundays" };
-
 type Section = "headline" | "later" | "earlier" | "cancelled";
 
 function Train({
@@ -21,11 +19,15 @@ function Train({
   now,
   stale,
   section,
+  deadline,
+  lastLikely,
 }: {
   train: TripTrain;
   now: number;
   stale: boolean;
   section: Section;
+  deadline?: string;
+  lastLikely: boolean;
 }) {
   const { scheduledDeparture, expectedDeparture, scheduledArrival, expectedArrival, state, usual } =
     train;
@@ -36,6 +38,8 @@ function Train({
   const day = dayLabel(leaves, now);
   const arrivalDay = dayLabel(arrives, now);
   const status = trainStatus(train, stale);
+  const range = headline && arrivalWindow(train, now, stale);
+  const advice = headline || section === "later" ? arrivalAdvice(train, deadline, stale) : null;
   const Heading = headline || section === "cancelled" ? "h2" : "h3";
   return (
     <article className={headline ? "trip-train headline" : "trip-train"}>
@@ -79,13 +83,32 @@ function Train({
                   ? "Scheduled arrival"
                   : state === "ARRIVED"
                     ? "Arrived"
-                    : "Expected arrival"}
+                    : "Irish Rail estimate"}
                 {arrivalDay !== day && ` · ${arrivalDay}`}
               </p>
             </div>
           </>
         )}
       </div>
+      {range && <p className="font-medium text-ink-2">{range}</p>}
+      {advice && (
+        <div
+          className={`tone-block px-3 py-2${lastLikely ? " border-l-4 border-ok" : ""}`}
+          data-tone={advice.tone}
+          role="status"
+          aria-atomic="true"
+        >
+          <p className={advice.count ? "font-bold" : undefined}>
+            {lastLikely ? "Last train marked ‘Very likely in time’" : advice.label}
+          </p>
+          {headline && advice.count && (
+            <p>
+              {advice.count}
+              {advice.historicalOnly && ". This count excludes today’s live times."}
+            </p>
+          )}
+        </div>
+      )}
       {train.lastLocation && (
         <p className="flex items-start gap-1.5 text-ink-2">
           <Icon name="pin" className="mt-0.5 size-4 shrink-0" />
@@ -97,27 +120,34 @@ function Train({
           </span>
         </p>
       )}
-      {(section !== "later" || (usual && usual.over10 / usual.runs >= 0.25)) && (
+      {usual && (section !== "later" || usual.over10 / usual.runs >= 0.25) && (
         <p className="text-muted">
-          {usual
-            ? `Over 10 min late on ${usual.over10} of its last ${usual.runs} ${days[usual.dayKind]}`
-            : "Too few recorded arrivals to compare."}
+          Over 10 min late on {usual.over10} of its last {usual.runs} {days[usual.dayKind]}
         </p>
+      )}
+      {!usual && section !== "later" && !(headline && deadline) && (
+        <p className="text-muted">Too few recorded arrivals to compare.</p>
       )}
     </article>
   );
 }
 
-export default function TripBoard({ trip, failed }: { trip: RailTrip; failed: boolean }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 10_000);
-    return () => clearInterval(timer);
-  }, []);
+export default function TripBoard({
+  trip,
+  failed,
+  now,
+  deadline,
+}: {
+  trip: RailTrip;
+  failed: boolean;
+  now: number;
+  deadline?: string;
+}) {
   const { trains, liveUpdatedAt, liveStale, hasTimetable } = trip;
   const stale = liveStale || failed;
   const { cancellations, next, later, recent } = tripBoard(trains, now);
   const notice = next && hasTimetable && nextDayNotice(departure(next), now);
+  const lastLikely = later.findLast((train) => arrivalAdvice(train, deadline, stale)?.veryLikely);
   const row = (train: TripTrain, section: Section) => (
     <Train
       key={`${train.trainCode}-${train.trainDate}`}
@@ -125,6 +155,8 @@ export default function TripBoard({ trip, failed }: { trip: RailTrip; failed: bo
       now={now}
       stale={stale}
       section={section}
+      deadline={deadline}
+      lastLikely={train === lastLikely}
     />
   );
 

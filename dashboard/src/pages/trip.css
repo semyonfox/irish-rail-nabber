@@ -113,3 +113,34 @@
     gap: 8px;
   }
 }
+.trip-deadline {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 6px;
+  padding: 10px 0 4px 6px;
+  border-top: 1px solid var(--color-line);
+}
+.trip-deadline input {
+  width: 138px;
+  min-width: 0;
+  padding-inline: 8px;
+  font-size: 16px;
+}
+.trip-deadline button {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+@media (max-width: 359px) {
+  .trip-deadline {
+    margin: 0;
+    gap: 4px;
+    padding-left: 4px;
+  }
+  .trip-deadline input {
+    flex: none;
+    width: 136px;
+  }
+}

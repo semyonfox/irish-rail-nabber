@@ -22,6 +22,25 @@ export function tripTime(instant: string) {
   return clock.format(Date.parse(instant));
 }
 
+export function validTime(value: unknown): value is string {
+  return typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+export function arrivalDeadline(time: string, now: number) {
+  if (!validTime(time)) return undefined;
+  const today = Date.parse(`${dublinCalendar.format(now)}T${time}:00Z`);
+  const hour = 3_600_000;
+  const day = 24 * hour;
+  const cutoff = now - 3 * hour;
+  for (const local of [today - day, today, today + day]) {
+    const candidates = [local - hour, local].filter((at) => clock.format(at) === time);
+    if (!candidates.length && (local > today || (local === today && time > clock.format(now))))
+      return undefined;
+    const next = candidates.find((at) => at >= cutoff);
+    if (next !== undefined) return new Date(next).toISOString();
+  }
+}
+
 export function dayLabel(instant: string, now: number) {
   const day = Date.parse(dublinCalendar.format(Date.parse(instant)));
   const today = Date.parse(dublinCalendar.format(now));

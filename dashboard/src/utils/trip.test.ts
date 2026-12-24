@@ -1,6 +1,8 @@
+import { arrivalAdvice, arrivalWindow } from "./arriveBy";
 import { expect, test } from "vite-plus/test";
 import type { TripTrain } from "../graphql/trip";
 import {
+  arrivalDeadline,
   dayLabel,
   defaultDirection,
   nextDayNotice,
@@ -20,6 +22,9 @@ const train: TripTrain = {
   departureDelayMinutes: 12,
   scheduledArrival: "2026-07-15T00:30:00Z",
   expectedArrival: "2026-07-15T00:42:00Z",
+  arrivalDelayMinutes: 12,
+  arrivalRange: null,
+  arriveBy: null,
   lastLocation: null,
   lastSeenAt: null,
   usual: null,
@@ -93,4 +98,117 @@ test("only claims on time for current, tracked live times", () => {
   expect(trainStatus({ ...punctual, expectedArrival: null }, false).label).toBe("No live time yet");
   expect(trainStatus({ ...train, state: "DEPARTED" }, false).label).toBe("Left at 00:17");
   expect(trainStatus({ ...train, state: "ARRIVED" }, false).label).toBe("Arrived at 01:42");
+});
+
+test("keeps a recently passed Irish deadline for three hours, even across midnight", () => {
+  const now = Date.parse("2026-12-24T09:01:00Z");
+  const deadline = arrivalDeadline("09:00", now);
+  expect(deadline).toBe("2026-12-24T09:00:00.000Z");
+  const due = {
+    ...train,
+    scheduledArrival: "2026-12-24T09:05:00Z",
+    expectedArrival: "2026-12-24T09:05:00Z",
+    departureDelayMinutes: 0,
+    arrivalDelayMinutes: 0,
+    arriveBy: { inTime: 20, runs: 20, basis: "USUAL" },
+  } satisfies TripTrain;
+  expect(arrivalAdvice(due, deadline, false)?.label).toBe("Expected after your deadline");
+  expect(arrivalDeadline("09:00", now + 179 * 60_000)).toBe(deadline);
+  expect(arrivalDeadline("09:00", now + 180 * 60_000)).toBe("2026-12-25T09:00:00.000Z");
+  expect(arrivalDeadline("00:30", Date.parse("2026-12-24T01:00:00Z"))).toBe(
+    "2026-12-24T00:30:00.000Z",
+  );
+  expect(arrivalDeadline("23:30", Date.parse("2026-12-24T01:00:00Z"))).toBe(
+    "2026-12-23T23:30:00.000Z",
+  );
+});
+
+test("resolves Irish deadlines in summer, winter and on both clock-change days", () => {
+  expect(arrivalDeadline("00:30", Date.parse("2026-07-14T20:00:00Z"))).toBe(
+    "2026-07-14T23:30:00.000Z",
+  );
+  expect(arrivalDeadline("09:00", Date.parse("2026-12-24T17:00:00Z"))).toBe(
+    "2026-12-25T09:00:00.000Z",
+  );
+  expect(arrivalDeadline("09:00", Date.parse("2026-03-28T17:00:00Z"))).toBe(
+    "2026-03-29T08:00:00.000Z",
+  );
+  expect(arrivalDeadline("01:30", Date.parse("2026-03-29T00:00:00Z"))).toBeUndefined();
+  expect(arrivalDeadline("01:30", Date.parse("2026-10-25T00:45:00Z"))).toBe(
+    "2026-10-25T00:30:00.000Z",
+  );
+  expect(arrivalDeadline("00:30", Date.parse("2026-03-29T03:00:00Z"))).toBe(
+    "2026-03-29T00:30:00.000Z",
+  );
+  expect(arrivalDeadline("00:30", Date.parse("2026-10-25T03:00:00Z"))).toBe(
+    "2026-10-26T00:30:00.000Z",
+  );
+  expect(arrivalDeadline("24:00", Date.parse("2026-12-24T12:00:00Z"))).toBeUndefined();
+});
+
+test.each([
+  [19, "Very likely in time"],
+  [15, "Probably in time"],
+  [8, "Could go either way"],
+  [7, "Probably late"],
+] as const)("uses the broad verdict for %i of 20 similar runs", (inTime, label) => {
+  const live: TripTrain = { ...train, arriveBy: { inTime, runs: 20, basis: "LIVE" } };
+  expect(arrivalAdvice(live, train.expectedArrival ?? train.scheduledArrival, false)).toMatchObject(
+    {
+      label,
+      count: `In time on ${inTime} of 20 similar runs`,
+    },
+  );
+});
+
+test("omits deadlines over six hours after scheduled arrival, including missing evidence", () => {
+  const strong = {
+    ...train,
+    arriveBy: { inTime: 20, runs: 20, basis: "LIVE" },
+  } satisfies TripTrain;
+  const sixHours = Date.parse(train.scheduledArrival) + 6 * 3_600_000;
+  expect(arrivalAdvice(strong, new Date(sixHours).toISOString(), false)?.veryLikely).toBe(true);
+  const later = new Date(sixHours + 60_000).toISOString();
+  expect(arrivalAdvice(strong, later, false)).toBeNull();
+  expect(arrivalAdvice(train, later, false)).toBeNull();
+});
+
+test("a usual record allows five minutes of delay unless the estimate misses the deadline", () => {
+  const usual: TripTrain = {
+    ...train,
+    arriveBy: { inTime: 20, runs: 20, basis: "USUAL" },
+    usual: { runs: 20, over10: 0, dayKind: "WEEKDAY" },
+  };
+  const later = "2026-07-15T01:00:00Z";
+  expect(arrivalAdvice(usual, later, false)).toMatchObject({
+    label: "Already running late",
+    veryLikely: false,
+  });
+  const punctual = { ...usual, departureDelayMinutes: 0, arrivalDelayMinutes: 0 };
+  expect(arrivalAdvice(punctual, train.scheduledArrival, false)).toMatchObject({
+    label: "Expected after your deadline",
+    veryLikely: false,
+  });
+  expect(arrivalAdvice({ ...punctual, departureDelayMinutes: 6 }, later, false)?.label).toBe(
+    "Already running late",
+  );
+  expect(arrivalAdvice({ ...punctual, arrivalDelayMinutes: 5 }, later, false)).toMatchObject({
+    count: "In time on 20 of its last 20 weekdays",
+    veryLikely: true,
+  });
+});
+
+test("stale live times hide both the range and the similar-run verdict", () => {
+  const live: TripTrain = {
+    ...train,
+    arriveBy: { inTime: 41, runs: 52, basis: "LIVE" },
+    arrivalRange: { earliest: "2026-07-15T00:38:00Z", latest: "2026-07-15T00:47:00Z", runs: 52 },
+  };
+  const now = Date.parse(train.scheduledDeparture);
+  expect(arrivalWindow(live, now, false)).toBe("Likely 01:38 to 01:47 · 52 similar runs");
+  expect(arrivalWindow(live, now, true)).toBeNull();
+  expect(arrivalAdvice(live, train.scheduledArrival, true)).toBeNull();
+  expect(arrivalAdvice(train, train.scheduledArrival, false)?.label).toBe(
+    "Not enough data to judge.",
+  );
 });
