@@ -337,6 +337,34 @@ suppress the range and the LIVE count. A USUAL count can still be available.
 Counts describe recorded journeys. They cannot account for missing observations
 or guarantee a connection.
 
+## Saved train alerts
+
+These anonymous mutations run in log-only mode. There is no network sender.
+Pass secrets in GraphQL variables and keep the returned token on the device.
+
+```graphql
+createTripAlert(input: TripAlertInput!, subscription: WebPushSubscription, token: String): CreatedTripAlert!
+listTripAlerts(token: String!): [TripAlert!]!
+deleteTripAlert(token: String!, id: String!): Boolean!
+```
+
+For the first alert supply the browser subscription (`endpoint` and
+`keys { p256dh, auth }`). Request `{ id token }`. For further alerts supply
+the token instead. Deleting the last alert removes the subscription and
+invalidates its token. The decision log keeps the trip and evidence without
+the endpoint or keys.
+
+Input and list fields are `from`, `to`, `days` (Monday 1 to Sunday 7),
+`startsAt`, `endsAt` (HH:MM in Ireland) and `minDelayMinutes` (1 to 180).
+The list includes `id`. Scheduled departures at the start count, those at
+the end do not. Overnight windows belong to the starting day.
+
+Each subscriber can save ten alerts. Daily limits are 30 operations per
+subscriber and 100 per IP. Each subscriber gets at most two delay
+alerts per train and service date. The second needs at least ten more minutes
+of delay. A cancellation always gets one alert of its own. The log gains a row
+only when the decision or the delay changes.
+
 ## Which trains a board shows
 
 The collector stores a board entry only when it changes and the feed never says that a train has left a board, so `stationBoard` works it out from the newest entry per train in the last 3 hours. A train leaves the board when:

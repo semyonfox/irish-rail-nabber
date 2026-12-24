@@ -136,7 +136,7 @@ fn minutes(actual: DateTime<Utc>, scheduled: DateTime<Utc>) -> i32 {
     ((actual - scheduled).num_seconds() as f64 / 60.0).round() as i32
 }
 
-fn station_codes(code: &str) -> Vec<&str> {
+pub(super) fn station_codes(code: &str) -> Vec<&str> {
     match code {
         "PWESF" | "CHORC" => vec!["PWESF", "CHORC"],
         "HAZEF" | "HAZES" => vec!["HAZEF", "HAZES"],

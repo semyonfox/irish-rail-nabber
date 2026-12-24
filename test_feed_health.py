@@ -2,6 +2,7 @@
 import time
 import unittest
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, time as wall_time, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -15,7 +16,48 @@ from rail.feed_health import (
     parse_feed_thresholds,
     stale_feeds,
 )
+from rail.trip_alerts import BOARD, MOVEMENT, Previous, decide, in_window, stale_data
 from test_rail_movements import RecordingPool
+
+
+class TripAlertsTest(unittest.TestCase):
+    def test_repeat_alerts_require_ten_more_minutes_or_a_cancellation(self):
+        def check(delay, previous=None, cancelled=False):
+            return decide(minimum=5, delay=delay, cancelled=cancelled, stale=False,
+                          departed=False, previous=previous).number
+
+        self.assertIsNone(check(4))
+        self.assertEqual(check(5), 1)
+        first = Previous(1, 5, False)
+        self.assertIsNone(check(14, first))
+        self.assertEqual(check(15, first), 2)
+        self.assertEqual(check(None, first, True), 2)
+        self.assertEqual(check(None, Previous(2, 15, False), True), 3)
+        self.assertIsNone(check(40, Previous(2, 15, False)))
+        self.assertIsNone(check(40, Previous(1, None, True)))
+
+    def test_stale_evidence_or_a_recorded_departure_blocks_an_alert(self):
+        now = datetime(2026, 12, 24, 8, tzinfo=UTC)
+        old = now - timedelta(minutes=31)
+        limits = {BOARD: 600, MOVEMENT: 1800}
+        row = dict(board_poll=now, movement_poll=now, source="board",
+                   reported_at=now, cancelled_at=None)
+        self.assertFalse(stale_data(row, now, limits))
+        for field in ("board_poll", "movement_poll", "reported_at", "cancelled_at"):
+            stale = stale_data({**row, field: old}, now, limits)
+            result = decide(minimum=5, delay=15, cancelled=field == "cancelled_at",
+                            stale=stale, departed=False, previous=None)
+            self.assertIsNone(result.number, field)
+        self.assertIsNone(decide(minimum=5, delay=15, cancelled=False, stale=False,
+                                 departed=True, previous=None).number)
+
+    def test_windows_use_irish_wall_time_and_the_day_the_window_started(self):
+        monday = datetime(2026, 6, 1, 6, tzinfo=UTC)
+        self.assertTrue(in_window(monday, [1], wall_time(7), wall_time(8)))
+        self.assertFalse(in_window(monday + timedelta(hours=1), [1], wall_time(7), wall_time(8)))
+        tuesday = datetime(2026, 12, 22, 0, 15, tzinfo=UTC)
+        self.assertTrue(in_window(tuesday, [1], wall_time(23), wall_time(1)))
+        self.assertFalse(in_window(tuesday, [2], wall_time(23), wall_time(1)))
 
 
 class StaleFeedsTest(unittest.TestCase):
