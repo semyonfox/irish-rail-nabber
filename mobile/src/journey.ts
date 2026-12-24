@@ -39,7 +39,8 @@ export function journeyCalls(
     const leaving =
       index === 0 ||
       (index < ordered.length - 1 &&
-        (stop.locationCode === from || !!stop.actualDeparture));
+        (!!stop.actualDeparture ||
+          (stop.locationCode === from && !stop.actualArrival)));
     const scheduled = leaving ? stop.scheduledDeparture : stop.scheduledArrival;
     const actual = leaving ? stop.actualDeparture : stop.actualArrival;
     const expected = cancelled
