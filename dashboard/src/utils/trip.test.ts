@@ -1,6 +1,6 @@
 import { arrivalAdvice, arrivalWindow } from "./arriveBy";
 import { expect, test } from "vite-plus/test";
-import { busStatus } from "./tripBus";
+import { busEstimate, busStatus } from "./tripBus";
 import { busStops, railStops, type Movement } from "./journeyStops";
 import type { BusTripStop, TripBus, TripTrain } from "../graphql/trip";
 import {
@@ -218,7 +218,19 @@ test("stale live times hide both the range and the similar-run verdict", () => {
   expect(arrivalWindow(live, now, false)).toBe("Likely 01:38 to 01:47 · 52 similar runs");
   expect(arrivalWindow(live, now, true)).toBeNull();
   expect(arrivalAdvice(live, train.scheduledArrival, true, now)).toBeNull();
-  expect(arrivalAdvice(train, train.scheduledArrival, false, now)?.label).toBe(
+});
+
+test("uses a fresh estimate even when there are no comparable runs", () => {
+  expect(arrivalAdvice(train, train.scheduledArrival, false, beforeDeparture)?.label).toBe(
+    "Expected after your deadline",
+  );
+  const scheduled = {
+    ...train,
+    expectedArrival: null,
+    departureDelayMinutes: null,
+    arrivalDelayMinutes: null,
+  };
+  expect(arrivalAdvice(scheduled, train.scheduledArrival, false, beforeDeparture)?.label).toBe(
     "Not enough data to judge.",
   );
 });
@@ -247,6 +259,7 @@ test("explains a withheld verdict and only names the stretch without a deadline"
   });
   expect(arrivalAdvice(affected, undefined, false, beforeDeparture)?.label).toBe(warning);
   expect(arrivalAdvice(affected, undefined, true, beforeDeparture)).toBeNull();
+  expect(arrivalAdvice(affected, deadline, true, beforeDeparture)).toBeNull();
   expect(
     arrivalAdvice(affected, undefined, false, Date.parse(train.scheduledDeparture)),
   ).toBeNull();
@@ -295,6 +308,7 @@ const bus: TripBus = {
   departureSource: "REPORTED",
   scheduledArrival: "2026-07-14T16:55:00Z",
   expectedArrival: "2026-07-14T17:05:00Z",
+  arrivalDelayMinutes: 10,
   arrivalSource: "CARRIED_FORWARD",
   lastSeenAt: "2026-07-14T15:59:00Z",
   tracked: false,
@@ -320,6 +334,18 @@ test("distinguishes a reported bus delay from an earlier stop or no evidence", (
   ).toBe("No delay reported");
 });
 
+test("only treats a bus arrival as an estimate when there is a usable report", () => {
+  const now = Date.parse(bus.scheduledDeparture);
+  const zero = { ...bus, expectedArrival: bus.scheduledArrival, arrivalDelayMinutes: 0 };
+  expect(busEstimate(zero, "arrival", now)).toBeNull();
+  expect(busEstimate({ ...zero, tracked: true }, "arrival", now)).toBe(bus.scheduledArrival);
+  expect(busEstimate({ ...bus, arrivalSource: "NONE" }, "arrival", now)).toBeNull();
+  expect(busEstimate({ ...bus, arrivalSource: "REPORTED" }, "arrival", now)).toBe(
+    bus.expectedArrival,
+  );
+  expect(busEstimate(bus, "arrival", now)).toBe(bus.expectedArrival);
+});
+
 test("uses scheduled bus times beyond 45 minutes but always shows cancellations", () => {
   const now = Date.parse("2026-07-14T15:50:00Z");
   expect(busStatus(bus, now, false)?.label).toBe("10 min late");
@@ -342,6 +368,7 @@ test("an unreported timetable bus stays neutral even beyond the live window", ()
     expectedArrival: null,
     departureDelayMinutes: null,
     departureSource: "NONE",
+    arrivalDelayMinutes: null,
     arrivalSource: "NONE",
   };
   const time = Date.parse(scheduled.scheduledDeparture);
@@ -392,6 +419,9 @@ test("train changes use actual times across midnight and ignore changes under a 
   expect(rows[0]).toMatchObject({ label: "Left", time: "00:00", change: null });
   expect(rows[1]).toMatchObject({ label: "Arrived", time: "00:16", change: null });
   expect(rows[2]).toMatchObject({ label: "Expected", delay: 4, change: "−2 since Clara" });
+  const cancelled = railStops([origin, middle, end], "ATHLN", true);
+  expect(cancelled[1]).toEqual(rows[1]);
+  expect(cancelled[2]).toMatchObject({ scheduled: "01:00", time: null, delay: null, change: null });
 });
 
 test("bus changes refer to the previous report, skipping predictions carried forward and missed stops", () => {

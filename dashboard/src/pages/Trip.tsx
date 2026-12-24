@@ -67,7 +67,16 @@ export default function MyTrip({
     requestPolicy: "network-only",
     pollInterval: 30_000,
   });
-  const [last, setLast] = useState<{ board: RailTrip | BusTrip; deadline?: string }>();
+  const [last, setLast] = useState<{
+    board: RailTrip | BusTrip;
+    deadline?: string;
+    interrupted?: boolean;
+  }>();
+  useEffect(() => {
+    const offline = () => setLast((last) => last && { ...last, interrupted: true });
+    window.addEventListener("offline", offline);
+    return () => window.removeEventListener("offline", offline);
+  }, []);
   const result = data && ("busTrip" in data ? data.busTrip : data.railTrip);
   if (result && result !== last?.board) {
     setLast({ board: result, deadline: operation?.variables.arriveBy });
@@ -278,7 +287,13 @@ export default function MyTrip({
         )}
         {complete &&
           (board ? (
-            <TripBoard trip={board} failed={Boolean(tripError)} now={now} deadline={deadline} />
+            <TripBoard
+              trip={board}
+              failed={Boolean(tripError)}
+              interrupted={last?.interrupted}
+              now={now}
+              deadline={deadline}
+            />
           ) : tripError ? (
             <RequestError
               title="Couldn’t load this trip"

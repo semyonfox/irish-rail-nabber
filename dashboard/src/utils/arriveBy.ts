@@ -19,7 +19,7 @@ export function arrivalAdvice(
   if (!deadline) return warning ? { label: warning, tone: "neutral" } : null;
   if (
     Date.parse(deadline) - Date.parse(train.scheduledArrival) > 6 * 3_600_000 ||
-    (stale && arriveBy?.basis === "LIVE")
+    (stale && (!arriveBy?.runs || arriveBy.basis === "LIVE"))
   )
     return null;
 
@@ -40,7 +40,11 @@ export function arrivalAdvice(
       veryLikely: false,
     };
   }
-  if (!arriveBy?.runs) return { label: "Not enough data to judge.", tone: "neutral" };
+  if (!arriveBy?.runs) {
+    return priority
+      ? { label: priority, tone: "warn" }
+      : { label: "Not enough data to judge.", tone: "neutral" };
+  }
 
   const { inTime, runs, basis } = arriveBy;
   const share = inTime / runs;

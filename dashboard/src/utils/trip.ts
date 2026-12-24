@@ -1,4 +1,4 @@
-import { scheduledOnly } from "./tripBus";
+import { busEstimate } from "./tripBus";
 import type { TripBus, TripTrain } from "../graphql/trip";
 import { delayLabel, delayTone, shortDelay } from "./format";
 
@@ -85,11 +85,9 @@ export function defaultDirection(trip: Trip, now: number) {
 type Service = TripTrain | TripBus;
 
 export function departure(service: Service, now: number) {
-  if (
-    service.state === "CANCELLED" ||
-    ("tripId" in service && (scheduledOnly(service, now) || service.departureSource === "NONE"))
-  )
-    return service.scheduledDeparture;
+  if ("tripId" in service)
+    return busEstimate(service, "departure", now) ?? service.scheduledDeparture;
+  if (service.state === "CANCELLED") return service.scheduledDeparture;
   return service.expectedDeparture ?? service.scheduledDeparture;
 }
 

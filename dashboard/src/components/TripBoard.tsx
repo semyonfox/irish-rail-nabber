@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import BusTripDetail from "./BusTripDetail";
 import TrainDetail from "./TrainDetail";
 import { arrivalAdvice, arrivalWindow, days } from "../utils/arriveBy";
-import { busStatus, scheduledOnly } from "../utils/tripBus";
+import { busEstimate, busStatus, scheduledOnly } from "../utils/tripBus";
 import type { BusTrip, TripBus, RailTrip, TripTrain } from "../graphql/trip";
 import {
   reportAge,
@@ -27,12 +27,11 @@ function TripTimes({
   now: number;
   leaves: string;
 }) {
-  const { scheduledDeparture, expectedDeparture, scheduledArrival, expectedArrival, state } =
-    service;
+  const { scheduledDeparture, scheduledArrival, state } = service;
   const bus = "tripId" in service ? service : null;
-  const scheduled = bus && scheduledOnly(bus, now);
+  const expectedDeparture = bus ? busEstimate(bus, "departure", now) : service.expectedDeparture;
   const cancelled = state === "CANCELLED";
-  const estimate = !scheduled && bus?.arrivalSource !== "NONE" && expectedArrival;
+  const estimate = bus ? busEstimate(bus, "arrival", now) : service.expectedArrival;
   const arrives = estimate || scheduledArrival;
   const day = dayLabel(leaves, now);
   const arrivalDay = dayLabel(arrives, now);
@@ -50,7 +49,7 @@ function TripTimes({
       <div>
         <strong>{tripTime(leaves)}</strong>
         <p>
-          {cancelled || !expectedDeparture || scheduled || bus?.departureSource === "NONE"
+          {cancelled || !expectedDeparture
             ? "Scheduled departure"
             : state === "DEPARTED" || state === "ARRIVED"
               ? "Left"
@@ -270,14 +269,22 @@ function StopSheet({
   );
 }
 
+function serviceKey(service: TripBus | TripTrain) {
+  return "tripId" in service
+    ? `${service.tripId}-${service.serviceDate}`
+    : `${service.trainCode}-${service.trainDate}`;
+}
+
 export default function TripBoard({
   trip,
   failed,
+  interrupted = false,
   now,
   deadline,
 }: {
   trip: RailTrip | BusTrip;
   failed: boolean;
+  interrupted?: boolean;
   now: number;
   deadline?: string;
 }) {
@@ -285,23 +292,25 @@ export default function TripBoard({
   const { liveUpdatedAt, liveStale } = trip;
   const bus = "buses" in trip;
   const unavailable = !bus && !trip.hasTimetable;
-  const stale = liveStale || failed;
-  const { cancellations, next, later, recent } = tripBoard(bus ? trip.buses : trip.trains, now);
+  const updateMissing = liveStale || failed;
+  const stale = updateMissing || interrupted;
+  const services = bus ? trip.buses : trip.trains;
+  const { cancellations, next, later, recent } = tripBoard(services, now);
+  const openService =
+    selected && services.find((service) => serviceKey(service) === serviceKey(selected));
+  if (openService && openService !== selected) setSelected(openService);
   const notice = next && !bus && trip.hasTimetable && nextDayNotice(departure(next, now), now);
   const lastLikely = later.findLast(
     (train) => "trainCode" in train && arrivalAdvice(train, deadline, stale, now)?.veryLikely,
   );
   const row = (service: TripBus | TripTrain, section: Section) => {
     const isBus = "tripId" in service;
-    const id = isBus
-      ? `${service.tripId}-${service.serviceDate}`
-      : `${service.trainCode}-${service.trainDate}`;
     const name = isBus
       ? `bus ${service.routeShortName ?? ""} to ${service.headsign || service.destination || trip.to.name}`
       : `train ${service.trainCode}`;
     return (
       <article
-        key={id}
+        key={serviceKey(service)}
         className={section === "headline" ? "trip-service headline" : "trip-service"}
       >
         {isBus ? (
@@ -343,9 +352,9 @@ export default function TripBoard({
           onClose={() => setSelected(undefined)}
         />
       )}
-      {(stale || unavailable) && (
+      {(updateMissing || unavailable) && (
         <div className="tone-block p-4 text-sm" data-tone="warn" role="status">
-          {stale && (
+          {updateMissing && (
             <p>
               {failed && "Couldn’t refresh departures. "}
               Live times may be out of date.{" "}
