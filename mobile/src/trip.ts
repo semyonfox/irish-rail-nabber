@@ -52,7 +52,8 @@ export function orderTrains(trains: TripTrain[], now: number) {
     const gone =
       train.state === "DEPARTED" ||
       train.state === "ARRIVED" ||
-      (train.state !== "CANCELLED" && Date.parse(departure(train)) < now);
+      (train.state !== "CANCELLED" &&
+        Date.parse(departure(train)) + 60_000 <= now);
     (gone ? earlier : upcoming).push(train);
   }
   upcoming.sort((a, b) => Date.parse(departure(a)) - Date.parse(departure(b)));

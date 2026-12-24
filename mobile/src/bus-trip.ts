@@ -77,7 +77,7 @@ export function busArrival(bus: TripBus, now: number, stale: boolean) {
 export function orderBuses(buses: TripBus[], now: number) {
   const time = (bus: TripBus) => Date.parse(busDeparture(bus, now));
   const upcoming = buses
-    .filter((bus) => bus.state === "CANCELLED" || time(bus) >= now)
+    .filter((bus) => bus.state === "CANCELLED" || time(bus) + 60_000 > now)
     .sort((a, b) => time(a) - time(b));
   const next = upcoming.find((bus) => bus.state !== "CANCELLED");
   const split = next ? upcoming.indexOf(next) + 1 : upcoming.length;
