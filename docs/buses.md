@@ -133,7 +133,7 @@ busStops(search: String, limit: Int = 50)
 busRealtimeStatus
 busStopBoard(stopId: String!, limit: Int = 30)
 busTrip(fromStopId: String!, toStopId: String!, after: String, limit: Int = 6)
-busTripStops(tripId: String!, serviceDate: String!)
+busTripStops(tripId: String!, serviceDate: String!, to: String)
 busRouteDelays(hours: Int = 24, limit: Int = 30)
 busVehicles(routeId: String, limit: Int = 2000)
 busLiveRouteShapes(limit: Int = 100)

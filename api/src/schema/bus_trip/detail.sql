@@ -25,7 +25,8 @@ JOIN LATERAL (
     SELECT jsonb_agg(jsonb_build_object(
         'sequence', s.stop_sequence, 'stop_id', s.stop_id,
         'name', COALESCE(NULLIF(BTRIM(b.stop_name), ''), s.stop_id),
-        'seconds', COALESCE(s.departure_seconds, s.arrival_seconds)
+        'arrival', COALESCE(s.arrival_seconds, s.departure_seconds),
+        'departure', COALESCE(s.departure_seconds, s.arrival_seconds)
     ) ORDER BY s.stop_sequence) AS entries, MAX(s.stop_sequence) AS alighting
     FROM bus_stop_times s
     CROSS JOIN LATERAL (

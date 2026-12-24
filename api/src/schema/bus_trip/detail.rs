@@ -45,16 +45,28 @@ struct Stop {
     sequence: i32,
     stop_id: String,
     name: String,
-    seconds: i64,
+    arrival: i64,
+    departure: i64,
 }
 
-fn stop_list(base: DateTime<Utc>, stops: Vec<Stop>, updates: &[Update]) -> Vec<BusTripStop> {
+fn stop_list(
+    base: DateTime<Utc>,
+    stops: Vec<Stop>,
+    updates: &[Update],
+    to: Option<&str>,
+) -> Vec<BusTripStop> {
     let mut previous = None;
     stops
         .into_iter()
         .map(|stop| {
-            let scheduled = base + Duration::seconds(stop.seconds);
-            let prediction = call(scheduled, estimate(updates, stop.sequence));
+            let boarding = to != Some(stop.stop_id.as_str());
+            let seconds = if boarding {
+                stop.departure
+            } else {
+                stop.arrival
+            };
+            let scheduled = base + Duration::seconds(seconds);
+            let prediction = call(scheduled, estimate(updates, stop.sequence, boarding));
             let skipped = prediction.is_none();
             let time = prediction.unwrap_or(Call {
                 expected: None,
@@ -86,6 +98,7 @@ pub(super) async fn load(
     ctx: &Context<'_>,
     trip_id: String,
     day: NaiveDate,
+    to: Option<&str>,
 ) -> Result<Option<BusTripStops>> {
     let pool = ctx.data::<PgPool>()?;
     let Some(version) = sqlx::query_scalar::<_, i64>(
@@ -96,7 +109,7 @@ pub(super) async fn load(
     else {
         return Ok(None);
     };
-    let Some(run) = sqlx::query_as::<_, Detail>(concat!(
+    let run = sqlx::query_as::<_, Detail>(concat!(
         "WITH calls AS (SELECT $2::text AS trip_id), ",
         include_str!("live.sql"),
         include_str!("detail.sql"),
@@ -106,12 +119,12 @@ pub(super) async fn load(
     .bind(&trip_id)
     .bind(day)
     .persistent(false)
-    .fetch_optional(pool)
-    .await?
-    else {
+    .fetch_optional(pool);
+    let (run, operators) = tokio::join!(run, live_operators(ctx));
+    let Some(run) = run? else {
         return Ok(None);
     };
-    let operators = live_operators(ctx).await?;
+    let operators = operators?;
     Ok(Some(BusTripStops {
         trip_id,
         service_date: day.to_string(),
@@ -125,7 +138,7 @@ pub(super) async fn load(
         state: bus_state(run.cancelled, run.last_seen_at),
         last_seen_at: run.last_seen_at.map(instant),
         live_stale: live_stale(run.live_updated_at, Utc::now()),
-        stops: stop_list(run.base, run.stops.0, &run.updates),
+        stops: stop_list(run.base, run.stops.0, &run.updates, to),
     }))
 }
 
@@ -135,20 +148,23 @@ mod tests {
 
     #[test]
     fn only_reports_change_the_delay_and_skipped_stops_stay_visible() {
-        let stops = (1..=5)
-            .map(|sequence| Stop {
-                sequence,
-                seconds: i64::from(sequence) * 60,
-                name: sequence.to_string(),
-                stop_id: sequence.to_string(),
-            })
-            .collect();
+        let stops = || {
+            (1..=5)
+                .map(|sequence| Stop {
+                    sequence,
+                    arrival: i64::from(sequence) * 60,
+                    departure: i64::from(sequence) * 60 + 30,
+                    name: sequence.to_string(),
+                    stop_id: sequence.to_string(),
+                })
+                .collect()
+        };
         let updates = [
             Update {
                 sequence: 5,
                 relationship: None,
                 arrival: Some(60),
-                departure: None,
+                departure: Some(360),
             },
             Update {
                 sequence: 4,
@@ -169,7 +185,14 @@ mod tests {
                 departure: Some(180),
             },
         ];
-        let list = stop_list(DateTime::UNIX_EPOCH, stops, &updates);
+        let through = stop_list(DateTime::UNIX_EPOCH, stops(), &updates, None);
+        assert_eq!(through[4].scheduled, "1970-01-01T00:05:30Z");
+        assert_eq!(through[4].change_minutes, Some(3));
+
+        let list = stop_list(DateTime::UNIX_EPOCH, stops(), &updates, Some("5"));
+        assert_eq!(list[0].delay_minutes, Some(3));
+        assert_eq!(list[4].scheduled, "1970-01-01T00:05:00Z");
+        assert_eq!(list[4].expected.as_deref(), Some("1970-01-01T00:06:00Z"));
         assert!(list[1].skipped);
         assert_eq!(list[1].expected, None);
         assert_eq!(list[2].source, BusTimeSource::CarriedForward);

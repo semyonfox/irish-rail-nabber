@@ -115,7 +115,7 @@ enum Estimate {
 
 const EARLIEST_CREDIBLE_DELAY: i64 = -3600;
 
-fn estimate(updates_desc: &[Update], sequence: i32) -> Estimate {
+fn estimate(updates_desc: &[Update], sequence: i32, boarding: bool) -> Estimate {
     for update in updates_desc.iter().filter(|u| u.sequence <= sequence) {
         let here = update.sequence == sequence;
         match update.relationship.as_deref() {
@@ -126,7 +126,11 @@ fn estimate(updates_desc: &[Update], sequence: i32) -> Estimate {
         }
         let credible = |delay: Option<i64>| delay.filter(|s| *s >= EARLIEST_CREDIBLE_DELAY);
         let (arrival, departure) = (credible(update.arrival), credible(update.departure));
-        let delay = departure.or(arrival);
+        let delay = if here && !boarding {
+            arrival.or(departure)
+        } else {
+            departure.or(arrival)
+        };
         return match delay {
             Some(seconds) if here => Estimate::Reported(seconds),
             Some(seconds) => Estimate::Carried(seconds),
@@ -197,8 +201,8 @@ impl Run {
         } else {
             &self.updates[..]
         };
-        let departure = call(self.departure, estimate(updates, self.boarding))?;
-        let arrival = call(self.arrival, estimate(updates, self.alighting))?;
+        let departure = call(self.departure, estimate(updates, self.boarding, true))?;
+        let arrival = call(self.arrival, estimate(updates, self.alighting, false))?;
         if self.departure < after && departure.expected.is_none_or(|at| at < after) {
             return None;
         }
@@ -237,13 +241,15 @@ impl BusTripQuery {
         ctx: &Context<'_>,
         trip_id: String,
         service_date: String,
+        to: Option<String>,
     ) -> Result<Option<BusTripStops>> {
         let trip = validate_identifier(trip_id, "tripId")?;
         let day = NaiveDate::parse_from_str(&service_date, "%Y-%m-%d")
             .ok()
             .filter(|d| d.to_string() == service_date)
             .ok_or_else(|| Error::new("serviceDate must be YYYY-MM-DD"))?;
-        detail::load(ctx, trip, day).await
+        let to = to.map(|id| validate_identifier(id, "to")).transpose()?;
+        detail::load(ctx, trip, day, to.as_deref()).await
     }
 
     #[graphql(complexity = "100 + child_complexity * 12")]
@@ -349,20 +355,21 @@ mod tests {
             update(4, "SKIPPED", None, None),
             update(2, "SCHEDULED", Some(-60), Some(150)),
         ];
-        assert_eq!(estimate(&updates, 1), Estimate::Unknown);
-        assert_eq!(estimate(&updates, 2), Estimate::Reported(150));
-        assert_eq!(estimate(&updates, 4), Estimate::Skipped);
-        assert_eq!(estimate(&updates, 6), Estimate::Carried(150));
-        assert_eq!(estimate(&updates, 7), Estimate::Unknown);
-        assert_eq!(estimate(&updates, 9), Estimate::Unknown);
-        assert_eq!(estimate(&updates, 11), Estimate::Carried(0));
+        assert_eq!(estimate(&updates, 1, true), Estimate::Unknown);
+        assert_eq!(estimate(&updates, 2, false), Estimate::Reported(-60));
+        assert_eq!(estimate(&updates, 2, true), Estimate::Reported(150));
+        assert_eq!(estimate(&updates, 4, true), Estimate::Skipped);
+        assert_eq!(estimate(&updates, 6, false), Estimate::Carried(150));
+        assert_eq!(estimate(&updates, 7, false), Estimate::Unknown);
+        assert_eq!(estimate(&updates, 9, true), Estimate::Unknown);
+        assert_eq!(estimate(&updates, 11, false), Estimate::Carried(0));
 
         let impossible = [
             update(5, "SCHEDULED", Some(-9400), Some(-9400)),
             update(2, "SCHEDULED", None, Some(60)),
         ];
-        assert_eq!(estimate(&impossible, 5), Estimate::Unknown);
-        assert_eq!(estimate(&impossible, 6), Estimate::Unknown);
+        assert_eq!(estimate(&impossible, 5, false), Estimate::Unknown);
+        assert_eq!(estimate(&impossible, 6, false), Estimate::Unknown);
     }
 
     #[test]

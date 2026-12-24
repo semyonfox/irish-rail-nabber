@@ -327,10 +327,12 @@ are null. Sources are `REPORTED`, `CARRIED_FORWARD` or `NONE`. `operatorHasLive`
 means a route for that operator had delay samples in the last seven days,
 cached for six hours. Silence does not confirm a cancellation.
 
-`busTripStops(tripId: String!, serviceDate: String!)` takes the service date
-from the bus row and returns null for an unknown run. Timed stops appear in
-sequence, including skips. Both queries prefer a reported departure delay,
-then arrival. `changeMinutes` compares the displayed delay with the previous
+`busTripStops(tripId: String!, serviceDate: String!, to: String)` takes the
+service date from the bus row and returns null for an unknown run. Timed
+stops appear in sequence, including skips. Pass the destination stop ID as
+`to` to match `busTrip`. Each call there prefers the scheduled arrival and
+arrival delay. Other calls prefer departure, as do all calls when `to` is
+omitted. `changeMinutes` compares the displayed delay with the previous
 `REPORTED` stop and is null on the first report and all other sources.
 These are NTA predictions, not observed arrivals.
 
