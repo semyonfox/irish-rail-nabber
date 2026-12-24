@@ -30,11 +30,12 @@ const MAX_GRAPHQL_BODY_BYTES: usize = 128 * 1024;
 async fn graphql_handler(
     State(state): State<AppState>,
     Extension(auth_user): Extension<Option<AuthUser>>,
+    Extension(ip): Extension<rate_limit::AlertIp>,
     req: GraphQLRequest,
 ) -> GraphQLResponse {
     state
         .schema
-        .execute(req.into_inner().data(auth_user))
+        .execute(req.into_inner().data(auth_user).data(ip))
         .await
         .into()
 }
