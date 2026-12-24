@@ -217,6 +217,8 @@ test("stale live times hide both the range and the similar-run verdict", () => {
 
 const bus: TripBus = {
   tripId: "404-1",
+  operatorName: "Bus Éireann",
+  operatorHasLive: true,
   serviceDate: "2026-07-14",
   routeShortName: "404",
   headsign: "Newcastle",
@@ -264,4 +266,22 @@ test("uses scheduled bus times beyond 45 minutes but always shows cancellations"
   const board = tripBoard([bus, cancelled], now);
   expect(board.cancellations).toEqual([cancelled]);
   expect(board.next).toBe(bus);
+});
+
+test("an unreported timetable bus stays neutral even beyond the live window", () => {
+  const scheduled: TripBus = {
+    ...bus,
+    state: "SCHEDULED",
+    lastSeenAt: null,
+    expectedDeparture: null,
+    expectedArrival: null,
+    departureDelayMinutes: null,
+    departureSource: "NONE",
+    arrivalSource: "NONE",
+  };
+  const time = Date.parse(scheduled.scheduledDeparture);
+  expect(busStatus(scheduled, time, false)).toEqual({ label: "Timetable only", tone: "neutral" });
+  expect(busStatus({ ...scheduled, operatorHasLive: false }, time - 3_600_000, true)?.label).toBe(
+    "Timetable only",
+  );
 });

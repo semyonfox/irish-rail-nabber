@@ -2,11 +2,12 @@ import type { TripBus } from "../graphql/trip";
 import { delayLabel, delayTone } from "./format";
 
 export function scheduledOnly(bus: TripBus, now: number) {
-  return bus.state === "CANCELLED" || Date.parse(bus.scheduledDeparture) - now > 45 * 60_000;
+  return bus.state !== "LIVE" || Date.parse(bus.scheduledDeparture) - now > 45 * 60_000;
 }
 
 export function busStatus(bus: TripBus, now: number, stale: boolean) {
   if (bus.state === "CANCELLED") return { label: "Cancelled", tone: "bad" };
+  if (bus.state === "SCHEDULED") return { label: "Timetable only", tone: "neutral" };
   if (scheduledOnly(bus, now)) return null;
   const delay = bus.departureDelayMinutes;
   if (

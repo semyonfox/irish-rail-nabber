@@ -201,7 +201,12 @@ function Bus({
         )}
       </div>
       <TripTimes service={bus} now={now} leaves={leaves} />
-      {headline && !scheduled && (
+      {bus.state === "SCHEDULED" && !bus.operatorHasLive && (
+        <p className="text-muted">
+          {bus.operatorName?.trim() || "This operator"} doesn’t share live times
+        </p>
+      )}
+      {headline && !scheduled && bus.lastSeenAt && (
         <p className="text-muted">Last report {reportAge(bus.lastSeenAt, now)}</p>
       )}
     </article>
@@ -279,7 +284,9 @@ export default function TripBoard({
         <Card>
           <Empty>
             {bus
-              ? "No live buses found on this trip right now"
+              ? trip.hasTimetable
+                ? "No direct buses found"
+                : "No live buses found on this trip right now"
               : unavailable
                 ? "No upcoming trains with live reports."
                 : !trip.trains.length
@@ -295,7 +302,9 @@ export default function TripBoard({
           </div>
         </Card>
       )}
-      {bus && <p className="text-sm text-muted">Only buses the NTA is reporting are shown.</p>}
+      {bus && !trip.hasTimetable && (
+        <p className="text-sm text-muted">Only buses the NTA is reporting are shown.</p>
+      )}
       {!bus && recent.length > 0 && (
         <Card title="Earlier trains">
           <div className="divide-y divide-line">

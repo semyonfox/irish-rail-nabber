@@ -91,10 +91,13 @@ export const BUS_TRIP = gql`
       }
       liveUpdatedAt
       liveStale
+      hasTimetable
       buses {
         tripId
         serviceDate
         routeShortName
+        operatorName
+        operatorHasLive
         headsign
         destination
         state
@@ -120,7 +123,9 @@ export interface TripBus {
   routeShortName: string | null;
   headsign: string | null;
   destination: string | null;
-  state: "LIVE" | "CANCELLED";
+  operatorName: string | null;
+  operatorHasLive: boolean;
+  state: "LIVE" | "CANCELLED" | "SCHEDULED";
   scheduledDeparture: string;
   expectedDeparture: string | null;
   departureDelayMinutes: number | null;
@@ -128,7 +133,7 @@ export interface TripBus {
   scheduledArrival: string;
   expectedArrival: string | null;
   arrivalSource: BusTimeSource;
-  lastSeenAt: string;
+  lastSeenAt: string | null;
   tracked: boolean;
 }
 
@@ -137,5 +142,6 @@ export interface BusTrip {
   to: { code: string; name: string };
   liveUpdatedAt: string | null;
   liveStale: boolean;
+  hasTimetable: boolean;
   buses: TripBus[];
 }
