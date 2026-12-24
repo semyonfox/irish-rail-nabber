@@ -4,6 +4,14 @@ The rail side of the project is fed by the Irish Rail Realtime API at `http://ap
 
 For how the daemon polls it, see [scraper.md](scraper.md). For where the data ends up, see [scraper.md#schema](scraper.md#schema).
 
+## Public rail timetable
+
+The National Transport Authority publishes the [Irish Rail GTFS timetable](https://www.transportforireland.ie/transitData/Data/GTFS_Irish_Rail.zip)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). We match stops to Irish Rail
+stations by coordinates and expand the service calendar to dated calls. The public departure
+can be a few minutes earlier than Irish Rail's working time. The NTA TripUpdates feed also
+supplies cancellations for these trips.
+
 ## Upstream pipeline
 
 ```

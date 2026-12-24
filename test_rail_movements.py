@@ -1,10 +1,12 @@
 """Regression coverage for the movement fix recovered from legacy master."""
 import unittest
 from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime, time
 from unittest.mock import AsyncMock
 
 from daemon import TYPE_MAP_REFRESH_INTERVAL, TYPE_MAP_RETRY_SECONDS, IrishRailDaemon
 from rail.notices import classify_service_alert, parse_service_alert
+from rail.timetable import WEEKDAYS, elapsed, service_days, service_start
 
 
 def movement(location, order, arrival="12:00", date="14 Sep 2026"):
@@ -43,6 +45,30 @@ class RecordingPool:
             raise RuntimeError("commit failed")
         self.rows.extend(self.pending)
         self.pending = []
+
+
+class TimetableTests(unittest.TestCase):
+    def test_calendar_exceptions_override_weekdays_and_date_bounds(self):
+        calendar = [{
+            **dict.fromkeys(WEEKDAYS, "0"), "thursday": "1", "friday": "1",
+            "service_id": "a", "start_date": "20261224", "end_date": "20261225",
+        }]
+        exceptions = [
+            {"service_id": "a", "date": "20261225", "exception_type": "2"},
+            {"service_id": "a", "date": "20261226", "exception_type": "1"},
+            {"service_id": "b", "date": "20261227", "exception_type": "1"},
+        ]
+        days = service_days(calendar, exceptions, date(2026, 12, 24), date(2026, 12, 31))
+        self.assertEqual(days, {
+            "a": {date(2026, 12, 24), date(2026, 12, 26)}, "b": {date(2026, 12, 27)}
+        })
+
+    def test_elapsed_time_uses_the_noon_offset_across_clock_changes(self):
+        spring = service_start(date(2026, 3, 29))
+        autumn = service_start(date(2026, 10, 25))
+        self.assertEqual(spring, datetime(2026, 3, 28, 23, tzinfo=UTC))
+        self.assertEqual(autumn, datetime(2026, 10, 25, tzinfo=UTC))
+        self.assertEqual(spring + elapsed("25:19:00"), datetime(2026, 3, 30, 0, 19, tzinfo=UTC))
 
 
 class MovementDedupTests(unittest.IsolatedAsyncioTestCase):

@@ -54,6 +54,7 @@ from rail.rows import (
     station_row,
 )
 from rail.stations import load_canonical_station_coords
+from rail.timetable import RailTimetable
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
@@ -901,6 +902,11 @@ class IrishRailDaemon:
                 asyncio.create_task(
                     self.schedule_task(
                         "rail-segments", partial(rollup_rail_segments, self.pool), 3600
+                    )
+                ),
+                asyncio.create_task(
+                    self.schedule_task(
+                        "rail-timetable", RailTimetable(self.pool, self.session).refresh, 21600
                     )
                 ),
             ]
