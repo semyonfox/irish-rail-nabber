@@ -41,17 +41,21 @@ api/src/
     ├── types.rs     scalar mappings
     ├── station.rs   station resolvers
     ├── train.rs     train + movement resolvers
+    ├── rail_trip.rs direct trains, live reports and usual arrivals
     ├── bus.rs       bus stop boards + route delay resolvers
     └── analytics.rs gated analytics resolvers
 ```
 
 ## GraphQL schema
 
-The root `Query` is a `MergedObject` over four concerns:
+The root `Query` is a `MergedObject`:
 
 ```rust
 #[derive(MergedObject, Default)]
-pub struct Query(StationQuery, TrainQuery, AnalyticsQuery, BusQuery);
+pub struct Query(
+    StationQuery, TrainQuery, RailTripQuery, AnalyticsQuery, BusQuery,
+    BusHistoryQuery, BusLiveQuery, BusPublishedQuery, InsightsQuery,
+);
 ```
 
 Examples:
@@ -198,6 +202,7 @@ bypass the service's query-cost limits:
 | Field | Inclusive range |
 |---|---|
 | `stationBoard.limit` | 1–200 |
+| `railTrip.limit` | 1–12 |
 | `trainHistory.hours` | 1–168 |
 | `hourlyDelays.hours` | 1–168 |
 | `stationDelayStats.hours` | 1–168 |
@@ -249,6 +254,53 @@ Raw IP addresses are hashed before usage storage and are not logged here.
 GET `/graphql` serves only the playground HTML, so it remains unmetered.
 GraphQL queries execute via POST and count towards the quota. OPTIONS remains
 unmetered for CORS preflight.
+
+## My trip
+
+```graphql
+query MyTrip($from: String!, $to: String!, $after: String, $limit: Int = 6) {
+  railTrip(from: $from, to: $to, after: $after, limit: $limit) {
+    from { code name }
+    to { code name }
+    hasTimetable
+    timetableUpdatedAt
+    liveUpdatedAt
+    liveStale
+    trains {
+      trainCode trainDate origin destination state
+      scheduledDeparture expectedDeparture departureDelayMinutes
+      scheduledArrival expectedArrival arrivalDelayMinutes
+      lastLocation lastSeenAt
+      usual { runs since dayKind within5 late6to10 over10 medianDelayMinutes }
+    }
+  }
+}
+```
+
+This public query lists direct trains in scheduled departure order, including later
+service dates. `after` takes an RFC 3339 instant and defaults to ten minutes ago.
+A delayed departure can still qualify on its live time. Unknown codes and two codes
+for the same station give an error. Valid stations with no direct trains return an
+empty list. Results are cached for eight seconds.
+
+Instants are UTC. Display them in Europe/Dublin. `trainDate` is the service date,
+which can differ from the date after midnight. The public timetable sets the
+scheduled times. Each end uses its latest Irish Rail report, with an actual time
+taking precedence over an estimate. Without a live time the expected time and delay
+are null. Positive minutes mean late. States are `SCHEDULED`, `LIVE`, `DEPARTED`,
+`ARRIVED` and `CANCELLED`. An NTA cancellation takes precedence.
+
+If no timetable covers today, `hasTimetable` is false and only live trains with
+both calls are available. `liveUpdatedAt` is the most recent successful board or
+movement poll. `liveStale` is true if either source is stale or missing. Times stay
+visible during an outage.
+
+`usual` counts the last 20 valid arrivals of that train code at the destination
+over the preceding 60 days. The scheduled arrival must be within 15 minutes and
+the service dates must match by `WEEKDAY`, `SATURDAY` or `SUNDAY`. Fewer than five
+runs gives null. Historical delays use Irish Rail's working schedule. Early arrivals
+count in `within5`, and the other buckets count delays over five through ten minutes
+and over ten minutes respectively.
 
 ## Which trains a board shows
 
