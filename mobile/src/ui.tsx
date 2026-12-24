@@ -21,6 +21,7 @@ import {
 import { useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { delayStatus, type DelayStatus } from "./delay";
 import { Icon } from "./icons";
 import { fonts, usePalette } from "./theme";
 
@@ -543,36 +544,21 @@ export function Delay({
   scheduled?: boolean;
   gone?: "Departed" | "Arrived";
 }) {
-  const label = cancelled
-    ? "Cancelled"
+  const { label, tone }: DelayStatus = cancelled
+    ? { label: "Cancelled", tone: "bad" }
     : gone
-      ? gone
+      ? { label: gone, tone: "secondary" }
       : minutes == null
-        ? scheduled
-          ? "No live delay"
-          : "No estimate"
-        : minutes > 0
-          ? `+${minutes} min`
-          : minutes < 0
-            ? `${Math.abs(minutes)} min early`
-            : "On time";
+        ? {
+            label: scheduled ? "No live delay" : "No estimate",
+            tone: "secondary",
+          }
+        : delayStatus(minutes);
 
   return (
     <Figures
       variant="small"
-      tone={
-        cancelled
-          ? "bad"
-          : gone
-            ? "secondary"
-            : (minutes ?? 0) >= 15
-              ? "bad"
-              : (minutes ?? 0) > 0
-                ? "warn"
-                : minutes === 0
-                  ? "ok"
-                  : "secondary"
-      }
+      tone={tone}
       style={{ textAlign: "right", maxWidth: "30%" }}
     >
       {label}

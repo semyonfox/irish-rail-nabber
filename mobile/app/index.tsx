@@ -233,20 +233,27 @@ export default function MyTrip() {
   }
 
   return (
-    <TripBoard key={key} trip={active}>
-      <View style={{ gap: 12 }}>
-        <Direction
-          trip={active}
-          saving={saving}
-          onSwap={() => select(reverse(active))}
-        />
-        <Copy variant="small" tone={entry ? "brand" : "secondary"}>
-          {entry
-            ? reversed
-              ? "Return direction"
-              : "Saved direction"
-            : "Save this trip to see the return journey from 13:00."}
-        </Copy>
+    <TripBoard
+      key={key}
+      trip={active}
+      direction={
+        <View style={{ gap: 4 }}>
+          <Direction
+            trip={active}
+            saving={saving}
+            onSwap={() => select(reverse(active))}
+          />
+          <Copy variant="small" tone={entry ? "brand" : "secondary"}>
+            {entry
+              ? reversed
+                ? "Return direction"
+                : "Saved direction"
+              : "Save this trip to see the return journey from 13:00."}
+          </Copy>
+        </View>
+      }
+    >
+      <View style={{ gap: 8 }}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           <Button
             label="Change trip"

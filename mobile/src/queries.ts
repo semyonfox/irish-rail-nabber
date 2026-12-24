@@ -52,6 +52,7 @@ export const RAIL_TRIP = `
         origin
         destination
         state
+        tracked
         scheduledDeparture
         expectedDeparture
         departureDelayMinutes

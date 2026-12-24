@@ -67,6 +67,7 @@ const tripTrain = z.object({
   origin: text,
   destination: text,
   state: z.enum(["SCHEDULED", "LIVE", "DEPARTED", "ARRIVED", "CANCELLED"]),
+  tracked: z.boolean(),
   scheduledDeparture: instant,
   expectedDeparture: instant.nullable(),
   departureDelayMinutes: z.int().nullable(),

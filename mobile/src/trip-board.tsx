@@ -54,6 +54,7 @@ function TrainRow({
   now,
   stale,
   headline,
+  later,
   first,
   onPress,
 }: {
@@ -61,6 +62,7 @@ function TrainRow({
   now: number;
   stale: boolean;
   headline: boolean;
+  later: boolean;
   first: boolean;
   onPress: () => void;
 }) {
@@ -70,12 +72,11 @@ function TrainRow({
   const time = dublinTime.format(Date.parse(leaving));
   const scheduled = train.scheduledDeparture;
   const cancelled = train.state === "CANCELLED";
+  const arrivalTime = train.expectedArrival ?? train.scheduledArrival;
   const arrival =
     cancelled || train.state === "ARRIVED"
       ? null
-      : train.expectedArrival
-        ? `Expected arrival ${tripTime(train.expectedArrival, now)}`
-        : `Scheduled arrival ${tripTime(train.scheduledArrival, now)}`;
+      : `${train.expectedArrival ? "Expected" : "Scheduled"} arrival ${tripTime(arrivalTime, now, day)}`;
   const details = [
     `Train ${train.trainCode}`,
     Date.parse(scheduled) !== Date.parse(leaving) &&
@@ -88,7 +89,7 @@ function TrainRow({
         .filter(Boolean)
         .join(" · ")
     : null;
-  const record = usualRecord(train.usual);
+  const record = usualRecord(train.usual, later);
   const accessible = [
     day,
     `Departure ${time}`,
@@ -149,9 +150,11 @@ function TrainRow({
             </Copy>
           ) : null}
         </View>
-        <Copy variant="small" tone={train.usual ? "brand" : "secondary"}>
-          {record}
-        </Copy>
+        {record ? (
+          <Copy variant="small" tone="secondary">
+            {record}
+          </Copy>
+        ) : null}
       </View>
     </Row>
   );
@@ -159,9 +162,11 @@ function TrainRow({
 
 export function TripBoard({
   trip,
+  direction,
   children,
 }: {
   trip: Trip;
+  direction: ReactNode;
   children: ReactNode;
 }) {
   const [selected, setSelected] = useState<TripTrain>();
@@ -183,6 +188,10 @@ export function TripBoard({
     now,
   );
 
+  const finished = data?.hasTimetable && noMoreToday;
+  const cancelled = !next || headline.length > 1;
+  const title = finished ? "No more trains today" : "Next train";
+
   function group(title: string, trains: TripTrain[]) {
     if (!trains.length) return null;
     return (
@@ -196,6 +205,7 @@ export function TripBoard({
               key={`${train.trainCode}:${train.trainDate}`}
               train={train}
               headline={train === next}
+              later={trains === later}
               stale={!!board.error || !!data?.liveStale}
               now={now}
               first={index === 0}
@@ -213,7 +223,7 @@ export function TripBoard({
       refresh={board.refresh}
       refreshing={board.refreshing}
     >
-      {children}
+      {direction}
       {board.error ? (
         <Notice
           title={
@@ -227,7 +237,7 @@ export function TripBoard({
       ) : null}
       {board.kind === "loading" ? <Skeleton label="Loading trains" /> : null}
       {data?.liveStale ? (
-        <Notice title="Live times may be out of date" retry={board.refresh}>
+        <Notice title="Live times may be out of date">
           {data.liveUpdatedAt
             ? `Last update: ${tripTime(data.liveUpdatedAt, now)}.`
             : "No live update received yet."}
@@ -245,17 +255,16 @@ export function TripBoard({
           No direct services found between these stations.
         </Notice>
       ) : null}
-      {data?.hasTimetable && noMoreToday ? (
-        <Copy variant="label">No more trains today</Copy>
-      ) : null}
+      {finished && cancelled ? <Copy variant="label">{title}</Copy> : null}
       {group(
         !next
           ? "Cancelled trains"
-          : headline.length > 1
+          : cancelled
             ? "Cancelled service and next train"
-            : "Next train",
+            : title,
         headline,
       )}
+      {children}
       {group("Later trains", later)}
       {group("Earlier trains", earlier)}
       <Copy variant="small" tone="secondary">
