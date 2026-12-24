@@ -13,7 +13,7 @@ import re
 import signal
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import datetime, time as day_time
 from functools import partial
 from typing import Dict, List, Optional
 
@@ -70,6 +70,8 @@ TRAIN_TYPE_LABELS = {"D": "DART", "M": "Mainline", "S": "Suburban"}
 STATION_FETCH_CONCURRENCY = 30
 
 HASH_CLEANUP_INTERVAL = 3600
+MOVEMENT_FOLLOWUP_SECONDS = 12 * 60 * 60
+MOVEMENT_FOLLOWUP_INTERVAL = 30 * 60
 
 # fetch_history only backs the latest-status checks and the 14-day analysis
 # report. it grew by about 50k rows a day with no limit
@@ -92,6 +94,10 @@ class IrishRailDaemon:
         self.prev_trains_hash: Optional[str] = None
         self.prev_boards_hashes: Dict[str, str] = {}
         self.prev_movement_hashes: Dict[tuple[str, str, str, int], str] = {}
+        # None means live, otherwise the time it left the list
+        self.movement_trains: Dict[tuple[str, str], Optional[float]] = {}
+        self._movement_finals_captured = 0
+        self._movement_pass_at = time.monotonic()
         self.prev_train_at_station_hashes: Dict[str, str] = {}
 
         self.prev_hacon_hash: Optional[str] = None
@@ -124,6 +130,10 @@ class IrishRailDaemon:
             self.db_url, min_size=2, max_size=20, timeout=30
         )
         await self.pool.open()
+        try:
+            await self.seed_movement_followups()
+        except Exception as e:
+            logger.error(f"movement follow-ups not restored, collecting anyway: {e}")
         self.session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=20, connect=10)
         )
@@ -597,63 +607,113 @@ class IrishRailDaemon:
         self.prev_train_at_station_hashes.update(pending_hashes)
         return count
 
+    async def seed_movement_followups(self):
+        """restore unfinished recent journeys and their stop hashes after a restart"""
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                """WITH latest AS (
+                       SELECT DISTINCT ON (train_code, train_date, location_code, location_order) *
+                       FROM train_movements
+                       WHERE fetched_at >= (NOW() AT TIME ZONE 'UTC') - %s * INTERVAL '1 second'
+                       ORDER BY train_code, train_date, location_code, location_order,
+                                fetched_at DESC, id DESC
+                   ), unfinished AS (
+                       SELECT train_code, train_date FROM latest
+                       WHERE location_type = 'D' AND actual_arrival IS NULL
+                   )
+                   SELECT m.train_code, to_char(m.train_date, 'DD Mon YYYY'),
+                          m.location_code, m.location_full_name, m.location_order,
+                          m.location_type, m.train_origin, m.train_destination,
+                          m.scheduled_arrival, m.scheduled_departure,
+                          m.expected_arrival, m.expected_departure,
+                          m.actual_arrival, m.actual_departure,
+                          m.auto_arrival, m.auto_departure, m.stop_type,
+                          EXTRACT(EPOCH FROM ((NOW() AT TIME ZONE 'UTC') - m.fetched_at))
+                   FROM latest m JOIN unfinished u USING (train_code, train_date)""",
+                (MOVEMENT_FOLLOWUP_SECONDS,),
+            )
+            rows = await cursor.fetchall()
+        now = time.monotonic()
+        for *values, age in rows:
+            key = (values[0].strip(), values[1].strip())
+            values[0], values[1] = key
+            left_at = now - float(age)
+            self.movement_trains[key] = max(
+                self.movement_trains.get(key, left_at), left_at
+            )
+            self.prev_movement_hashes[(*key, values[2], values[4])] = stable_hash(*values)
+        logger.info("seeded %s movement follow-ups", len(self.movement_trains))
+
     async def fetch_all_train_movements(self):
-        """fetch the full journey of every live train, one after another"""
+        """fetch live journeys, then follow unfinished ones after they leave"""
         start = datetime.now()
-
-        xml = await self.fetch_api("getCurrentTrainsXML")
-        if not xml:
-            await self.record_fetch("getTrainMovementsXML", 0, "failed", "no trains")
-            return
-
+        now = time.monotonic()
+        live = set()
+        live_error = None
         try:
-            root = parse_xml(xml)
-            total = 0
-            skipped = 0
-            attempted = 0
-            failed = 0
+            xml = await self.fetch_api("getCurrentTrainsXML")
+            if not xml:
+                raise ValueError("no trains")
+            for train in parse_xml(xml):
+                code = extract_text(train, "TrainCode").strip()
+                date = extract_text(train, "TrainDate").strip()
+                if code and date:
+                    live.add((code, date))
+        except Exception as error:
+            live_error = str(error)
 
-            for train in root:
-                if self._shutdown.is_set():
-                    break
-
-                try:
-                    code = extract_text(train, "TrainCode")
-                    date = extract_text(train, "TrainDate")
-                    if code and date:
-                        attempted += 1
-                        count = await self._fetch_train_movements(code, date)
-                        if count == -1:
-                            skipped += 1
-                        elif count > 0:
-                            total += count
-                        else:
-                            failed += 1
-                except Exception as e:
+        for key in live:
+            self.movement_trains[key] = None
+        for key, left_at in list(self.movement_trains.items()):
+            if key not in live and left_at is None:
+                self.movement_trains[key] = now
+            elif left_at is not None and now - left_at >= MOVEMENT_FOLLOWUP_SECONDS:
+                del self.movement_trains[key]
+        previous_pass, self._movement_pass_at = self._movement_pass_at, now
+        waiting = {key: left_at for key, left_at in self.movement_trains.items() if left_at is not None}
+        followed = [
+            key for key, left_at in waiting.items()
+            if left_at == now
+            or (now - left_at) // MOVEMENT_FOLLOWUP_INTERVAL
+            > (previous_pass - left_at) // MOVEMENT_FOLLOWUP_INTERVAL
+        ]
+        total = skipped = attempted = failed = 0
+        finals_before = self._movement_finals_captured
+        for code, date in [*live, *followed]:
+            if self._shutdown.is_set():
+                break
+            is_live = (code, date) in live
+            attempted += is_live
+            try:
+                count = await self._fetch_train_movements(code, date)
+                if count == -1:
+                    skipped += 1
+                elif count > 0:
+                    total += count
+                elif is_live:
                     failed += 1
-                    logger.debug(f"movement fetch error: {e}")
+            except Exception as error:
+                failed += is_live
+                logger.debug(f"movement fetch error: {error}")
 
-            duration = elapsed_ms(start)
-            await self.record_fetch(
-                "getTrainMovementsXML",
-                total,
-                "failed" if attempted and failed == attempted else "success",
-                f"{failed}/{attempted} trains failed" if failed else None,
-                duration_ms=duration,
-            )
-            logger.info(
-                f"train movements: {total} stops inserted, {skipped} trains unchanged"
-            )
-
-        except Exception as e:
-            logger.error(f"all movements fetch failed: {e}")
-            await self.record_fetch("getTrainMovementsXML", 0, "failed", str(e))
+        await self.record_fetch(
+            "getTrainMovementsXML", total,
+            "failed" if live_error or (attempted and failed == attempted) else "success",
+            live_error or (f"{failed}/{attempted} trains failed" if failed else None),
+            duration_ms=elapsed_ms(start),
+        )
+        logger.info(
+            "train movements: %s stops inserted, %s trains unchanged, "
+            "%s of %s finished trains checked, %s finals captured",
+            total, skipped, len(followed), len(waiting), self._movement_finals_captured - finals_before,
+        )
 
     async def _fetch_train_movements(self, train_code: str, train_date: str) -> int:
         """store the changed stops of one journey.
 
         returns the number stored, -1 when nothing changed and 0 on failure.
-        hashes are kept only after the commit, so a failed write is retried
+        hashes normalise times to match restored database rows and are kept
+        only after the commit, so a failed write is retried
         """
         xml = await self.fetch_api(
             "getTrainMovementsXML", {"TrainId": train_code, "TrainDate": train_date}
@@ -667,6 +727,7 @@ class IrishRailDaemon:
 
             pending_hashes: Dict[tuple[str, str, str, int], str] = {}
             count = 0
+            final_arrived = False
             async with self.pool.connection() as conn:
                 for movement in root:
                     try:
@@ -678,10 +739,14 @@ class IrishRailDaemon:
                     if values is None:
                         continue
 
-                    # LocationOrder distinguishes repeated visits to the same station.
+                    final_arrived |= values[5] == "D" and values[12] is not None
+                    fingerprint = stable_hash(
+                        *values[:8],
+                        *(day_time.fromisoformat(value) if value else None for value in values[8:14]),
+                        *values[14:],
+                    )
                     code, service_date, location_code, _, location_order, *_ = values
                     cache_key = (code, service_date, location_code, location_order)
-                    fingerprint = stable_hash(*values)
                     previous = pending_hashes.get(
                         cache_key, self.prev_movement_hashes.get(cache_key)
                     )
@@ -693,6 +758,10 @@ class IrishRailDaemon:
                 await conn.commit()
 
             self.prev_movement_hashes.update(pending_hashes)
+            if final_arrived and (train_code, train_date) in self.movement_trains:
+                if count and self.movement_trains[(train_code, train_date)] is not None:
+                    self._movement_finals_captured += 1
+                del self.movement_trains[(train_code, train_date)]
             return count if count else -1
 
         except Exception as e:
@@ -717,6 +786,7 @@ class IrishRailDaemon:
             stale_keys = {
                 key for key in self.prev_movement_hashes
                 if f"{key[0]}:{key[1]}" not in active_keys
+                and key[:2] not in self.movement_trains
             }
             for key in stale_keys:
                 del self.prev_movement_hashes[key]
