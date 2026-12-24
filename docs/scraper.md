@@ -159,6 +159,11 @@ next stop. It keeps rejected observations with `valid_arrival` false. Raise `RAI
 to reprocess days recorded in `rail_call_rollup_days` with an earlier version.
 The lookback and 04:00 cut-off follow the segment rollup.
 
+The same transaction saves the change in delay between consecutive booked
+stops in `rail_section_changes`. Each day keeps all qualifying observations
+per direction so the API can take the median across 28 days. It skips timing
+points when finding the previous booked stop.
+
 ### Arrival ranges
 
 A service gets a range only if it has beaten both Irish Rail's estimate and the

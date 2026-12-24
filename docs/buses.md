@@ -116,6 +116,11 @@ The database-backed request reservation adds a one-second safety margin and appl
 
 Differential feeds are rejected because absence only means removal in a full-dataset feed. TripUpdates changes only stop predictions and trip freshness; Vehicles changes only the vehicle snapshot. One operation never clears the other operation's data. Trip-level freshness lets boards retire removed or canceled trips without rewriting every unchanged stop prediction. The board reads `bus_stop_live`; the statistics page reads `bus_delay_samples` joined to recent trip freshness. Predictions and poll presence remain in the compressed observation tables after the live and statistics projections expire.
 
+My trip uses the trip IDs in the latest poll to narrow the timetable matches
+before checking their full dated keys. For a poll stored before migration 031
+it checks every candidate. The stop index includes both times so a search can
+read the calls for a busy stop without fetching each timetable row.
+
 When a prediction has no stop ID, the collector looks up its trip and stop sequence in the same timetable version as the live row. If there is no match, the live row keeps a null stop ID and does not appear on the board. The observation archive keeps the stop ID as received.
 
 The full NTA archive has about 10.6 million bus stop times. Inactive versions
