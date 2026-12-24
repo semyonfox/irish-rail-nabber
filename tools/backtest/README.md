@@ -129,3 +129,24 @@ It requires an unedited delay, disruption or works notice naming a stop
 from the current position through the target, inside its recorded validity
 window and within an hour of first observation. Revisions are known only
 in retrospect. This comparison cannot establish performance in live use.
+
+### Post-test policy comparisons
+
+Run `python3 disruption_policy.py "$out"` after the frozen runs. This uses
+saved forecasts to compare withdrawing both positive verdicts during
+trouble, withdrawing only Probably and downgrading Very likely, and
+applying the selected train-ahead correction before withdrawing. The
+trigger was defined before the test. These policy comparisons were
+requested afterwards. Prospective evaluation starts on 25 December.
+
+- `rail-policies.csv` gives counts and whole-date intervals. For the
+  downgrade option, use the Probably row for withdrawals and the
+  Very likely row for downgrades. The corrected rule uses corrected
+  verdicts in both numerator and denominator.
+- `rail-downgrade.csv` compares the downgraded group with ordinary
+  Probably verdicts on predictions without trouble at the same horizon.
+- `rail-shifts.csv` counts absolute changes to the point estimate.
+- `notice_at_fetch` uses only first observation and location codes from
+  the notice key. It includes all categories for the next hour, even
+  if subsequently withdrawn. This descriptive comparison avoids using
+  the later revision count, validity window or edited content.
