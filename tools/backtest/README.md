@@ -53,3 +53,66 @@ Errors, gains and widths are seconds. Shares are fractions. Calibration
 compares the winner's predicted and observed shares arriving by schedule,
 five or ten minutes later, pooling only deadlines still ahead at the fetch.
 Check manual results separately before trusting a terminal forecast.
+
+## Disruption study
+
+The offline study uses the same exports, snapshots and outcome checks. Keep
+the input, caches and CSV files outside the checkout. Supply the earlier
+exports in `early/`, October onwards in `full/` and the private rail notices
+in `dis/rail_service_alerts.jsonl.gz`. The daily cache stores forecast inputs
+as they appeared, first automatic passings and separate final outcomes.
+Dates are service dates in Dublin. End dates below are exclusive.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+data=~/.local/share/traein-20261224
+out="$data/dis"
+cd tools/backtest
+python3 disruption_days.py "$data" 2026-06-03 2026-12-24
+python3 disruption.py "$data" --end 2026-12-24
+python3 disruption_tables.py "$out"
+python3 disruption_score.py "$out" develop a
+python3 disruption_score.py "$out" test a
+python3 disruption_score.py "$out" seen a
+```
+
+The chronological pass writes each day's scores before adding that day's
+history. Allow 28 days for directional medians and 60 for train history.
+Exclude dates with at least 30 minutes without a movement change between
+06:00 and 23:00. This detects possible outages without poll logs.
+
+A stretch runs from departure to arrival at the next booked call. Timing
+points can start forecasts but rarely appear in advance. Keep express and
+local pairs separate. The single-track list is a corridor approximation.
+Only include a train ahead when it has already cleared a future stretch by
+the subject's reported movement. Use the other direction only to identify
+trouble on single track. The return proxy checks movement order and a
+unique arrival 4 to 45 minutes before departure at the same terminal with
+reversed endpoints and matching code initial. Platforms and vehicle IDs
+are unavailable.
+
+The service gate, ranks and widening reproduce the live history model.
+The primary population is eligible published ranges. The ungated population
+shows the effect of selection. The first-report comparison uses recent
+origins and the initial automatic reading for the same scored stops.
+Horizons use time to scheduled arrival. Promise rates use future deadlines
+at the feed estimate and five and ten minutes later. Irish Rail supplies
+only a point. Intervals use 2,000 whole-day draws for forecasts and
+whole-event draws for propagation.
+
+### Frozen corrections and warnings
+
+```sh
+python3 disruption_score.py "$out" develop b
+python3 disruption_score.py "$out" test b
+python3 disruption_score.py "$out" seen b
+```
+
+Development writes `rail-frozen.json`. Each correction shifts the distribution
+using one signal. Choose the largest reduction in disrupted mean absolute
+error after deducting any deterioration in normal error. The warning uses
+the lowest threshold firing on at most 5% of normal-day predictions in
+development, with the highest threshold as fallback. Keep the frozen file
+for subsequent runs. For new dates, extend the daily cache and chronological
+pass and use `future` for dates from 25 December. The 24th is outside the
+evaluation splits. Notice matching only reads the event table after replay.
