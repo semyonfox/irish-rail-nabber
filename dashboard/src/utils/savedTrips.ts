@@ -2,7 +2,11 @@ import { validTime, type Trip } from "./trip";
 
 const storageKey = "traein-trips";
 
-export type SavedTrip = Trip & { arriveBy?: string; returnBy?: string };
+export type SavedTrip = Trip &
+  (
+    | { mode?: "rail"; arriveBy?: string; returnBy?: string }
+    | { mode: "bus"; fromName: string; toName: string }
+  );
 
 function isTrip(value: unknown): value is SavedTrip {
   return (
@@ -15,8 +19,14 @@ function isTrip(value: unknown): value is SavedTrip {
     typeof value.to === "string" &&
     value.to.trim() !== "" &&
     value.from !== value.to &&
-    (!("arriveBy" in value) || validTime(value.arriveBy)) &&
-    (!("returnBy" in value) || validTime(value.returnBy))
+    ("mode" in value && value.mode === "bus"
+      ? "fromName" in value &&
+        typeof value.fromName === "string" &&
+        "toName" in value &&
+        typeof value.toName === "string"
+      : (!("mode" in value) || value.mode === "rail") &&
+        (!("arriveBy" in value) || validTime(value.arriveBy)) &&
+        (!("returnBy" in value) || validTime(value.returnBy)))
   );
 }
 
@@ -42,8 +52,11 @@ export function tripParams({ from, to }: Trip, arriveBy?: string) {
   return new URLSearchParams(arriveBy ? { from, to, arriveBy } : { from, to });
 }
 
-export function savedParams(route: Trip, saved: SavedTrip[]) {
+export function savedParams(route: Trip & { mode?: "rail" | "bus" }, saved: SavedTrip[]) {
+  if (route.mode === "bus")
+    return new URLSearchParams({ mode: "bus", from: route.from, to: route.to });
   for (const trip of saved) {
+    if (trip.mode === "bus") continue;
     if (trip.from === route.from && trip.to === route.to) return tripParams(route, trip.arriveBy);
     if (trip.from === route.to && trip.to === route.from) return tripParams(route, trip.returnBy);
   }

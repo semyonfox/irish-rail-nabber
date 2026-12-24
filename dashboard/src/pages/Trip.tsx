@@ -1,10 +1,11 @@
 import { startTransition, useEffect, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
+import BusAttribution from "../components/BusAttribution";
 import RequestError from "../components/RequestError";
 import TripBoard from "../components/TripBoard";
 import TripPicker, { type Station } from "../components/TripPicker";
 import { Empty, Icon, PageHeader } from "../components/ui";
-import { RAIL_TRIP, type RailTrip } from "../graphql/trip";
+import { BUS_TRIP, RAIL_TRIP, type BusTrip, type RailTrip } from "../graphql/trip";
 import { STATIONS } from "../graphql/queries";
 import {
   readTrips,
@@ -43,32 +44,38 @@ export default function MyTrip({
     return () => clearInterval(timer);
   }, []);
   const [field, setField] = useState<keyof Trip | null>(null);
-  const trip = {
-    from: params.get("from")?.trim().toUpperCase() ?? "",
-    to: params.get("to")?.trim().toUpperCase() ?? "",
-  };
+  const [stopNames, setStopNames] = useState(new Map<string, string>());
+  const mode = params.get("mode");
+  const bus = mode === "bus";
+  function code(field: keyof Trip) {
+    const value = params.get(field)?.trim() ?? "";
+    return bus ? value : value.toUpperCase();
+  }
+  const trip = { from: code("from"), to: code("to") };
   const complete = Boolean(trip.from && trip.to && trip.from !== trip.to);
   const param = params.get("arriveBy");
-  const time = validTime(param) ? param : "";
+  const time = !bus && validTime(param) ? param : "";
   const deadline = arrivalDeadline(time, now);
   const deadlineDay = deadline && dayLabel(deadline, now);
   const [{ data, error, operation }, retry] = usePollingQuery<
-    { railTrip: RailTrip },
+    { railTrip: RailTrip } | { busTrip: BusTrip },
     Trip & { arriveBy?: string }
   >({
-    query: RAIL_TRIP,
+    query: bus ? BUS_TRIP : RAIL_TRIP,
     variables: { ...trip, arriveBy: deadline },
     pause: !complete,
     requestPolicy: "network-only",
     pollInterval: 30_000,
   });
-  const [last, setLast] = useState<{ board: RailTrip; deadline?: string }>();
-  if (data?.railTrip && data.railTrip !== last?.board) {
-    setLast({ board: data.railTrip, deadline: operation?.variables.arriveBy });
+  const [last, setLast] = useState<{ board: RailTrip | BusTrip; deadline?: string }>();
+  const result = data && ("busTrip" in data ? data.busTrip : data.railTrip);
+  if (result && result !== last?.board) {
+    setLast({ board: result, deadline: operation?.variables.arriveBy });
   }
   const board =
     last?.board.from.code === trip.from &&
     last.board.to.code === trip.to &&
+    "buses" in last.board === bus &&
     last.deadline === deadline
       ? last.board
       : undefined;
@@ -78,23 +85,36 @@ export default function MyTrip({
     operation.variables.arriveBy === deadline
       ? error
       : undefined;
-  const current = saved.find((item) => samePair(item, trip));
+  const current = saved.find((item) =>
+    item.mode === "bus"
+      ? bus && item.from === trip.from && item.to === trip.to
+      : !bus && samePair(item, trip),
+  );
   const [saveError, setSaveError] = useState(false);
   const [{ data: stations, error: stationError }, retryStations] = usePollingQuery<{
     stations: Station[];
   }>({
     query: STATIONS,
-    pause: complete && !field && !saved.length,
+    pause: (bus || (complete && !field)) && !saved.some((item) => item.mode !== "bus"),
   });
   const name = (code: string) =>
     stations?.stations.find((s) => s.stationCode === code)?.stationDesc ?? code;
 
-  const first = saved[0];
+  function stopLabel(field: keyof Trip) {
+    const id = trip[field];
+    if (!id) return "Choose stop";
+    if (current?.mode === "bus") return field === "from" ? current.fromName : current.toName;
+    return stopNames.get(id) ?? (board ? `${board[field].name} · ${id}` : id);
+  }
+
+  const first = mode ? saved.find((item) => (item.mode === "bus") === bus) : saved[0];
   if (!trip.from && !trip.to && first) {
     const initial =
-      swapThisVisit && samePair(first, swapThisVisit)
-        ? swapThisVisit
-        : defaultDirection(first, now);
+      first.mode === "bus"
+        ? first
+        : swapThisVisit && samePair(first, swapThisVisit)
+          ? swapThisVisit
+          : defaultDirection(first, now);
     return <Navigate replace to={{ search: savedParams(initial, saved).toString() }} />;
   }
 
@@ -108,17 +128,16 @@ export default function MyTrip({
   }
 
   function toggleSaved() {
-    setSwapThisVisit(undefined);
-    updateSaved(
-      current
-        ? saved.filter((item) => item !== current)
-        : [...saved, { ...trip, arriveBy: time || undefined }],
-    );
+    if (!bus) setSwapThisVisit(undefined);
+    const newTrip: SavedTrip = bus
+      ? { ...trip, mode: "bus", fromName: stopLabel("from"), toName: stopLabel("to") }
+      : { ...trip, arriveBy: time || undefined };
+    updateSaved(current ? saved.filter((item) => item !== current) : [...saved, newTrip]);
   }
 
   function setTime(value: string) {
     setParams(tripParams(trip, value), { replace: true });
-    if (current) {
+    if (current && current.mode !== "bus") {
       const field = current.from === trip.from ? "arriveBy" : "returnBy";
       updateSaved(
         saved.map((item) => (item === current ? { ...item, [field]: value || undefined } : item)),
@@ -133,16 +152,21 @@ export default function MyTrip({
     </button>
   );
   return (
-    <div className="page trip">
+    <div className={bus ? "page trip bus-page" : "page trip"}>
       <div className="page-inner">
         <PageHeader
-          eyebrow="Rail"
+          eyebrow={bus ? "Bus" : "Rail"}
           title={
             <>
               My <em>trip</em>
             </>
           }
-          description={!complete && "Check your next train and past delays."}
+          description={
+            !complete &&
+            (bus
+              ? "Check your next bus for delays or cancellations."
+              : "Check your next train and past delays.")
+          }
           actions={
             saved.length > 0 ? (
               <select
@@ -150,8 +174,9 @@ export default function MyTrip({
                 aria-label="Saved trips"
                 value=""
                 onChange={(event) => {
-                  setSwapThisVisit(undefined);
-                  setParams(savedParams(saved[Number(event.target.value)], saved));
+                  const item = saved[Number(event.target.value)];
+                  if (item.mode !== "bus") setSwapThisVisit(undefined);
+                  setParams(savedParams(item, saved));
                 }}
               >
                 <option value="" disabled>
@@ -159,7 +184,9 @@ export default function MyTrip({
                 </option>
                 {saved.map((item, index) => (
                   <option key={index} value={index}>
-                    {name(item.from)} to {name(item.to)}
+                    {item.mode === "bus"
+                      ? `Bus · ${item.fromName} to ${item.toName}`
+                      : `${name(item.from)} to ${name(item.to)}`}
                   </option>
                 ))}
               </select>
@@ -168,7 +195,10 @@ export default function MyTrip({
             )
           }
         />
-        <section className="card trip-route" aria-label="Choose stations">
+        <section
+          className="card trip-route"
+          aria-label={bus ? "Choose bus stops" : "Choose stations"}
+        >
           {(["from", "to"] as const).map((field) => (
             <button
               type="button"
@@ -181,25 +211,29 @@ export default function MyTrip({
                 {field === "from" ? "From" : "To"}
               </span>
               <span className="flex items-center justify-between gap-2 font-semibold">
-                {board?.[field].name || name(trip[field]) || "Choose station"}
+                {bus
+                  ? stopLabel(field)
+                  : board?.[field].name || name(trip[field]) || "Choose station"}
                 <Icon name="search" className="size-4 shrink-0 text-muted" />
               </span>
             </button>
           ))}
-          <button
-            type="button"
-            className="icon-btn trip-swap"
-            aria-label="Swap stations"
-            disabled={!trip.from && !trip.to}
-            onClick={() => {
-              const swapped = reverse(trip);
-              setSwapThisVisit(swapped);
-              setParams(savedParams(swapped, saved));
-            }}
-          >
-            <Icon name="swap" />
-          </button>
-          {complete && (
+          {!bus && (
+            <button
+              type="button"
+              className="icon-btn trip-swap"
+              aria-label="Swap stations"
+              disabled={!trip.from && !trip.to}
+              onClick={() => {
+                const swapped = reverse(trip);
+                setSwapThisVisit(swapped);
+                setParams(savedParams(swapped, saved));
+              }}
+            >
+              <Icon name="swap" />
+            </button>
+          )}
+          {!bus && complete && (
             <div className="trip-deadline">
               <label htmlFor="arrive-by" className="mr-auto text-sm font-semibold">
                 Arrive by
@@ -239,7 +273,9 @@ export default function MyTrip({
           </div>
         )}
         {saveError && <p role="status">Couldn’t update saved trips on this device.</p>}
-        {trip.from && trip.from === trip.to && <p role="status">Choose two different stations.</p>}
+        {trip.from && trip.from === trip.to && (
+          <p role="status">Choose two different {bus ? "stops" : "stations"}.</p>
+        )}
         {complete &&
           (board ? (
             <TripBoard trip={board} failed={Boolean(tripError)} now={now} deadline={deadline} />
@@ -255,22 +291,28 @@ export default function MyTrip({
         {field && (
           <TripPicker
             key={field}
+            bus={bus}
             field={field}
             trip={trip}
             stations={stations?.stations}
             error={stationError}
             retry={() => retryStations({ requestPolicy: "network-only" })}
             close={() => setField(null)}
-            choose={({ stationCode }) => {
-              const route = { ...trip, [field]: stationCode };
+            choose={({ code, name, meta }) => {
+              if (bus) setStopNames(new Map(stopNames).set(code, `${name} · ${meta}`));
+              const route = { ...trip, [field]: code };
               startTransition(() => {
-                setParams(savedParams(route, saved));
+                setParams(savedParams(bus ? { ...route, mode: "bus" } : route, saved));
                 setField(!route.from ? "from" : !route.to ? "to" : null);
               });
             }}
           />
         )}
-        <p className="text-xs text-muted">Timetable: National Transport Authority, CC BY 4.0</p>
+        {bus ? (
+          <BusAttribution />
+        ) : (
+          <p className="text-xs text-muted">Timetable: National Transport Authority, CC BY 4.0</p>
+        )}
       </div>
     </div>
   );

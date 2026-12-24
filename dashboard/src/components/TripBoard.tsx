@@ -1,5 +1,6 @@
 import { arrivalAdvice, arrivalWindow, days } from "../utils/arriveBy";
-import type { RailTrip, TripTrain } from "../graphql/trip";
+import { busStatus, scheduledOnly } from "../utils/tripBus";
+import type { BusTrip, TripBus, RailTrip, TripTrain } from "../graphql/trip";
 import {
   reportAge,
   nextDayNotice,
@@ -13,6 +14,63 @@ import {
 import { Card, Empty, Icon } from "./ui";
 
 type Section = "headline" | "later" | "earlier" | "cancelled";
+
+function TripTimes({
+  service,
+  now,
+  leaves,
+}: {
+  service: TripTrain | TripBus;
+  now: number;
+  leaves: string;
+}) {
+  const { scheduledDeparture, expectedDeparture, scheduledArrival, expectedArrival, state } =
+    service;
+  const bus = "tripId" in service ? service : null;
+  const scheduled = bus && scheduledOnly(bus, now);
+  const cancelled = state === "CANCELLED";
+  const estimate = !scheduled && bus?.arrivalSource !== "NONE" && expectedArrival;
+  const arrives = estimate || scheduledArrival;
+  const day = dayLabel(leaves, now);
+  const arrivalDay = dayLabel(arrives, now);
+  const arrivalLabel = !estimate
+    ? "Scheduled arrival"
+    : state === "ARRIVED"
+      ? "Arrived"
+      : !bus
+        ? "Irish Rail estimate"
+        : bus.arrivalSource === "CARRIED_FORWARD"
+          ? "Estimate from an earlier stop"
+          : "Expected arrival";
+  return (
+    <div className="trip-times">
+      <div>
+        <strong>{tripTime(leaves)}</strong>
+        <p>
+          {cancelled || !expectedDeparture || scheduled || bus?.departureSource === "NONE"
+            ? "Scheduled departure"
+            : state === "DEPARTED" || state === "ARRIVED"
+              ? "Left"
+              : leaves !== scheduledDeparture
+                ? `Scheduled ${tripTime(scheduledDeparture)}`
+                : "Departs"}
+        </p>
+      </div>
+      {!cancelled && (
+        <>
+          <Icon name="arrow" className="size-5 text-muted" />
+          <div>
+            <strong>{tripTime(arrives)}</strong>
+            <p>
+              {arrivalLabel}
+              {arrivalDay !== day && ` · ${arrivalDay}`}
+            </p>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 function Train({
   train,
@@ -29,20 +87,16 @@ function Train({
   deadline?: string;
   lastLikely: boolean;
 }) {
-  const { scheduledDeparture, expectedDeparture, scheduledArrival, expectedArrival, state, usual } =
-    train;
+  const { usual } = train;
   const headline = section === "headline";
-  const cancelled = state === "CANCELLED";
-  const leaves = departure(train);
-  const arrives = expectedArrival ?? scheduledArrival;
+  const leaves = departure(train, now);
   const day = dayLabel(leaves, now);
-  const arrivalDay = dayLabel(arrives, now);
   const status = trainStatus(train, stale);
   const range = headline && arrivalWindow(train, now, stale);
   const advice = headline || section === "later" ? arrivalAdvice(train, deadline, stale) : null;
   const Heading = headline || section === "cancelled" ? "h2" : "h3";
   return (
-    <article className={headline ? "trip-train headline" : "trip-train"}>
+    <article className={headline ? "trip-service headline" : "trip-service"}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Heading className="eyebrow">
           {headline ? `Next train · ${nextDepartureLabel(leaves, now, stale)}` : train.trainCode}
@@ -60,36 +114,7 @@ function Train({
           <span aria-hidden="true">{status.label}</span>
         </span>
       </div>
-      <div className="trip-times">
-        <div>
-          <strong>{tripTime(leaves)}</strong>
-          <p>
-            {cancelled || !expectedDeparture
-              ? "Scheduled departure"
-              : state === "DEPARTED" || state === "ARRIVED"
-                ? "Left"
-                : leaves !== scheduledDeparture
-                  ? `Scheduled ${tripTime(scheduledDeparture)}`
-                  : "Departs"}
-          </p>
-        </div>
-        {!cancelled && (
-          <>
-            <Icon name="arrow" className="size-5 text-muted" />
-            <div>
-              <strong>{tripTime(arrives)}</strong>
-              <p>
-                {!expectedArrival
-                  ? "Scheduled arrival"
-                  : state === "ARRIVED"
-                    ? "Arrived"
-                    : "Irish Rail estimate"}
-                {arrivalDay !== day && ` · ${arrivalDay}`}
-              </p>
-            </div>
-          </>
-        )}
-      </div>
+      <TripTimes service={train} now={now} leaves={leaves} />
       {range && <p className="font-medium text-ink-2">{range}</p>}
       {advice && (
         <div
@@ -132,37 +157,101 @@ function Train({
   );
 }
 
+function Bus({
+  bus,
+  section,
+  now,
+  stale,
+}: {
+  bus: TripBus;
+  section: Section;
+  now: number;
+  stale: boolean;
+}) {
+  const headline = section === "headline";
+  const leaves = departure(bus, now);
+  const day = dayLabel(leaves, now);
+  const scheduled = scheduledOnly(bus, now);
+  const status = busStatus(bus, now, stale);
+  const Heading = headline || section === "cancelled" ? "h2" : "h3";
+  return (
+    <article className={headline ? "trip-service headline" : "trip-service"}>
+      <Heading className="flex items-center gap-2 font-semibold">
+        <span className="bus-route-chip shrink-0">{bus.routeShortName?.trim() || "Bus"}</span>
+        {bus.headsign?.trim() || bus.destination?.trim() || "Destination unavailable"}
+      </Heading>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {headline ? (
+          <p className="eyebrow">Next bus · {nextDepartureLabel(leaves, now, stale)}</p>
+        ) : (
+          day !== "Today" && <p className="eyebrow">{day}</p>
+        )}
+        {status && (
+          <p
+            className="tone-block px-2.5 py-1 text-sm font-bold"
+            data-tone={status.tone}
+            role="status"
+            aria-atomic="true"
+          >
+            <span className="sr-only">
+              {bus.routeShortName} {day} {tripTime(leaves)}.{" "}
+            </span>
+            {status.label}
+          </p>
+        )}
+      </div>
+      <TripTimes service={bus} now={now} leaves={leaves} />
+      {headline && !scheduled && (
+        <p className="text-muted">Last report {reportAge(bus.lastSeenAt, now)}</p>
+      )}
+    </article>
+  );
+}
+
 export default function TripBoard({
   trip,
   failed,
   now,
   deadline,
 }: {
-  trip: RailTrip;
+  trip: RailTrip | BusTrip;
   failed: boolean;
   now: number;
   deadline?: string;
 }) {
-  const { trains, liveUpdatedAt, liveStale, hasTimetable } = trip;
+  const { liveUpdatedAt, liveStale } = trip;
+  const bus = "buses" in trip;
+  const unavailable = !bus && !trip.hasTimetable;
   const stale = liveStale || failed;
-  const { cancellations, next, later, recent } = tripBoard(trains, now);
-  const notice = next && hasTimetable && nextDayNotice(departure(next), now);
-  const lastLikely = later.findLast((train) => arrivalAdvice(train, deadline, stale)?.veryLikely);
-  const row = (train: TripTrain, section: Section) => (
-    <Train
-      key={`${train.trainCode}-${train.trainDate}`}
-      train={train}
-      now={now}
-      stale={stale}
-      section={section}
-      deadline={deadline}
-      lastLikely={train === lastLikely}
-    />
+  const { cancellations, next, later, recent } = tripBoard(bus ? trip.buses : trip.trains, now);
+  const notice = next && !bus && trip.hasTimetable && nextDayNotice(departure(next, now), now);
+  const lastLikely = later.findLast(
+    (train) => "trainCode" in train && arrivalAdvice(train, deadline, stale)?.veryLikely,
   );
+  const row = (service: TripBus | TripTrain, section: Section) =>
+    "tripId" in service ? (
+      <Bus
+        key={`${service.tripId}-${service.serviceDate}`}
+        bus={service}
+        section={section}
+        stale={stale}
+        now={now}
+      />
+    ) : (
+      <Train
+        key={`${service.trainCode}-${service.trainDate}`}
+        train={service}
+        now={now}
+        stale={stale}
+        section={section}
+        deadline={deadline}
+        lastLikely={service === lastLikely}
+      />
+    );
 
   return (
     <>
-      {(stale || !hasTimetable) && (
+      {(stale || unavailable) && (
         <div className="tone-block p-4 text-sm" data-tone="warn" role="status">
           {stale && (
             <p>
@@ -173,14 +262,14 @@ export default function TripBoard({
                 : "No live update received."}
             </p>
           )}
-          {!hasTimetable && (
+          {unavailable && (
             <p>Today’s timetable is unavailable. Only trains with live reports are shown.</p>
           )}
         </div>
       )}
       {cancellations.length > 0 && (
         <Card className="divide-y divide-line border-l-4 border-bad">
-          {cancellations.map((train) => row(train, "cancelled"))}
+          {cancellations.map((service) => row(service, "cancelled"))}
         </Card>
       )}
       {notice && <p className="font-semibold text-balance">{notice}</p>}
@@ -189,22 +278,29 @@ export default function TripBoard({
       ) : (
         <Card>
           <Empty>
-            {!hasTimetable
-              ? "No upcoming trains with live reports."
-              : !trains.length
-                ? "No direct trains between these stations."
-                : "No further departures listed."}
+            {bus
+              ? "No live buses found on this trip right now"
+              : unavailable
+                ? "No upcoming trains with live reports."
+                : !trip.trains.length
+                  ? "No direct trains between these stations."
+                  : "No further departures listed."}
           </Empty>
         </Card>
       )}
       {later.length > 0 && (
-        <Card title="Later trains">
-          <div className="divide-y divide-line">{later.map((train) => row(train, "later"))}</div>
+        <Card title={bus ? "Later buses" : "Later trains"}>
+          <div className="divide-y divide-line">
+            {later.map((service) => row(service, "later"))}
+          </div>
         </Card>
       )}
-      {recent.length > 0 && (
+      {bus && <p className="text-sm text-muted">Only buses the NTA is reporting are shown.</p>}
+      {!bus && recent.length > 0 && (
         <Card title="Earlier trains">
-          <div className="divide-y divide-line">{recent.map((train) => row(train, "earlier"))}</div>
+          <div className="divide-y divide-line">
+            {recent.map((service) => row(service, "earlier"))}
+          </div>
         </Card>
       )}
     </>

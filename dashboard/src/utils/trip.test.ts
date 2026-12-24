@@ -1,10 +1,12 @@
 import { arrivalAdvice, arrivalWindow } from "./arriveBy";
 import { expect, test } from "vite-plus/test";
-import type { TripTrain } from "../graphql/trip";
+import { busStatus } from "./tripBus";
+import type { TripBus, TripTrain } from "../graphql/trip";
 import {
   arrivalDeadline,
   dayLabel,
   defaultDirection,
+  departure,
   nextDayNotice,
   trainStatus,
   tripBoard,
@@ -211,4 +213,55 @@ test("stale live times hide both the range and the similar-run verdict", () => {
   expect(arrivalAdvice(train, train.scheduledArrival, false)?.label).toBe(
     "Not enough data to judge.",
   );
+});
+
+const bus: TripBus = {
+  tripId: "404-1",
+  serviceDate: "2026-07-14",
+  routeShortName: "404",
+  headsign: "Newcastle",
+  destination: "Newcastle",
+  state: "LIVE",
+  scheduledDeparture: "2026-07-14T16:35:00Z",
+  expectedDeparture: "2026-07-14T16:45:00Z",
+  departureDelayMinutes: 10,
+  departureSource: "REPORTED",
+  scheduledArrival: "2026-07-14T16:55:00Z",
+  expectedArrival: "2026-07-14T17:05:00Z",
+  arrivalSource: "CARRIED_FORWARD",
+  lastSeenAt: "2026-07-14T15:59:00Z",
+  tracked: false,
+};
+
+test("distinguishes a reported bus delay from an earlier stop or no evidence", () => {
+  const now = Date.parse("2026-07-14T16:20:00Z");
+  expect(busStatus(bus, now, false)?.label).toBe("10 min late");
+  const carried: TripBus = { ...bus, departureSource: "CARRIED_FORWARD" };
+  expect(busStatus(carried, now, false)?.label).toBe("10 min late from an earlier stop");
+  expect(busStatus(carried, now, true)?.label).toBe(
+    "Last reported 10 min late from an earlier stop",
+  );
+  const zero = { ...bus, departureDelayMinutes: 0, expectedDeparture: bus.scheduledDeparture };
+  expect(busStatus(zero, now, false)?.label).toBe("No delay reported");
+  expect(busStatus({ ...zero, tracked: true }, now, true)?.label).toBe("Live time out of date");
+  expect(
+    busStatus(
+      { ...bus, departureSource: "NONE", expectedDeparture: null, departureDelayMinutes: null },
+      now,
+      false,
+    )?.label,
+  ).toBe("No delay reported");
+});
+
+test("uses scheduled bus times beyond 45 minutes but always shows cancellations", () => {
+  const now = Date.parse("2026-07-14T15:50:00Z");
+  expect(busStatus(bus, now, false)?.label).toBe("10 min late");
+  expect(departure(bus, now)).toBe(bus.expectedDeparture);
+  expect(busStatus(bus, now - 1, false)).toBeNull();
+  expect(departure(bus, now - 1)).toBe(bus.scheduledDeparture);
+  const cancelled: TripBus = { ...bus, state: "CANCELLED" };
+  expect(busStatus(cancelled, now - 1, false)?.label).toBe("Cancelled");
+  const board = tripBoard([bus, cancelled], now);
+  expect(board.cancellations).toEqual([cancelled]);
+  expect(board.next).toBe(bus);
 });

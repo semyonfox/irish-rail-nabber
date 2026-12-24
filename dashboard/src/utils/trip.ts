@@ -1,4 +1,5 @@
-import type { TripTrain } from "../graphql/trip";
+import { scheduledOnly } from "./tripBus";
+import type { TripBus, TripTrain } from "../graphql/trip";
 import { delayLabel, delayTone, shortDelay } from "./format";
 
 const timeZone = "Europe/Dublin";
@@ -81,27 +82,33 @@ export function defaultDirection(trip: Trip, now: number) {
   return clock.format(now) < "13:00" ? trip : reverse(trip);
 }
 
-export function departure(train: TripTrain) {
-  if (train.state === "CANCELLED") return train.scheduledDeparture;
-  return train.expectedDeparture ?? train.scheduledDeparture;
+type Service = TripTrain | TripBus;
+
+export function departure(service: Service, now: number) {
+  if (
+    service.state === "CANCELLED" ||
+    ("tripId" in service && (scheduledOnly(service, now) || service.departureSource === "NONE"))
+  )
+    return service.scheduledDeparture;
+  return service.expectedDeparture ?? service.scheduledDeparture;
 }
 
-export function tripBoard(trains: TripTrain[], now: number) {
-  const upcoming: TripTrain[] = [];
-  const recent: TripTrain[] = [];
-  for (const train of trains) {
+export function tripBoard(services: Service[], now: number) {
+  const upcoming: Service[] = [];
+  const recent: Service[] = [];
+  for (const service of services) {
     if (
-      train.state === "DEPARTED" ||
-      train.state === "ARRIVED" ||
-      (train.state !== "CANCELLED" && Date.parse(departure(train)) + 60_000 <= now)
+      service.state === "DEPARTED" ||
+      service.state === "ARRIVED" ||
+      (service.state !== "CANCELLED" && Date.parse(departure(service, now)) + 60_000 <= now)
     ) {
-      recent.push(train);
+      recent.push(service);
     } else {
-      upcoming.push(train);
+      upcoming.push(service);
     }
   }
-  upcoming.sort((a, b) => Date.parse(departure(a)) - Date.parse(departure(b)));
-  const index = upcoming.findIndex((train) => train.state !== "CANCELLED");
+  upcoming.sort((a, b) => Date.parse(departure(a, now)) - Date.parse(departure(b, now)));
+  const index = upcoming.findIndex((service) => service.state !== "CANCELLED");
   if (index < 0) return { cancellations: upcoming, next: undefined, later: [], recent };
   return {
     cancellations: upcoming.slice(0, index),

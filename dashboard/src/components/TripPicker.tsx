@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { CombinedError } from "urql";
 import type { Trip } from "../utils/trip";
+import { stopMeta, stopName, useBusStops } from "../utils/useBusStops";
 import RequestError from "./RequestError";
 import { Empty, Icon, SearchInput } from "./ui";
 
@@ -15,29 +16,52 @@ function searchable(text: string) {
 
 export default function TripPicker({
   field,
+  bus,
   trip,
   stations,
-  error,
-  retry,
+  error: railError,
+  retry: retryRail,
   choose,
   close,
 }: {
+  bus: boolean;
   field: keyof Trip;
   trip: Trip;
   stations: Station[] | undefined;
   error: CombinedError | undefined;
   retry: () => void;
-  choose: (station: Station) => void;
+  choose: (choice: { code: string; name: string; meta: string }) => void;
   close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const other = field === "from" ? trip.to : trip.from;
   const needle = searchable(query.trim());
-  const matches = stations?.filter(
-    ({ stationCode, stationDesc }) =>
-      stationCode !== other && searchable(`${stationDesc} ${stationCode}`).includes(needle),
-  );
+  const {
+    data,
+    fetching,
+    settledSearch,
+    error: busError,
+    retry: retryBus,
+  } = useBusStops(query, !bus);
+  const error = bus ? busError : railError;
+  const retry = bus ? () => retryBus({ requestPolicy: "network-only" }) : retryRail;
+  const matches = bus
+    ? fetching || query.trim() !== settledSearch
+      ? undefined
+      : data?.busStops
+          .filter((stop) => stop.stopId !== other)
+          .map((stop) => ({ code: stop.stopId, name: stopName(stop), meta: stopMeta(stop) }))
+    : stations
+        ?.filter(
+          ({ stationCode, stationDesc }) =>
+            stationCode !== other && searchable(`${stationDesc} ${stationCode}`).includes(needle),
+        )
+        .map(({ stationCode, stationDesc }) => ({
+          code: stationCode,
+          name: stationDesc,
+          meta: stationCode,
+        }));
 
   useLayoutEffect(() => {
     const dialog = ref.current;
@@ -73,12 +97,12 @@ export default function TripPicker({
     >
       <div className="flex items-center justify-between p-4 pb-2">
         <h2 className="card-title" id="pick-station">
-          {field === "from" ? "From" : "To"} which station?
+          {field === "from" ? "From" : "To"} which {bus ? "stop" : "station"}?
         </h2>
         <button
           type="button"
           className="icon-btn size-11"
-          aria-label="Close station search"
+          aria-label={bus ? "Close stop search" : "Close station search"}
           onClick={close}
         >
           <Icon name="x" />
@@ -88,26 +112,52 @@ export default function TripPicker({
         className="mx-4 mb-3"
         value={query}
         onChange={setQuery}
-        label="Search stations"
-        placeholder="Station name or code"
+        label={bus ? "Search bus stops" : "Search stations"}
+        placeholder={bus ? "Eyre Square or 522041" : "Station name or code"}
       />
       {error ? (
-        <RequestError bare error={error} title="Couldn’t load stations" onRetry={retry} />
+        <RequestError
+          bare
+          error={error}
+          title={bus ? "Couldn’t load stops" : "Couldn’t load stations"}
+          onRetry={retry}
+        />
       ) : !matches ? (
-        <Empty>Loading stations…</Empty>
+        <Empty>{bus ? "Searching for stops…" : "Loading stations…"}</Empty>
       ) : matches.length === 0 ? (
-        <Empty>No matching stations. Try another name or code.</Empty>
+        <Empty>
+          {bus
+            ? "No matching stops. Try another name or stop number."
+            : "No matching stations. Try another name or code."}
+        </Empty>
       ) : (
         <ul className="overflow-y-auto overscroll-contain border-t border-line" key={query}>
-          {matches.map((station) => (
-            <li key={station.stationCode}>
+          {matches.map((item) => (
+            <li key={item.code}>
               <button
                 type="button"
-                className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left hover:bg-wash focus-visible:-outline-offset-2"
-                onClick={() => choose(station)}
+                className={
+                  bus
+                    ? "bus-stop-option"
+                    : "flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left hover:bg-wash focus-visible:-outline-offset-2"
+                }
+                onClick={() => choose(item)}
               >
-                <span>{station.stationDesc}</span>
-                <span className="code shrink-0">{station.stationCode}</span>
+                {bus ? (
+                  <>
+                    <span className="bus-stop-pin" aria-hidden="true" />
+                    <span>
+                      <strong>{item.name}</strong>
+                      <small>{item.meta}</small>
+                    </span>
+                    <Icon name="arrow" />
+                  </>
+                ) : (
+                  <>
+                    <span>{item.name}</span>
+                    <span className="code shrink-0">{item.meta}</span>
+                  </>
+                )}
               </button>
             </li>
           ))}

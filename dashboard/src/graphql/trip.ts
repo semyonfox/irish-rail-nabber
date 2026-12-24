@@ -77,3 +77,65 @@ export interface RailTrip {
   liveStale: boolean;
   trains: TripTrain[];
 }
+
+export const BUS_TRIP = gql`
+  query BusTrip($from: String!, $to: String!) {
+    busTrip(fromStopId: $from, toStopId: $to) {
+      from {
+        code: stopId
+        name
+      }
+      to {
+        code: stopId
+        name
+      }
+      liveUpdatedAt
+      liveStale
+      buses {
+        tripId
+        serviceDate
+        routeShortName
+        headsign
+        destination
+        state
+        scheduledDeparture
+        expectedDeparture
+        departureDelayMinutes
+        departureSource
+        scheduledArrival
+        expectedArrival
+        arrivalSource
+        lastSeenAt
+        tracked
+      }
+    }
+  }
+`;
+
+type BusTimeSource = "REPORTED" | "CARRIED_FORWARD" | "NONE";
+
+export interface TripBus {
+  tripId: string;
+  serviceDate: string;
+  routeShortName: string | null;
+  headsign: string | null;
+  destination: string | null;
+  state: "LIVE" | "CANCELLED";
+  scheduledDeparture: string;
+  expectedDeparture: string | null;
+  departureDelayMinutes: number | null;
+  departureSource: BusTimeSource;
+  scheduledArrival: string;
+  expectedArrival: string | null;
+  arrivalSource: BusTimeSource;
+  lastSeenAt: string;
+  tracked: boolean;
+}
+
+export interface BusTrip {
+  from: { code: string; name: string };
+  to: { code: string; name: string };
+  liveUpdatedAt: string | null;
+  liveStale: boolean;
+  buses: TripBus[];
+}
