@@ -22,8 +22,8 @@ _RUN = "((EXTRACT(EPOCH FROM {b} - {a})::int + 86400) %% 86400)"
 RAIL_CALLS_SQL = """
 CREATE TEMP TABLE rail_calls ON COMMIT DROP AS
 SELECT train_code, location_order, location_code, location_type,
-       NULLIF(scheduled_arrival, TIME '00:00') AS sa,
-       NULLIF(scheduled_departure, TIME '00:00') AS sd,
+       CASE WHEN location_type <> 'O' THEN scheduled_arrival END AS sa,
+       CASE WHEN location_type <> 'D' THEN scheduled_departure END AS sd,
        actual_arrival AS aa, actual_departure AS ad
 FROM (
     SELECT DISTINCT ON (train_code, location_order)
