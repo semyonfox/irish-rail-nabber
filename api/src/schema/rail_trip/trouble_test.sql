@@ -1,15 +1,10 @@
 CREATE TEMP TABLE stations (station_code text, station_desc text);
 INSERT INTO stations VALUES ('GCDK','Grand Canal Dock'), ('LDWNE','Lansdowne Road');
 
-CREATE TEMP TABLE rail_calls (
-    service_date date, train_code text, stop_order int, station_code text,
-    scheduled_arrival time, actual_arrival time, auto_arrival boolean, valid_arrival boolean,
-    arrival_delay_s int, departure_delay_s int
+CREATE TEMP TABLE rail_section_changes (
+    service_date date, from_code text, to_code text, changes_s int[]
 );
-INSERT INTO rail_calls
-SELECT date '2026-10-21', n::text, i, code, NULL, NULL, i <> 2, i = 3, arr, dep
-FROM generate_series(1,20) n
-CROSS JOIN (VALUES (1,'GCDK',NULL,60), (2,'POINT',NULL,120), (3,'LDWNE',12,NULL)) c(i,code,arr,dep);
+INSERT INTO rail_section_changes VALUES ('2026-10-21','GCDK','LDWNE',array_fill(-48, ARRAY[20]));
 
 CREATE TEMP TABLE train_movements (
     id bigserial, train_date date DEFAULT '2026-10-22', train_code text, location_order int,

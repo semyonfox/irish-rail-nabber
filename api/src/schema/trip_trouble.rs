@@ -145,14 +145,19 @@ pub(super) async fn check(
     let reports = cache
         .rail_passings
         .try_get_with((), async {
-            sqlx::query_as::<_, Passing>(include_str!("rail_trip/trouble_live.sql"))
+            let mut transaction = pool.begin().await?;
+            sqlx::query("SET LOCAL jit = off")
+                .execute(&mut *transaction)
+                .await?;
+            let rows = sqlx::query_as::<_, Passing>(include_str!("rail_trip/trouble_live.sql"))
                 .bind(at)
                 .bind(at - Duration::hours(1))
                 .bind(start)
                 .persistent(false)
-                .fetch_all(pool)
-                .await
-                .map(Arc::new)
+                .fetch_all(&mut *transaction)
+                .await?;
+            transaction.commit().await?;
+            Ok::<_, sqlx::Error>(Arc::new(rows))
         })
         .await?;
     let mut alerts = Warnings::new();

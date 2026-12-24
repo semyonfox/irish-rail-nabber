@@ -1,16 +1,11 @@
-WITH booked AS (
-    SELECT lag(station_code) OVER journey AS from_code, station_code AS to_code,
-           arrival_delay_s - lag(departure_delay_s) OVER journey AS change_s,
-           lag(auto_arrival) OVER journey AS previous_auto, auto_arrival, valid_arrival
-    FROM rail_calls
+WITH changes AS (
+    SELECT from_code, to_code, unnest(changes_s) AS change_s
+    FROM rail_section_changes
     WHERE service_date >= $1::date - 28 AND service_date < $1
-      AND (scheduled_arrival IS NOT NULL OR actual_arrival IS NOT NULL OR auto_arrival)
-    WINDOW journey AS (PARTITION BY service_date, train_code ORDER BY stop_order)
+    ORDER BY from_code, to_code
 ), pairs AS (
     SELECT from_code, to_code, percentile_cont(0.5) WITHIN GROUP (ORDER BY change_s) AS median_s
-    FROM booked
-    WHERE previous_auto AND auto_arrival AND valid_arrival
-      AND from_code <> to_code AND abs(change_s) <= 3600
+    FROM changes
     GROUP BY from_code, to_code
     HAVING count(*) >= 20
 )

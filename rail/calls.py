@@ -8,7 +8,7 @@ from typing import NamedTuple
 from rail.rollups import RAIL_SEGMENT_DAYS_PER_RUN, RAIL_SEGMENT_LOOKBACK_DAYS, rail_day_params
 
 logger = logging.getLogger(__name__)
-RAIL_CALL_LOGIC = 3
+RAIL_CALL_LOGIC = 4
 SENSOR_OVERLAP_SECONDS = 180
 
 MOVEMENTS = """
@@ -20,6 +20,25 @@ FROM train_movements
 WHERE train_date = %(service_date)s
   AND fetched_at >= %(movements_from)s AND fetched_at < %(movements_to)s
 ORDER BY train_code, location_order, fetched_at DESC, id DESC
+"""
+
+
+SECTION_CHANGES = """
+INSERT INTO rail_section_changes (service_date, from_code, to_code, changes_s)
+WITH booked AS (
+    SELECT service_date, lag(station_code) OVER journey AS from_code, station_code AS to_code,
+           arrival_delay_s - lag(departure_delay_s) OVER journey AS change_s,
+           lag(auto_arrival) OVER journey AS previous_auto, auto_arrival, valid_arrival
+    FROM rail_calls
+    WHERE service_date = %s
+      AND (scheduled_arrival IS NOT NULL OR actual_arrival IS NOT NULL OR auto_arrival)
+    WINDOW journey AS (PARTITION BY service_date, train_code ORDER BY stop_order)
+)
+SELECT service_date, from_code, to_code, array_agg(change_s)
+FROM booked
+WHERE previous_auto AND auto_arrival AND valid_arrival
+  AND from_code <> to_code AND abs(change_s) <= 3600
+GROUP BY service_date, from_code, to_code
 """
 
 
@@ -121,6 +140,8 @@ async def rollup_rail_calls(pool):
                         for call in calls:
                             await copy.write_row(call)
                             count += 1
+                await conn.execute("DELETE FROM rail_section_changes WHERE service_date = %s", (day,))
+                await conn.execute(SECTION_CHANGES, (day,), prepare=False)
                 await conn.execute(
                     """INSERT INTO rail_call_rollup_days (service_date, calls, logic)
                        VALUES (%s, %s, %s)
