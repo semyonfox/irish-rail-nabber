@@ -121,6 +121,8 @@ vp test              # unit tests
 vp build             # production bundle
 ```
 
+`vp build` fails when the first load, the MapLibre chunk or the other pages go over their size budget in `dashboard/vite.config.ts`. Raise a budget only when the extra JavaScript is intended.
+
 The full Vite+ cheat sheet is checked in at `dashboard/AGENTS.md`.
 
 ### Vite dev proxy
