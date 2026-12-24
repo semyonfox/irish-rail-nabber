@@ -22,6 +22,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from context_collector import ContextCollector
 from rail.alert_impacts import compute_alert_impacts
+from rail.arrival_ranges import refresh_arrival_ranges
 from rail.calls import rollup_rail_calls
 from rail.feed_health import (
     FEED_HEALTH_INTERVAL,
@@ -903,6 +904,11 @@ class IrishRailDaemon:
                 asyncio.create_task(
                     self.schedule_task(
                         "rail-segments", partial(rollup_rail_segments, self.pool), 3600
+                    )
+                ),
+                asyncio.create_task(
+                    self.schedule_task(
+                        "arrival-ranges", partial(refresh_arrival_ranges, self.pool), 3600
                     )
                 ),
                 asyncio.create_task(

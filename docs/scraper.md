@@ -32,6 +32,7 @@ The April 2026 benchmark showed upstream refreshing trains about every 10s and b
 | Customer notices (`connect.irishrail.ie/realtime/messages`) | 120s, off with `RAIL_NOTICES=0` | notices are posted by hand, 20 or so live at once |
 | Alert impact matching | 15 min | only alerts that ended more than 2h ago, once each |
 | NTA rail timetable | 6h | conditional download, expand the window again each day |
+| Arrival ranges | 1h | score one finished day and refresh the published model once per day, outside 02:00 to 04:00 Dublin time |
 | Rail call history | 1h | up to three finished service days, newest first |
 | Rail segment rollup | 1h | one service day at a time from 04:00 the next morning, backfilling 3 older days per run |
 
@@ -149,6 +150,59 @@ automatic arrivals only and keeps the latest passing as the reference for the
 next stop. It keeps rejected observations with `valid_arrival` false. Raise `RAIL_CALL_LOGIC`
 to reprocess days recorded in `rail_call_rollup_days` with an earlier version.
 The lookback and 04:00 cut-off follow the segment rollup.
+
+### Arrival ranges
+
+A service gets a range only if it has beaten both Irish Rail's estimate and the
+train keeping its current delay on days it had never seen. We also check that the
+range contains roughly eight out of ten arrivals, including when trains are late.
+The check applies to a whole service, so an individual station can fare worse.
+Missing and hand-entered arrivals do not count as evidence that the estimate works.
+
+`rail/arrival_ranges.py` waits for the call rollup for a finished day and the
+60 preceding service dates. It takes the newest missing day among the last 21
+finished dates, at most one per hour, and skips the nightly dump. A transaction
+lock and `rail_range_days` cover overlapping starts and restarts. A run still
+going at 02:00 is cancelled. Backfilling an older date never moves the published
+window backwards.
+
+**History.** `rail/arrival_model.py` pairs an actual departure with later valid
+automatic arrivals on the same journey in `rail_calls`. At least 80% of the
+recorded arrivals at a destination must have been automatic. A sample is the
+arrival delay minus the departure delay, in seconds. `rail_arrival_ranges` stores
+sorted samples by train code and ordered station pair, with at least 30 examples.
+For a smaller group use the time left until scheduled arrival (under 10, 10–29,
+30–59 or 60+ minutes) and current delay (early, 0–119, 120–299 or 300+ seconds),
+then the whole pool. The fallback rows store distinct changes with cumulative
+counts. Finished calls have no fetch timestamp, so their time left is measured
+from actual departure. Replay and live lookups use the report time.
+
+**Replay.** Score against the previous publication, rebuilding from the preceding
+60 dates for backfills. `rail/arrival_replay.py` reads movement changes in fetch
+order up to 04:00 the following morning. On the first departure or timing point
+passing, apply the entire fetch and score stops beyond the furthest recorded
+movement with both a schedule and an estimate. Only then consult final outcomes.
+The replay follows the backtest's strict checks for automatic, positive runs,
+including timing points and adjacent run errors of at most an hour. This is
+stricter than the sensor overlap allowance for `usual`.
+
+**Calibration.** Add the 10th, 50th and 90th percentiles of delay change to the
+current delay. Store how many seconds each actual arrival fell outside the two
+outer times, zero inside. Widen both ends by the 80th percentile of those misses
+from the preceding 21 days, using rank `ceil(0.8 × (n + 1))`. Calibrate trains
+at least five minutes late separately. A backfill recalculates coverage in date
+order. The adjustment leaves the median and deadline counts alone.
+
+**Service check.** A service is the train code initial and ordered endpoints
+known at the time. `rail_range_scores` stores daily error sums and coverage.
+Over the latest 21 scored dates per service, require at least 500 predictions
+on at least 10 dates. Resample whole dates together 2,000 times, comparing the
+median's mean absolute error to the better alternative in each draw. Both the
+observed gain and the lower end of the 95% interval must exceed zero. Coverage
+must be 75–88% overall and separately for trains at least five minutes late.
+No late examples means no range. `rail_range_model` publishes eligible services,
+stations and both margins atomically with the distributions. A service can
+lose its range as new results arrive.
 
 ### Segment delay
 

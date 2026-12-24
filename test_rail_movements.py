@@ -2,11 +2,14 @@
 import io
 import unittest
 import zipfile
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, time
 from unittest.mock import AsyncMock
 
 from daemon import TYPE_MAP_REFRESH_INTERVAL, TYPE_MAP_RETRY_SECONDS, IrishRailDaemon
+from rail.arrival_ranges import Totals, calibrate, passes_gate
+from rail.arrival_replay import Call, Score, score_trains
 from rail.calls import Movement, final_calls
 from rail.notices import classify_service_alert, parse_service_alert
 from rail.timetable import WEEKDAYS, elapsed, expand, service_days, service_start
@@ -140,6 +143,39 @@ class FinalCallTests(unittest.TestCase):
         self.assertEqual(call[8:], (300, None, True, True))
         _, simultaneous = final_calls(day, [origin, stop._replace(arrival=origin.departure)])
         self.assertTrue(simultaneous[-1])
+
+
+class ArrivalRangeTests(unittest.TestCase):
+    def test_midnight_replay_uses_the_whole_fetch_but_no_later_estimate(self):
+        day = date(2026, 12, 22)
+        fetched = datetime(2026, 12, 22, 23, 58)
+        source = Call(fetched, 1, "X", "O", None, time(23, 53), None,
+                      None, time(23, 58), False)
+        target = Call(fetched, 2, "Y", "D", time(0, 5), None, time(0, 11),
+                      None, None, False)
+        final = target._replace(fetched=datetime(2026, 12, 23, 0, 10),
+                                arrival=time(0, 9), expected=time(0, 9), auto=True)
+        scores = defaultdict(Score)
+        score_trains([("P1", [source, target, final])], day, {3: (-120, -60, 0)}, {"Y"}, scores)
+        self.assertEqual(scores["P X>Y"].row(day, "P X>Y"),
+                         (day, "P X>Y", 1, 0, 120, 60, [], [0]))
+
+    def test_the_scored_day_cannot_widen_its_own_range(self):
+        first, next_day = date(2026, 12, 22), date(2026, 12, 23)
+        rows = [(first, "A", [0] * 10, [60] * 10),
+                (next_day, "A", [40] * 10, [40] * 10),
+                (next_day, "B", [30] * 10, [90] * 10)]
+        coverage, _ = calibrate(rows, first, next_day)
+        self.assertEqual(coverage, [(10, 0, first, "A"), (10, 10, next_day, "A"),
+                                    (0, 0, next_day, "B")])
+
+    def test_gate_closes_for_bad_late_coverage_or_an_uncertain_gain(self):
+        good = Totals(50, 40, 10, 8, 500, 600, 700)
+        self.assertTrue(passes_gate([good] * 10))
+        self.assertFalse(passes_gate([good] * 9))
+        self.assertFalse(passes_gate([good._replace(late_covered=7)] * 10))
+        self.assertFalse(passes_gate([good._replace(covered=45)] * 10))
+        self.assertFalse(passes_gate([good] * 9 + [good._replace(history=1200)]))
 
 
 class MovementDedupTests(unittest.IsolatedAsyncioTestCase):
