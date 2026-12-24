@@ -288,7 +288,9 @@ type TripAlert { id: String!, mode: AlertMode!, from: String!, to: String!, days
 
 Register after permission is granted. Send the Expo address without keys,
 or the browser subscription endpoint with its two base64url keys.
-Keep the returned token on the device. It is returned only once.
+Keep the returned token on the device. It is returned only once. Registering
+the same address again replaces the device and deletes its rules, so a client
+that lost its token can start again.
 On opening My trip call `alertDevice`, a mutation because it records use at
 most once a day. Missing tokens and unknown or unowned alert IDs give
 `Alert not found` for otherwise valid requests.

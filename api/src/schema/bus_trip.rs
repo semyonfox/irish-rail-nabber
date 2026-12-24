@@ -340,18 +340,20 @@ impl BusTripQuery {
             let times = position::load(ctx, stops.version, now, requests).await?;
             for bus in buses.iter_mut().filter(|b| b.service_date == today) {
                 if let Some(t) = times.get(&bus.trip_id) {
-                    t.apply(
-                        bus.boarding,
-                        &mut bus.departure_source,
-                        &mut bus.expected_departure,
-                        &mut bus.departure_delay_minutes,
-                    );
-                    t.apply(
-                        bus.alighting,
-                        &mut bus.arrival_source,
-                        &mut bus.expected_arrival,
-                        &mut bus.arrival_delay_minutes,
-                    );
+                    t.apply(&mut [
+                        position::Shown {
+                            sequence: bus.boarding,
+                            source: &mut bus.departure_source,
+                            expected: &mut bus.expected_departure,
+                            minutes: &mut bus.departure_delay_minutes,
+                        },
+                        position::Shown {
+                            sequence: bus.alighting,
+                            source: &mut bus.arrival_source,
+                            expected: &mut bus.expected_arrival,
+                            minutes: &mut bus.arrival_delay_minutes,
+                        },
+                    ]);
                 }
             }
         }

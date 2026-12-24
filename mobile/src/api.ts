@@ -148,7 +148,11 @@ const busStop = z.object({
   longitude: longitude.nullable(),
 });
 
-const busTimeSource = z.enum(["REPORTED", "CARRIED_FORWARD", "NONE"]);
+const busTimeSource = z
+  .string()
+  .pipe(
+    z.enum(["REPORTED", "CARRIED_FORWARD", "POSITION", "NONE"]).catch("NONE"),
+  );
 const busState = z
   .string()
   .pipe(z.enum(["LIVE", "CANCELLED", "SCHEDULED", "UNKNOWN"]).catch("UNKNOWN"));
@@ -540,6 +544,24 @@ export function createApi(getToken: TokenGetter) {
         signal,
       );
       return decode(z.array(busDeparture), field("busStopBoard"));
+    },
+    async alerts<T>(
+      document: string,
+      schema: z.ZodType<T>,
+      variables: Record<string, unknown>,
+    ) {
+      const parsed = decode(
+        envelope,
+        await request(
+          "/graphql",
+          getToken,
+          new AbortController().signal,
+          limits,
+          JSON.stringify({ query: document, variables }),
+        ),
+      );
+      if (parsed.errors?.length) throw new Error(parsed.errors[0].message);
+      return decode(schema, parsed.data?.result);
     },
     async me(signal: AbortSignal) {
       return decode(me, await request("/auth/me", getToken, signal, limits));

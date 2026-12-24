@@ -150,6 +150,13 @@ impl TripAlertMutation {
             .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
+        // the address is unguessable and the old token may be lost for good, so a
+        // repeat registration starts empty instead of locking the device out
+        sqlx::query("DELETE FROM rail_push_subscribers WHERE endpoint=$1")
+            .bind(&input.endpoint)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
         let id = sqlx::query_scalar::<_, Uuid>(
             "INSERT INTO rail_push_subscribers
             (token_hash, kind, endpoint, p256dh, auth_secret)
@@ -509,6 +516,13 @@ mod tests {
             .await;
             assert_eq!(r.errors.is_empty(), n <= 20);
         }
+        let again = json!({"input":{"kind":"EXPO","endpoint":"ExponentPushToken[private_test_endpoint_2]"}});
+        sqlx::query("DELETE FROM api_daily_usage")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(run(register, again).await.errors.is_empty());
+        assert!(run(read, json!({"token":tokens[1]})).await.errors[0].message == "Alert not found");
         let r = run(
             "mutation($token:String!){deleteAlertDevice(token:$token)}",
             json!({"token":tokens[0]}),

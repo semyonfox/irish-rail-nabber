@@ -12,15 +12,18 @@ import {
   busStatus,
   operatorInfo,
   orderBuses,
+  positionNote,
 } from "./bus-trip";
 import type { DelayStatus } from "./delay";
 import type { Trip } from "./saved-trips";
 import { useApi } from "./session";
 import { spokenStatus } from "./stop-list";
 import { TrainJourney } from "./train-journey";
+import { TripAlerts } from "./trip-alerts";
 import {
   dayLabel,
   departure,
+  heustonNotice,
   orderTrains,
   tripStatus,
   tripTime,
@@ -130,6 +133,7 @@ function DepartureTime({
 
 function TrainRow({
   train,
+  to,
   now,
   stale,
   headline,
@@ -140,6 +144,7 @@ function TrainRow({
   onPress,
 }: {
   train: TripTrain;
+  to: string;
   now: number;
   stale: boolean;
   headline: boolean;
@@ -173,7 +178,10 @@ function TrainRow({
     .filter(Boolean)
     .join(" · ");
   const report = train.lastLocation
-    ? [train.lastSeenAt && tripTime(train.lastSeenAt, now), train.lastLocation]
+    ? [
+        train.lastSeenAt && tripTime(train.lastSeenAt, now),
+        heustonNotice(train, to, now) ?? train.lastLocation,
+      ]
         .filter(Boolean)
         .join(" · ")
     : null;
@@ -283,6 +291,7 @@ function BusRow({
   const time = tripTime(leaving, now);
   const { label, tone } = busStatus(bus, now, stale);
   const arrival = busArrival(bus, now, stale);
+  const position = positionNote(bus, now);
   const details = [
     leaving !== bus.scheduledDeparture &&
       `Scheduled ${tripTime(bus.scheduledDeparture, now)}`,
@@ -297,6 +306,7 @@ function BusRow({
     `Departure ${time}`,
     spokenStatus(label, bus.departureDelayMinutes),
     arrival,
+    position,
     details,
     "Show stops",
   ]
@@ -327,6 +337,11 @@ function BusRow({
           tone={tone}
         />
         {arrival ? <Copy variant="label">{arrival}</Copy> : null}
+        {position ? (
+          <Copy variant="small" tone="secondary">
+            {position}
+          </Copy>
+        ) : null}
         {details ? (
           <Copy variant="small" tone="secondary">
             {details}
@@ -342,9 +357,11 @@ export function TripBoard({
   direction,
   onTime,
   saving,
+  saved,
   children,
 }: {
   trip: Trip;
+  saved: boolean;
   direction: ReactNode;
   onTime: (value?: string) => void;
   saving: boolean;
@@ -400,6 +417,14 @@ export function TripBoard({
       ? "Next departure"
       : "Next train";
 
+  const alerts = saved ? (
+    <TripAlerts
+      key={`${from}:${to}`}
+      trip={trip}
+      departure={(buses?.next ?? next)?.scheduledDeparture}
+    />
+  ) : null;
+
   function group(title: string, rows: TripTrain[] | TripBus[]) {
     if (!rows.length) return null;
     return (
@@ -423,6 +448,7 @@ export function TripBoard({
               <TrainRow
                 key={`${row.trainCode}:${row.trainDate}`}
                 train={row}
+                to={to}
                 headline={row === next}
                 later={rows === later}
                 stale={stale}
@@ -502,6 +528,7 @@ export function TripBoard({
               buses.headline,
             )}
           {children}
+          {alerts}
           {buses && group("Later buses", buses.later)}
           <BusAttribution />
         </>
@@ -529,6 +556,7 @@ export function TripBoard({
             headline,
           )}
           {children}
+          {alerts}
           {group("Later trains", later)}
           {group("Earlier trains", earlier)}
           <Copy variant="small" tone="secondary">

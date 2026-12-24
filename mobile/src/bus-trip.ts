@@ -2,6 +2,8 @@ import type { TripBus } from "./api";
 import { delayStatus, type DelayStatus } from "./delay";
 import { dayLabel, tripTime } from "./trip";
 
+export const positionLabel = "Worked out from its position";
+
 function scheduledOnly(bus: TripBus, now: number) {
   return (
     bus.state !== "LIVE" ||
@@ -14,7 +16,9 @@ function hasDeparture(bus: TripBus) {
     bus.departureSource !== "NONE" &&
     bus.expectedDeparture !== null &&
     bus.departureDelayMinutes !== null &&
-    (bus.tracked || bus.departureDelayMinutes !== 0)
+    (bus.tracked ||
+      bus.departureSource === "POSITION" ||
+      bus.departureDelayMinutes !== 0)
   );
 }
 
@@ -41,6 +45,11 @@ export function busStatus(
   if (stale && delay === 0)
     return { label: "Live time out of date", tone: "secondary" };
   const { label, tone } = delayStatus(delay);
+  if (bus.departureSource === "POSITION")
+    return {
+      label: `${stale ? "Last estimate" : "Estimated"} ${label === "On time" ? "on time" : label}`,
+      tone,
+    };
   const source =
     bus.departureSource === "CARRIED_FORWARD" ? " from an earlier stop" : "";
   return { label: (stale ? "Last report: " : "") + label + source, tone };
@@ -61,7 +70,9 @@ export function busArrival(bus: TripBus, now: number, stale: boolean) {
     scheduledOnly(bus, now) ||
     !bus.expectedArrival ||
     bus.arrivalSource === "NONE" ||
-    (!bus.tracked && bus.arrivalDelayMinutes === 0)
+    (!bus.tracked &&
+      bus.arrivalSource !== "POSITION" &&
+      bus.arrivalDelayMinutes === 0)
   )
     return `Scheduled arrival ${tripTime(bus.scheduledArrival, now, day)}`;
   const sameSource =
@@ -72,6 +83,15 @@ export function busArrival(bus: TripBus, now: number, stale: boolean) {
       : "";
   const label = stale ? "Last arrival estimate" : "Expected arrival";
   return `${label} ${tripTime(bus.expectedArrival, now, day)}${source}`;
+}
+
+export function positionNote(bus: TripBus, now: number) {
+  if (bus.state === "CANCELLED" || scheduledOnly(bus, now)) return null;
+  const departure = bus.departureSource === "POSITION" && hasDeparture(bus);
+  const arrival = bus.arrivalSource === "POSITION" && !!bus.expectedArrival;
+  if (departure && arrival) return positionLabel;
+  if (departure) return `Departure ${positionLabel.toLowerCase()}`;
+  return arrival ? `Arrival ${positionLabel.toLowerCase()}` : null;
 }
 
 export function orderBuses(buses: TripBus[], now: number) {

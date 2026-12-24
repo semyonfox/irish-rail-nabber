@@ -35,6 +35,18 @@ The basemap comes from [OpenFreeMap](https://openfreemap.org), which needs no ke
 
 For browser development use `pnpm start --web`. Leaflet provides the web map. A browser on a different origin needs an API that allows that origin via CORS.
 
+## Delay alerts
+
+The app offers alerts only when `tripAlertConfig.enabled` is true and the build names an Expo project. Without the project it shows nothing, so a build made before the steps below still works.
+
+Android push needs these once, from the person who owns the accounts:
+
+1. An Expo account and `pnpm dlx eas-cli init`, which writes `extra.eas.projectId` into `app.json`.
+2. A Firebase project with an Android app for `ie.semyon.traein`. Save its `google-services.json` in `mobile/` and set `android.googleServicesFile` to `./google-services.json` in `app.json`.
+3. A Firebase service account key for FCM V1, uploaded with `pnpm dlx eas-cli credentials`. It is a secret and stays out of the repository.
+
+Both `app.json` changes alter the native build, so they need a new APK. [Trip alerts](../docs/trip-alerts.md) covers the server side.
+
 ## Builds and over-the-air updates
 
 Builds and JS updates go through EAS. Store builds come from `eas build`. Changes that only touch JS, styles or assets ship as updates with no store review.

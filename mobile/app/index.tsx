@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
+import { useRouter } from "expo-router";
+import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
 
+import { alertRoute, deleteTripAlerts, type AlertRoute } from "../src/alerts";
 import type { BusStop } from "../src/api";
 import { BusStopSearch, stopLabel } from "../src/bus-stops";
+import { onAlertOpened } from "../src/notifications";
 import type { SavedStation } from "../src/saved-stations";
 import {
   loadSavedTrips,
@@ -11,6 +14,7 @@ import {
   tripKey,
   type Trip,
 } from "../src/saved-trips";
+import { useApi } from "../src/session";
 import { StationSearch, useStations } from "../src/station-search";
 import { usePalette } from "../src/theme";
 import { returnDirection } from "../src/trip";
@@ -217,7 +221,32 @@ export default function MyTrip() {
   const [active, setActive] = useState<Trip>();
   const [picking, setPicking] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string>();
+  // a tapped alert opens the trip afresh, even over another service's stops
+  const [visit, setVisit] = useState(0);
+  const api = useApi();
+  const router = useRouter();
+
+  const openAlert = useEffectEvent((route: AlertRoute) => {
+    for (const { original } of saved ?? []) {
+      const directions =
+        original.mode === "bus" ? [original] : [original, reverse(original)];
+      const trip = directions.find((item) => {
+        const { mode, from, to } = alertRoute(item);
+        return mode === route.mode && from === route.from && to === route.to;
+      });
+      if (!trip) continue;
+      router.navigate("/");
+      setVisit((count) => count + 1);
+      select(trip);
+      return;
+    }
+  });
+  const loaded = !!saved;
+  useEffect(
+    () => (loaded ? onAlertOpened((route) => openAlert(route)) : undefined),
+    [loaded],
+  );
 
   useEffect(() => {
     void loadSavedTrips().then((trips) => {
@@ -232,13 +261,6 @@ export default function MyTrip() {
     });
   }, []);
 
-  if (!saved)
-    return (
-      <Screen title="My trip">
-        <Skeleton label="Loading saved trips" />
-      </Screen>
-    );
-
   function select(route: Trip) {
     const original = saved?.find(
       (item) => tripKey(item.original) === tripKey(route),
@@ -247,7 +269,7 @@ export default function MyTrip() {
       original && original.mode !== "bus" && isReturn(original, route)
         ? reverse(original)
         : (original ?? route);
-    setError(false);
+    setError(undefined);
     setSaved((entries) =>
       entries?.map((entry) =>
         tripKey(entry.original) === tripKey(trip)
@@ -258,6 +280,13 @@ export default function MyTrip() {
     setActive(trip);
     setPicking(false);
   }
+
+  if (!saved)
+    return (
+      <Screen title="My trip">
+        <Skeleton label="Loading saved trips" />
+      </Screen>
+    );
 
   if (!active || picking)
     return (
@@ -273,15 +302,22 @@ export default function MyTrip() {
   const entry = saved.find(({ original }) => tripKey(original) === key);
   const reversed = entry && isReturn(entry.original, active);
 
-  async function save(next: SavedTrip[], updated?: Trip) {
+  async function save(next: SavedTrip[], updated?: Trip, removed?: Trip) {
     setSaving(true);
+    try {
+      if (removed) await deleteTripAlerts(api, removed);
+    } catch {
+      setError("Its delay alerts could not be turned off, so it was kept.");
+      setSaving(false);
+      return;
+    }
     try {
       await storeTrips(next.map(({ original }) => original));
       setSaved(next);
       if (updated) setActive(updated);
-      setError(false);
+      setError(undefined);
     } catch {
-      setError(true);
+      setError("Try again in a moment.");
     } finally {
       setSaving(false);
     }
@@ -289,8 +325,9 @@ export default function MyTrip() {
 
   return (
     <TripBoard
-      key={key}
+      key={`${key}:${visit}`}
       trip={active}
+      saved={!!entry}
       saving={saving}
       onTime={(arriveBy) => {
         if (active.mode === "bus") return;
@@ -344,17 +381,19 @@ export default function MyTrip() {
             primary={!entry}
             busy={saving}
             onPress={() =>
-              void save(
-                entry
-                  ? saved.filter((item) => item !== entry)
-                  : [{ original: active, current: active }, ...saved],
-              )
+              void (entry
+                ? save(
+                    saved.filter((item) => item !== entry),
+                    undefined,
+                    entry.original,
+                  )
+                : save([{ original: active, current: active }, ...saved]))
             }
           />
         </View>
         {error ? (
           <Notice title="Could not update saved trips" darken>
-            Try again in a moment.
+            {error}
           </Notice>
         ) : null}
       </View>

@@ -58,12 +58,11 @@ export function StopList({
       {calls.map((call, index) => {
         const endpoint = index === start ? "From" : index === end ? "To" : null;
         const here = index === position && !stale;
-        const { delay, change } = call;
+        const { delay, change, source } = call;
         const status = stopStatus(call, stale, bus);
         const heading = [endpoint, here && marker].filter(Boolean).join(" · ");
         const scheduled = call.scheduled && `Scheduled ${call.scheduled}`;
         const event = call.event && `${call.event} ${call.time}`;
-        const source = call.carried && "From an earlier stop";
         const accessible = [
           heading,
           call.name,
@@ -132,7 +131,7 @@ export function StopList({
                 {event ? <Copy variant="small">{event}</Copy> : null}
               </View>
             ) : null}
-            {status ? (
+            {status || source ? (
               <View
                 style={{
                   flexDirection: "row",
@@ -142,9 +141,11 @@ export function StopList({
                   alignItems: "center",
                 }}
               >
-                <Copy variant="label" tone={status.tone}>
-                  {status.label}
-                </Copy>
+                {status ? (
+                  <Copy variant="label" tone={status.tone}>
+                    {status.label}
+                  </Copy>
+                ) : null}
                 {source ? (
                   <Copy variant="small" tone="secondary">
                     {source}

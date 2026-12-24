@@ -203,19 +203,48 @@ impl Schedule {
 
 pub(super) struct Times(HashMap<i32, (String, i32)>);
 
+pub(super) struct Shown<'a> {
+    pub sequence: i32,
+    pub source: &'a mut BusTimeSource,
+    pub expected: &'a mut Option<String>,
+    pub minutes: &'a mut Option<i32>,
+}
+
 impl Times {
-    pub fn apply(
-        &self,
-        sequence: i32,
-        source: &mut BusTimeSource,
-        expected: &mut Option<String>,
-        minutes: &mut Option<i32>,
-    ) {
-        if *source == BusTimeSource::CarriedForward {
-            if let Some((at, delay)) = self.0.get(&sequence) {
-                *source = BusTimeSource::Position;
-                *expected = Some(at.clone());
-                *minutes = Some(*delay);
+    /// Replaces carried times in stop order, unless that would put a stop before
+    /// an earlier one or after a later one whose time isn't from the position.
+    pub fn apply(&self, calls: &mut [Shown]) {
+        let mut found: Vec<_> = calls
+            .iter()
+            .map(|call| {
+                (*call.source == BusTimeSource::CarriedForward)
+                    .then(|| self.0.get(&call.sequence))
+                    .flatten()
+            })
+            .collect();
+        // a refused stop keeps its carried time, which can then rule out another
+        while let Some(refused) = (0..calls.len()).find(|&i| {
+            found[i].is_some_and(|(at, _)| {
+                calls
+                    .iter()
+                    .zip(&found)
+                    .enumerate()
+                    .any(|(j, (call, new))| {
+                        new.is_none()
+                            && call.expected.as_ref().is_some_and(|other| {
+                                // whole-second UTC strings sort in time order
+                                (j < i && other > at) || (j > i && other < at)
+                            })
+                    })
+            })
+        }) {
+            found[refused] = None;
+        }
+        for (call, new) in calls.iter_mut().zip(found) {
+            if let Some((at, delay)) = new {
+                *call.source = BusTimeSource::Position;
+                *call.expected = Some(at.clone());
+                *call.minutes = Some(*delay);
             }
         }
     }
@@ -372,7 +401,12 @@ mod tests {
         let apply = |sequence, mut source| {
             let mut expected = Some("original".into());
             let mut minutes = Some(5);
-            times.apply(sequence, &mut source, &mut expected, &mut minutes);
+            times.apply(&mut [Shown {
+                sequence,
+                source: &mut source,
+                expected: &mut expected,
+                minutes: &mut minutes,
+            }]);
             (source, expected, minutes)
         };
         use BusTimeSource::{CarriedForward, Position, Reported};
@@ -388,6 +422,29 @@ mod tests {
         }
         for sequence in [20, 40, 50] {
             assert_eq!(apply(sequence, CarriedForward).0, CarriedForward);
+        }
+        for (seconds, source) in [(-60, CarriedForward), (0, Position)] {
+            let mut departure = (CarriedForward, Some(instant(now)), Some(5));
+            let mut arrival = (
+                Reported,
+                Some(instant(now + Duration::seconds(seconds))),
+                Some(1),
+            );
+            times.apply(&mut [
+                Shown {
+                    sequence: 30,
+                    source: &mut departure.0,
+                    expected: &mut departure.1,
+                    minutes: &mut departure.2,
+                },
+                Shown {
+                    sequence: 60,
+                    source: &mut arrival.0,
+                    expected: &mut arrival.1,
+                    minutes: &mut arrival.2,
+                },
+            ]);
+            assert_eq!(departure.0, source);
         }
         let turn = Line::new(&[(53.0, -6.0), (53.02, -6.0), (53.0, -6.0)]).unwrap();
         let mut at_turn = vehicle;

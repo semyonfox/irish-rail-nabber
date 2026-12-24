@@ -1,4 +1,5 @@
 import type { BusTripStops, JourneyStop } from "./api";
+import { positionLabel } from "./bus-trip";
 import { tripTime } from "./trip";
 
 export type Call = {
@@ -11,7 +12,7 @@ export type Call = {
   delay: number | null;
   change: { minutes: number; since: string } | null;
   skipped?: boolean;
-  carried?: boolean;
+  source?: string | null;
 };
 
 const seconds = (time: string) =>
@@ -122,10 +123,20 @@ export function busCalls(data: BusTripStops, now: number) {
       scheduled: tripTime(stop.scheduled, now),
       time: expected && tripTime(expected, now),
       event: expected ? "Expected" : null,
-      delay: expected ? stop.delayMinutes : null,
+      // zero from a position is an estimate, not a report of running on time
+      delay:
+        expected && !(stop.source === "POSITION" && stop.delayMinutes === 0)
+          ? stop.delayMinutes
+          : null,
       change,
       skipped: stop.skipped && data.state !== "CANCELLED",
-      carried: !!expected && stop.source === "CARRIED_FORWARD",
+      source: !expected
+        ? null
+        : stop.source === "POSITION"
+          ? positionLabel
+          : stop.source === "CARRIED_FORWARD"
+            ? "From an earlier stop"
+            : null,
     };
   });
   return { calls, position, marker: "Next predicted stop" };

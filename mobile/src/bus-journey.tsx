@@ -81,7 +81,9 @@ export function BusJourney({
           {operator ? <Copy variant="label">{operator}</Copy> : null}
           {state === "LIVE" ? (
             <Copy variant="small" tone="secondary">
-              Expected times are NTA predictions.
+              {data.stops.some((stop) => stop.source === "POSITION")
+                ? "Estimates use NTA forecasts or the bus’s position."
+                : "Expected times are NTA predictions."}
             </Copy>
           ) : null}
           <StopList

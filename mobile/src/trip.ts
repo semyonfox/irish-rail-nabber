@@ -70,6 +70,23 @@ export function orderTrains(trains: TripTrain[], now: number) {
   };
 }
 
+// irish rail stops reporting after park west, so an overdue train looks stuck there
+export function heustonNotice(train: TripTrain, to: string, now: number) {
+  const point = train.lastLocation
+    ?.trim()
+    .replace(/^(?:departed|arrived|passed)(?: at)? /i, "");
+  if (
+    to === "HSTON" &&
+    (train.state === "LIVE" || train.state === "DEPARTED") &&
+    train.expectedArrival &&
+    Date.parse(train.expectedArrival) < now &&
+    point &&
+    /^Park West(?: (?:and|&) Cherry Orchard)?$/i.test(point)
+  )
+    return "Last reported at Park West. Arrival at Heuston unconfirmed.";
+  return null;
+}
+
 export function tripStatus(
   train: TripTrain,
   stale: boolean,

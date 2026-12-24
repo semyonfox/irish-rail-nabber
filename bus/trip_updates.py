@@ -141,8 +141,7 @@ FRESHNESS_SQL = """INSERT INTO bus_trip_update_freshness
             EXCLUDED.source_timestamp,
             bus_trip_update_freshness.source_timestamp
         ),
-        schedule_relationship = EXCLUDED.schedule_relationship,
-        trip_id = EXCLUDED.trip_id"""
+        schedule_relationship = EXCLUDED.schedule_relationship"""
 
 STOP_OBSERVATION_SQL = """INSERT INTO bus_stop_observations
     (feed_version_id, entity_id, trip_id, route_id, service_date,

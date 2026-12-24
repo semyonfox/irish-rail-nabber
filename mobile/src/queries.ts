@@ -248,3 +248,70 @@ export const BUS_STOP_BOARD = `
     }
   }
 `;
+
+export const ALERT_CONFIG = `
+  query TripAlertConfig {
+    result: tripAlertConfig {
+      enabled
+    }
+  }
+`;
+
+export const REGISTER_ALERT_DEVICE = `
+  mutation RegisterAlertDevice($input: AlertDeviceInput!) {
+    result: registerAlertDevice(input: $input) {
+      id
+      token
+    }
+  }
+`;
+
+const tripAlert = `
+  id
+  mode
+  from
+  to
+  days
+  startsAt
+  endsAt
+  minDelayMinutes
+`;
+
+export const ALERT_DEVICE = `
+  mutation AlertDevice($token: String!) {
+    result: alertDevice(token: $token) {
+      id
+      quietStartsAt
+      quietEndsAt
+      alerts {
+        ${tripAlert}
+      }
+    }
+  }
+`;
+
+export const SAVE_TRIP_ALERT = `
+  mutation SaveTripAlert($token: String!, $input: TripAlertInput!, $id: String) {
+    result: saveTripAlert(token: $token, input: $input, id: $id) {
+      ${tripAlert}
+    }
+  }
+`;
+
+export const DELETE_TRIP_ALERT = `
+  mutation DeleteTripAlert($token: String!, $id: String!) {
+    result: deleteTripAlert(token: $token, id: $id)
+  }
+`;
+
+export const SET_ALERT_QUIET_HOURS = `
+  mutation SetAlertQuietHours($token: String!, $startsAt: String!, $endsAt: String!) {
+    result: setAlertQuietHours(token: $token, startsAt: $startsAt, endsAt: $endsAt)
+  }
+`;
+
+export const DELETE_ALERT_DEVICE = `
+  mutation DeleteAlertDevice($token: String!) {
+    result: deleteAlertDevice(token: $token)
+  }
+`;

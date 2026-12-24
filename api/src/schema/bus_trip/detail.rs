@@ -141,14 +141,16 @@ pub(super) async fn load(
         let request = run.route.request(&trip_id, run.route_short_name.as_deref());
         let times = position::load(ctx, version, now, request.into_iter()).await?;
         if let Some(t) = times.get(&trip_id) {
-            for stop in &mut stops {
-                t.apply(
-                    stop.sequence,
-                    &mut stop.source,
-                    &mut stop.expected,
-                    &mut stop.delay_minutes,
-                );
-            }
+            let mut calls: Vec<_> = stops
+                .iter_mut()
+                .map(|stop| position::Shown {
+                    sequence: stop.sequence,
+                    source: &mut stop.source,
+                    expected: &mut stop.expected,
+                    minutes: &mut stop.delay_minutes,
+                })
+                .collect();
+            t.apply(&mut calls);
         }
     }
     Ok(Some(BusTripStops {
