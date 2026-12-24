@@ -160,7 +160,11 @@ async def refresh_delay_history_rollups(pool) -> None:
     a train's call at a station counts once, in the hour its board entry last
     changed. counting every stored row would weigh late trains more, because
     their entries change more often. the trailing buckets are replaced because a
-    call moves out of an hour when it changes again in the next one"""
+    call moves out of an hour when it changes again in the next one.
+
+    a call is only repeated if its entry sits unchanged for over two hours and
+    then changes, because its old hour is final by then. boards list a call 90
+    minutes ahead, so the train has to be stuck half an hour past its time"""
     async with pool.connection() as conn:
         await conn.execute(
             """DELETE FROM delay_history_hourly

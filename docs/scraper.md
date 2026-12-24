@@ -83,6 +83,8 @@ The snapshot, event and movement tables are hypertables on `fetched_at`, which i
 
 `delay_history_hourly` counts each train's call at a station once, with its last delay, in the hour its board entry last changed. The task replaces the current hour and the two before it every 5 minutes, because a call moves on when its entry changes again. After that an hour is final.
 
+A call can count in two hours if its entry stays the same for over two hours and then changes. Boards list a train 90 minutes ahead, so this needs one stuck for at least 30 minutes past its expected time without a single update.
+
 Hours stored before this counted every change to a board entry instead, so they hold several times more events and lean towards late trains, whose entries change more often. Totals that span both are weighted towards the older hours.
 
 ### Customer notices
