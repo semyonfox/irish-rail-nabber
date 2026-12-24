@@ -166,9 +166,9 @@ def evaluate(row, now, thresholds, selected, recovering):
     groups = []
     if decision.number:
         if quiet(now, row["quiet_start"], row["quiet_end"]):
-            decision = Decision("quiet", decision.number)
+            decision = Decision("quiet")
         elif recovering:
-            decision = Decision("recovery", decision.number)
+            decision = Decision("recovery")
         first, overlap = [], []
         for alert, owner in zip(row["ids"], row["owners"], strict=True):
             key = owner, row["service_date"], row["train_code"]
@@ -209,7 +209,8 @@ async def record(cursor, stage, now, mode, batch):
         INSERT INTO rail_trip_alert_log (stage, decided_at, mode, alert_id, subscriber_id,
             service_date, train_code, decision, alert_number, scheduled_departure,
             expected_departure, delay_minutes, cancelled, evidence)
-        SELECT %s,%s,%s,a.id,a.subscriber_id,b.service_date,b.train_code,b.decision,b.alert_number,
+        SELECT %s,%s,%s,a.id,a.subscriber_id,b.service_date,b.train_code,b.decision,
+            CASE WHEN %s THEN b.alert_number END,
             b.scheduled_departure,b.expected_departure,b.delay_minutes,b.cancelled,
             b.evidence || jsonb_build_object('updated_at',a.updated_at)
         FROM jsonb_to_recordset(%s) AS b(
@@ -219,7 +220,7 @@ async def record(cursor, stage, now, mode, batch):
         CROSS JOIN LATERAL unnest(b.ids) member
         JOIN rail_trip_alerts a ON a.id=member AND a.updated_at <= transaction_timestamp()
         ON CONFLICT DO NOTHING RETURNING id, decision
-    """, (stage, now, mode, Jsonb(batch)))
+    """, (stage, now, mode, stage == "log", Jsonb(batch)))
     return [r["id"] for r in await cursor.fetchall() if r["decision"] in
             ("cancelled", "delayed", "delay_increased")]
 
@@ -231,6 +232,10 @@ async def decisions(pool, thresholds, now, stage):
         if not (await cursor.fetchone())["locked"]:
             return []
         await cursor.execute("SET LOCAL statement_timeout = '30s'")
+        await cursor.execute("""
+            DELETE FROM rail_trip_alert_log WHERE stage='send' AND claimed_at IS NULL
+              AND decision IN ('delayed','delay_increased','cancelled')
+        """)
         if stage == "log":
             await cursor.execute("INSERT INTO trip_alert_silent_checks VALUES (%s) ON CONFLICT DO NOTHING", (now,))
         seen = await polls(cursor, now)

@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS rail_trip_alert_log (
 );
 
 CREATE INDEX IF NOT EXISTS trip_alert_latest ON rail_trip_alert_log (alert_id, service_date, train_code, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS trip_alert_pending
+    ON rail_trip_alert_log (subscriber_id, mode, service_date, train_code)
+    WHERE stage='send' AND claimed_at IS NULL AND decision IN ('delayed','delay_increased','cancelled');
 CREATE INDEX IF NOT EXISTS trip_alert_claims ON rail_trip_alert_log (claimed_at) WHERE claimed_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS trip_alert_retries ON rail_trip_alert_log (retried_at) WHERE retried_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS trip_alert_receipts ON rail_trip_alert_log (sent_at) WHERE receipt_id IS NOT NULL;

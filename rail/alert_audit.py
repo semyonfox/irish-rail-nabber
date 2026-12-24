@@ -66,9 +66,13 @@ WITH calls AS MATERIALIZED (
       AND extract(isodow FROM local_time::date -
           CASE WHEN a.ends_at<a.starts_at AND local_time::time<a.ends_at THEN 1 ELSE 0 END)=ANY(a.days)
     ORDER BY a.subscriber_id,t.train_code,t.at
+), latest AS (
+    SELECT DISTINCT ON (subscriber_id,mode,train_code) mode,source,decision
+    FROM decisions WHERE subscriber_id IS NOT NULL AND (notified OR decision IN ('quiet','recovery'))
+    ORDER BY subscriber_id,mode,train_code,id DESC
 ), outcomes AS (
     SELECT * FROM predictions UNION ALL SELECT * FROM missed
-    UNION ALL SELECT mode,source,decision FROM decisions WHERE decision IN ('quiet','recovery')
+    UNION ALL SELECT mode,source,decision FROM latest WHERE decision IN ('quiet','recovery')
 )
 SELECT mode,source,outcome,count(*) FROM outcomes GROUP BY 1,2,3 ORDER BY 1,2,3
 """

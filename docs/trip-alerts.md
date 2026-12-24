@@ -13,8 +13,9 @@ The bus daemon writes the trip ID and service date on its next NTA poll.
   In `log` the daemon records decisions without making push requests.
   Only `send` contacts providers. A change of stage never replays old decisions.
 - Set `TRIP_ALERTS_ALLOW` on the rail daemon to a comma-separated list of device
-  UUIDs for a limited trial. An empty value blocks every device. Omitting the
-  variable allows all devices. The example file leaves it empty.
+  UUIDs for a limited trial. Only the exact value `all` opens delivery to everyone.
+  An unset, empty or malformed list blocks all sends and receipt checks.
+  A trailing comma or mixing `all` with UUIDs invalidates the whole list.
 - `TRIP_ALERTS_MAX_DEVICES` caps registrations on the API, initially at 5,000.
   The daily limits are 100 operations and 20 registration attempts per IP,
   and 30 operations per device. A device can have ten rules.
@@ -33,12 +34,21 @@ an alert. Its position never supplies the delay.
 
 One device can get two delay notices per vehicle and service day. The second
 needs another ten minutes of delay. A cancellation has a separate slot.
-A decision during quiet hours or the first five minutes after a stale feed
-or a long gap in checks consumes its slot without sending. The daemon checks
-the rule, feed, departure and quiet hours again at delivery.
+During quiet hours and the first five minutes after feed recovery or a long
+gap in checks, the daemon records the reason for staying silent. This leaves
+all remaining notices available. For example, a 07:30 train cancelled at
+06:50 can trigger one notice at 07:00 if the cancellation is still reported.
+Nothing is queued. Each check starts from current reports.
 
-Only decisions from the current check that are at most five minutes old can
-be claimed. A committed claim survives a restart. A crash can lose a notice.
+In `log` a proposed notice takes its number immediately so switching to
+`send` cannot repeat it. In `send` only a committed claim takes a number.
+The daemon checks the rule, feed, delay, departure and quiet hours again
+before claiming. Only proposals from this check up to five minutes old
+qualify. The next check discards unclaimed proposals, including those
+blocked by the ten-minute pause or a changed prediction, before evaluating
+live data again. Overlapping rules share the same limit.
+
+A committed claim survives a restart. A crash can lose a notice.
 One network or server error permits one retry. If the provider accepted a
 request before a timeout the retry can duplicate it. A batch that would
 exceed 200 attempts in ten minutes pauses delivery for ten minutes.
@@ -77,6 +87,9 @@ at the boarding stop, measured against its working schedule.
   before the scheduled departure and the actual departure. The rule must
   still exist and predate the trip. Edits and deletions limit this count.
   `no_report` means there was no matching decision.
-- `quiet` and `recovery` count deliberate suppressions separately.
+- `quiet` and `recovery` count the last suppression per device and vehicle
+  unless a later proposed notice superseded it. These counts require the
+  device ID and exclude deleted devices. A deliberate suppression without
+  a notice is excluded from `missed`.
 
 The report cannot measure bus misses or confirm a cancellation from silence.

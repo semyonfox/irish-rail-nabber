@@ -16,9 +16,20 @@ logger = logging.getLogger(__name__)
 
 
 def allowed():
-    if "TRIP_ALERTS_ALLOW" not in os.environ:
+    value = os.getenv("TRIP_ALERTS_ALLOW", "")
+    if value == "all":
         return None
-    return [UUID(item.strip()) for item in os.environ["TRIP_ALERTS_ALLOW"].split(",") if item.strip()]
+    ids = []
+    for item in value.split(","):
+        item = item.strip()
+        try:
+            device = UUID(item)
+        except ValueError:
+            return []
+        if str(device) != item.lower():
+            return []
+        ids.append(device)
+    return ids
 
 
 async def capacity(cur, count):
@@ -94,8 +105,11 @@ async def claim(pool, ids, thresholds, retry=False):
                 ready.append(row)
         if not ready or not await capacity(cur, len(ready)):
             return []
-        query = ("UPDATE rail_trip_alert_log SET retried_at=clock_timestamp() WHERE id=ANY(%s)"
-                 if retry else "UPDATE rail_trip_alert_log SET claimed_at=clock_timestamp() WHERE id=ANY(%s)")
+        query = "UPDATE rail_trip_alert_log SET retried_at=clock_timestamp() WHERE id=ANY(%s)" if retry else """
+            UPDATE rail_trip_alert_log SET claimed_at=clock_timestamp(),
+                alert_number=coalesce((evidence->>'previous')::int,0)+1
+            WHERE id=ANY(%s)
+        """
         await cur.execute(query, ([r["id"] for r in ready],))
     return ready
 
@@ -150,7 +164,7 @@ async def submit(session, pool, ids, kind, thresholds):
 
 
 async def deliver(pool, pending, thresholds):
-    if os.getenv("TRIP_ALERTS") != "send":
+    if os.getenv("TRIP_ALERTS") != "send" or allowed() == []:
         return
     async with aiohttp.ClientSession(headers={"Accept-Encoding": "identity"},
                                      cookie_jar=aiohttp.DummyCookieJar()) as session:

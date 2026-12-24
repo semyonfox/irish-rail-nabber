@@ -62,7 +62,6 @@ class TripAlertsTest(unittest.TestCase):
         self.assertTrue(in_window(tuesday, [1], wall_time(23), wall_time(1)))
         self.assertFalse(in_window(tuesday, [2], wall_time(23), wall_time(1)))
 
-
     def test_clock_changes_and_quiet_window(self):
         for day in ("2026-03-29", "2026-10-25"):
             for hour in (0, 1):
@@ -121,7 +120,7 @@ class PushTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(push.allowed_web("https://web.push.apple.com:443/test"))
 
     @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "requires disposable PostgreSQL")
-    async def test_claim_survives_restart_and_stop_after_claim(self):
+    async def test_only_a_claim_uses_a_notice(self):
         from pathlib import Path
         from psycopg_pool import AsyncConnectionPool
         from rail.alert_delivery import claim
@@ -138,12 +137,25 @@ class PushTests(unittest.IsolatedAsyncioTestCase):
                     await conn.execute(Path(f"migrations/{migration}.sql").read_text())
                 await conn.execute(Path("rail/alert_test.sql").read_text())
             limits = {BOARD: 600, MOVEMENT: 1800}
-            with patch.dict(os.environ, {"TRIP_ALERTS_ALLOW": "11111111-1111-4111-8111-111111111111"}):
-                ids = await decisions(pool, limits, datetime.now(UTC), "send")
+
+            async def check():
+                return await decisions(pool, limits, datetime.now(UTC), "send")
+
+            with patch.dict(os.environ):
+                ids = await check()
                 self.assertEqual(len(ids), 1)
+                os.environ.pop("TRIP_ALERTS_ALLOW", None)
+                self.assertFalse(await claim(pool, ids, limits))
+                os.environ["TRIP_ALERTS_ALLOW"] = "11111111-1111-4111-8111-111111111111,"
+                self.assertFalse(await claim(pool, ids, limits))
+                os.environ["TRIP_ALERTS_ALLOW"] = "all"
+                async with pool.connection() as conn:
+                    await conn.execute("UPDATE train_movements SET expected_departure=expected_departure+interval '1 minute'")
+                self.assertFalse(await claim(pool, ids, limits))
+                ids = await check()
                 self.assertEqual(len(await claim(pool, ids, limits)), 1)
                 self.assertFalse(await claim(pool, ids, limits))
-                self.assertFalse(await decisions(pool, limits, datetime.now(UTC), "send"))
+                self.assertFalse(await check())
                 async with pool.connection() as conn:
                     await conn.execute("UPDATE train_movements SET actual_departure=now()::time")
                 self.assertFalse(await claim(pool, ids, limits, retry=True))
