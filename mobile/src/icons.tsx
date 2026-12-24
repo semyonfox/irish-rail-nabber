@@ -1,7 +1,9 @@
-import type { ColorValue } from "react-native";
+import { Platform, type ColorValue } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
 const paths = {
+  trip: "M8 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm14 14a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM8 5h9a3.5 3.5 0 0 1 0 7H7a3.5 3.5 0 0 0 0 7h9",
+  swap: "M8 20V4m-5 5 5-5 5 5m3-5v16m-5-5 5 5 5-5",
   live: "M3 12h4l3-7 4 14 3-7h4",
   train:
     "M5 15V6a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3Zm0-4h14M9 18l-3 3m9-3 3 3M8.5 14.5h.01m6.99 0h.01",
@@ -24,7 +26,14 @@ export function Icon({
   size?: number;
 }) {
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" accessible={false}>
+    <Svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      {...(Platform.OS === "web"
+        ? { "aria-hidden": true }
+        : { accessible: false })}
+    >
       <Path
         d={paths[name]}
         fill="none"

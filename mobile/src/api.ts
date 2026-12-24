@@ -47,6 +47,84 @@ const stationEvent = z.object({
   lastLocation: text,
 });
 
+const instant = z.iso.datetime({ offset: true });
+const tripStation = z.object({ code: z.string(), name: z.string() });
+const usualRun = z
+  .object({
+    runs: z.int().min(5).max(20),
+    since: z.iso.date(),
+    dayKind: z.enum(["WEEKDAY", "SATURDAY", "SUNDAY"]),
+    within5: z.int().nonnegative(),
+    late6to10: z.int().nonnegative(),
+    over10: z.int().nonnegative(),
+    medianDelayMinutes: z.int(),
+  })
+  .refine((run) => run.within5 + run.late6to10 + run.over10 === run.runs);
+
+const arrivalRange = z
+  .object({
+    earliest: instant,
+    likely: instant,
+    latest: instant,
+    runs: z.int().positive(),
+  })
+  .refine(({ earliest, latest }) => Date.parse(earliest) <= Date.parse(latest));
+
+const arriveByResult = z
+  .object({
+    inTime: z.int().nonnegative(),
+    runs: z.int().positive(),
+    basis: z.enum(["USUAL", "LIVE"]),
+  })
+  .refine(({ inTime, runs }) => inTime <= runs);
+
+const tripTrouble = z.object({
+  fromName: z.string().trim().min(1),
+  toName: z.string().trim().min(1),
+  trains: z.int().min(2),
+  lostMinutes: z.int().positive(),
+  until: instant,
+});
+
+const tripTrain = z.object({
+  trainCode: z.string(),
+  trainDate: z.iso.date(),
+  origin: text,
+  destination: text,
+  state: z
+    .string()
+    .pipe(
+      z
+        .enum(["SCHEDULED", "LIVE", "DEPARTED", "ARRIVED", "CANCELLED"])
+        .catch("SCHEDULED"),
+    ),
+  tracked: z.boolean(),
+  scheduledDeparture: instant,
+  expectedDeparture: instant.nullable(),
+  departureDelayMinutes: z.int().nullable(),
+  scheduledArrival: instant,
+  expectedArrival: instant.nullable(),
+  arrivalDelayMinutes: z.int().nullable(),
+  lastLocation: text,
+  lastSeenAt: instant.nullable(),
+  arrivalRange: arrivalRange.nullable(),
+  arriveBy: arriveByResult.nullable(),
+  trouble: tripTrouble.nullish().catch(null),
+  usual: usualRun.nullable(),
+});
+
+const railTrip = z.object({
+  from: tripStation,
+  to: tripStation,
+  trains: z.array(tripTrain),
+  hasTimetable: z.boolean(),
+  timetableUpdatedAt: instant.nullable(),
+  liveUpdatedAt: instant.nullable(),
+  liveStale: z.boolean(),
+});
+
+export type TripTrain = z.infer<typeof tripTrain>;
+
 const journeyStop = z.object({
   locationCode: text,
   locationFullName: text,
@@ -69,6 +147,75 @@ const busStop = z.object({
   latitude: latitude.nullable(),
   longitude: longitude.nullable(),
 });
+
+const busTimeSource = z.enum(["REPORTED", "CARRIED_FORWARD", "NONE"]);
+const busState = z
+  .string()
+  .pipe(z.enum(["LIVE", "CANCELLED", "SCHEDULED", "UNKNOWN"]).catch("UNKNOWN"));
+const tripBus = z.object({
+  tripId: z.string(),
+  serviceDate: z.iso.date(),
+  routeShortName: text,
+  headsign: text,
+  origin: text,
+  destination: text,
+  operatorName: text.optional(),
+  operatorHasLive: z.boolean().optional(),
+  state: busState,
+  scheduledDeparture: instant,
+  expectedDeparture: instant.nullable(),
+  departureDelayMinutes: z.int().nullable(),
+  departureSource: busTimeSource,
+  scheduledArrival: instant,
+  expectedArrival: instant.nullable(),
+  arrivalDelayMinutes: z.int().nullable(),
+  arrivalSource: busTimeSource,
+  lastSeenAt: instant.nullable(),
+  tracked: z.boolean(),
+});
+
+const tripStop = z.object({ stopId: z.string(), name: z.string() });
+const busTrip = z.object({
+  from: tripStop,
+  to: tripStop,
+  buses: z.array(tripBus),
+  hasTimetable: z.boolean(),
+  timetableUpdatedAt: instant.nullable(),
+  liveUpdatedAt: instant.nullable(),
+  liveStale: z.boolean(),
+});
+
+export type TripBus = z.infer<typeof tripBus>;
+
+const busTripStop = z.object({
+  sequence: z.int(),
+  stopId: z.string(),
+  name: z.string(),
+  scheduled: instant,
+  expected: instant.nullable(),
+  delayMinutes: z.int().nullable(),
+  source: busTimeSource,
+  skipped: z.boolean(),
+  changeMinutes: z.int().nullable(),
+});
+
+const busTripStops = tripBus
+  .pick({
+    tripId: true,
+    serviceDate: true,
+    routeShortName: true,
+    headsign: true,
+    state: true,
+    lastSeenAt: true,
+  })
+  .extend({
+    operatorName: text,
+    operatorHasLive: z.boolean(),
+    liveStale: z.boolean(),
+    stops: z.array(busTripStop),
+  });
+
+export type BusTripStops = z.infer<typeof busTripStops>;
 
 const busVehicle = z.object({
   entityId: text,
@@ -222,6 +369,7 @@ const envelope = z.object({
   errors: z
     .array(
       z.object({
+        message: z.string().optional(),
         path: z.array(z.union([z.string(), z.number()])).optional(),
       }),
     )
@@ -230,11 +378,14 @@ const envelope = z.object({
 
 export function createApi(getToken: TokenGetter) {
   const limits: Limits = { anonymous: { until: 0 }, signedIn: { until: 0 } };
+  let legacyRailTrip = false;
+  let legacyBusTrip = false;
+  let stopsUnsupported = false;
   async function query(
     document: string,
     variables: Record<string, string | number | null>,
     signal: AbortSignal,
-  ) {
+  ): Promise<(field: string) => unknown> {
     const response = await request(
       "/graphql",
       getToken,
@@ -246,9 +397,38 @@ export function createApi(getToken: TokenGetter) {
       }),
     );
     const parsed = decode(envelope, response);
+    const missing = (name: string) =>
+      parsed.errors?.some(
+        ({ message }) =>
+          /(?:unknown field|cannot query field) ["'](\w+)["']/i.exec(
+            message ?? "",
+          )?.[1] === name,
+      );
+    if (document === queries.RAIL_TRIP && missing("trouble")) {
+      legacyRailTrip = true;
+      return query(queries.LEGACY_RAIL_TRIP, variables, signal);
+    }
+    if (document === queries.BUS_TRIP_STOPS && missing("busTripStops")) {
+      stopsUnsupported = true;
+    }
+    if (
+      document === queries.BUS_TRIP &&
+      (missing("operatorName") || missing("operatorHasLive"))
+    ) {
+      legacyBusTrip = true;
+      return query(queries.LEGACY_BUS_TRIP, variables, signal);
+    }
     return (field: string) => {
       if (
-        parsed.errors?.some(({ path }) => path == null || path[0] === field)
+        parsed.errors?.some(({ path }) => {
+          if (path == null) return true;
+          if (path[0] !== field) return false;
+          return !(
+            field === "railTrip" &&
+            path[1] === "trains" &&
+            path[3] === "trouble"
+          );
+        })
       ) {
         throw new Error("Traein could not load this data. Try again.");
       }
@@ -279,6 +459,19 @@ export function createApi(getToken: TokenGetter) {
         stale: feedIsStale(field("railFeedStatus"), "getStationDataByCodeXML"),
       };
     },
+    async railTrip(
+      from: string,
+      to: string,
+      arriveBy: string | null,
+      signal: AbortSignal,
+    ) {
+      const field = await query(
+        legacyRailTrip ? queries.LEGACY_RAIL_TRIP : queries.RAIL_TRIP,
+        { from, to, arriveBy },
+        signal,
+      );
+      return decode(railTrip, field("railTrip"));
+    },
     async trainJourney(
       trainCode: string,
       trainDate: string | null,
@@ -308,6 +501,29 @@ export function createApi(getToken: TokenGetter) {
         lastSuccess: status.vehiclesLastSuccessAt,
         receivedAt: Date.now(),
       };
+    },
+    async busTrip(fromStopId: string, toStopId: string, signal: AbortSignal) {
+      const field = await query(
+        legacyBusTrip ? queries.LEGACY_BUS_TRIP : queries.BUS_TRIP,
+        { fromStopId, toStopId },
+        signal,
+      );
+      return decode(busTrip, field("busTrip"));
+    },
+    async busTripStops(
+      tripId: string,
+      serviceDate: string,
+      to: string,
+      signal: AbortSignal,
+    ) {
+      if (stopsUnsupported) return undefined;
+      const field = await query(
+        queries.BUS_TRIP_STOPS,
+        { tripId, serviceDate, to },
+        signal,
+      );
+      if (stopsUnsupported) return undefined;
+      return decode(busTripStops.nullable(), field("busTripStops"));
     },
     async busStops(search: string, signal: AbortSignal) {
       const field = await query(
