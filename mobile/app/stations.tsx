@@ -20,8 +20,7 @@ import {
 } from "../src/ui";
 import { useResource } from "../src/use-resource";
 
-const railTime = (value: string | null) =>
-  value && value !== "00:00:00" ? value.slice(0, 5) : null;
+const railTime = (value: string | null) => value?.slice(0, 5) ?? null;
 
 const dublinClock = new Intl.DateTimeFormat("en-IE", {
   timeZone: "Europe/Dublin",

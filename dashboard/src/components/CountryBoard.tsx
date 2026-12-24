@@ -53,31 +53,22 @@ const updatedFormat = new Intl.DateTimeFormat("en-IE", {
   hour12: false,
 });
 
-function isRealTime(time: string | null | undefined) {
-  return Boolean(time && time !== "00:00:00");
-}
-
-function pickTime(...times: (string | null | undefined)[]) {
-  return times.find(isRealTime) ?? null;
-}
-
 function eventKind(row: BoardEvent) {
-  if (pickTime(row.expectedDeparture, row.scheduledDeparture)) return "Dep";
-  if (pickTime(row.expectedArrival, row.scheduledArrival)) return "Arr";
+  if (row.expectedDeparture ?? row.scheduledDeparture) return "Dep";
+  if (row.expectedArrival ?? row.scheduledArrival) return "Arr";
   return "-";
 }
 
 function eventTime(row: BoardEvent) {
   const expected =
     eventKind(row) === "Dep"
-      ? pickTime(row.expectedDeparture, row.scheduledDeparture)
-      : pickTime(row.expectedArrival, row.scheduledArrival);
+      ? (row.expectedDeparture ?? row.scheduledDeparture)
+      : (row.expectedArrival ?? row.scheduledArrival);
   return formatTime(expected);
 }
 
 function scheduledTime(row: BoardEvent) {
-  const scheduled =
-    eventKind(row) === "Dep" ? pickTime(row.scheduledDeparture) : pickTime(row.scheduledArrival);
+  const scheduled = eventKind(row) === "Dep" ? row.scheduledDeparture : row.scheduledArrival;
   return formatTime(scheduled);
 }
 

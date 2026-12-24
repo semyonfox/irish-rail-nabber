@@ -19,25 +19,17 @@ function stationTypeLabel(station: Props["station"]) {
   return "Rail station";
 }
 
-function isRealTime(time: string | null | undefined) {
-  return Boolean(time && time !== "00:00:00");
-}
-
-function pickTime(...times: (string | null | undefined)[]) {
-  return times.find(isRealTime) ?? null;
-}
-
 function eventKind(event: StationEvent) {
-  if (pickTime(event.expectedDeparture, event.scheduledDeparture)) return "Dep";
-  if (pickTime(event.expectedArrival, event.scheduledArrival)) return "Arr";
+  if (event.expectedDeparture ?? event.scheduledDeparture) return "Dep";
+  if (event.expectedArrival ?? event.scheduledArrival) return "Arr";
   return "-";
 }
 
 function eventTime(event: StationEvent) {
   const time =
     eventKind(event) === "Dep"
-      ? pickTime(event.expectedDeparture, event.scheduledDeparture)
-      : pickTime(event.expectedArrival, event.scheduledArrival);
+      ? (event.expectedDeparture ?? event.scheduledDeparture)
+      : (event.expectedArrival ?? event.scheduledArrival);
   return formatTime(time);
 }
 
