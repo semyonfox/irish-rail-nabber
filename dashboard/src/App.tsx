@@ -1,16 +1,18 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import GraphqlProvider from "./graphql/GraphqlProvider";
 import { AuthProvider } from "./auth/AuthProvider";
 import ProtectedRoute from "./auth/ProtectedRoute";
 import Layout from "./components/Layout";
 import LiveMap from "./pages/LiveMap";
+import type { Trip } from "./utils/trip";
 
 const LoginPage = lazy(() => import("./auth/LoginPage"));
 const RegisterPage = lazy(() => import("./auth/RegisterPage"));
 const AccountPage = lazy(() => import("./billing/AccountPage"));
 const PricingPage = lazy(() => import("./billing/PricingPage"));
 const ChatAssistant = lazy(() => import("./pages/ChatAssistant"));
+const MyTrip = lazy(() => import("./pages/Trip"));
 const Stations = lazy(() => import("./pages/Stations"));
 const Buses = lazy(() => import("./pages/Buses"));
 const BusRoutes = lazy(() => import("./pages/BusRoutes"));
@@ -31,6 +33,7 @@ function RouteFallback() {
   );
 }
 export default function App() {
+  const [swapThisVisit, setSwapThisVisit] = useState<Trip>();
   return (
     <BrowserRouter>
       <AuthProvider>
@@ -39,6 +42,12 @@ export default function App() {
             <Routes>
               <Route element={<Layout />}>
                 <Route index element={<LiveMap />} />
+                <Route
+                  path="trip"
+                  element={
+                    <MyTrip swapThisVisit={swapThisVisit} setSwapThisVisit={setSwapThisVisit} />
+                  }
+                />
                 <Route path="stations" element={<Stations />} />
                 <Route path="buses" element={<Buses />} />
                 <Route path="buses/stops" element={<Buses view="stops" />} />

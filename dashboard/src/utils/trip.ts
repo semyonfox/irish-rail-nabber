@@ -1,0 +1,148 @@
+import { scheduledOnly } from "./tripBus";
+import type { TripBus, TripTrain } from "../graphql/trip";
+import { delayLabel, delayTone, shortDelay } from "./format";
+
+const timeZone = "Europe/Dublin";
+const clock = new Intl.DateTimeFormat("en-IE", {
+  timeZone,
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+const dublinCalendar = new Intl.DateTimeFormat("en-CA", { timeZone });
+const shortDate = new Intl.DateTimeFormat("en-IE", { timeZone, day: "numeric", month: "short" });
+
+const fullDate = new Intl.DateTimeFormat("en-GB", {
+  timeZone,
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+});
+
+export function tripTime(instant: string) {
+  return clock.format(Date.parse(instant));
+}
+
+export function validTime(value: unknown): value is string {
+  return typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+export function arrivalDeadline(time: string, now: number) {
+  if (!validTime(time)) return undefined;
+  const today = Date.parse(`${dublinCalendar.format(now)}T${time}:00Z`);
+  const hour = 3_600_000;
+  const day = 24 * hour;
+  const cutoff = now - 3 * hour;
+  for (const local of [today - day, today, today + day]) {
+    const candidates = [local - hour, local].filter((at) => clock.format(at) === time);
+    if (!candidates.length && (local > today || (local === today && time > clock.format(now))))
+      return undefined;
+    const next = candidates.find((at) => at >= cutoff);
+    if (next !== undefined) return new Date(next).toISOString();
+  }
+}
+
+export function dayLabel(instant: string, now: number) {
+  const day = Date.parse(dublinCalendar.format(Date.parse(instant)));
+  const today = Date.parse(dublinCalendar.format(now));
+  if (day === today) return "Today";
+  if (day - today === 86_400_000) return "Tomorrow";
+  return shortDate.format(Date.parse(instant));
+}
+
+export function nextDayNotice(instant: string, now: number) {
+  const day = dayLabel(instant, now);
+  if (day === "Today") return null;
+  if (day === "Tomorrow") return "No more trains today. The next one runs tomorrow.";
+  return `No more trains today. The next one is on ${fullDate.format(Date.parse(instant))}.`;
+}
+
+export function reportAge(instant: string, now: number) {
+  const minutes = Math.floor((now - Date.parse(instant)) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const day = dayLabel(instant, now);
+  return `${day === "Today" ? "" : day + " "}${tripTime(instant)}`;
+}
+
+export function nextDepartureLabel(instant: string, now: number, stale: boolean) {
+  const day = dayLabel(instant, now);
+  if (stale || day !== "Today") return day;
+  const minutes = Math.ceil((Date.parse(instant) - now) / 60_000);
+  return minutes > 0 ? `in ${minutes} min` : "due now";
+}
+
+export type Trip = { from: string; to: string };
+
+export function reverse({ from, to }: Trip) {
+  return { from: to, to: from };
+}
+
+export function defaultDirection(trip: Trip, now: number) {
+  return clock.format(now) < "13:00" ? trip : reverse(trip);
+}
+
+type Service = TripTrain | TripBus;
+
+export function departure(service: Service, now: number) {
+  if (
+    service.state === "CANCELLED" ||
+    ("tripId" in service && (scheduledOnly(service, now) || service.departureSource === "NONE"))
+  )
+    return service.scheduledDeparture;
+  return service.expectedDeparture ?? service.scheduledDeparture;
+}
+
+export function tripBoard(services: Service[], now: number) {
+  const upcoming: Service[] = [];
+  const recent: Service[] = [];
+  for (const service of services) {
+    if (
+      service.state === "DEPARTED" ||
+      service.state === "ARRIVED" ||
+      (service.state !== "CANCELLED" && Date.parse(departure(service, now)) + 60_000 <= now)
+    ) {
+      recent.push(service);
+    } else {
+      upcoming.push(service);
+    }
+  }
+  upcoming.sort((a, b) => Date.parse(departure(a, now)) - Date.parse(departure(b, now)));
+  const index = upcoming.findIndex((service) => service.state !== "CANCELLED");
+  if (index < 0) return { cancellations: upcoming, next: undefined, later: [], recent };
+  return {
+    cancellations: upcoming.slice(0, index),
+    next: upcoming[index],
+    later: upcoming.slice(index + 1),
+    recent,
+  };
+}
+
+export function trainStatus(train: TripTrain, stale: boolean) {
+  switch (train.state) {
+    case "CANCELLED":
+      return { label: "Cancelled", tone: "bad" };
+    case "ARRIVED":
+      return {
+        label: train.expectedArrival ? `Arrived at ${tripTime(train.expectedArrival)}` : "Arrived",
+        tone: "neutral",
+      };
+    case "DEPARTED":
+      return {
+        label: train.expectedDeparture ? `Left at ${tripTime(train.expectedDeparture)}` : "Left",
+        tone: "neutral",
+      };
+  }
+  const delay = train.departureDelayMinutes;
+  if (!train.expectedDeparture || delay === null || (delay === 0 && !train.expectedArrival)) {
+    return { label: "No live time yet", tone: "muted" };
+  }
+  if (stale) {
+    return {
+      label: delay === 0 ? "Live time out of date" : `Last reported ${delayLabel(delay)}`,
+      tone: "warn",
+    };
+  }
+  if (delay === 0 && !train.tracked) return { label: "No delay reported", tone: "neutral" };
+  return { label: shortDelay(delay), spoken: delayLabel(delay), tone: delayTone(delay) };
+}

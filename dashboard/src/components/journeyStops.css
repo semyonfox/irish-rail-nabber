@@ -1,0 +1,28 @@
+.journey-stops.timeline li {
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.journey-stops.timeline .tl-rail {
+  grid-row: auto;
+}
+.journey-stops .tl-rail::before {
+  top: -10px;
+  bottom: -10px;
+}
+.journey-stops [data-point] {
+  border-radius: 12px;
+  background: var(--color-brand-soft);
+}
+.stop-point {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-brand);
+}
+.bus-page .journey-stops [data-point] {
+  background: var(--color-bus-soft);
+}
+.bus-page .stop-point {
+  color: var(--color-bus-deep);
+}

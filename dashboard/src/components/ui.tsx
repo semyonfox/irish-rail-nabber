@@ -9,6 +9,8 @@ import {
 import { delayLabel, delayTone, shortDelay } from "../utils/format";
 
 const icons = {
+  bookmark: <path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z" />,
+  swap: <path d="M3 8h17l-4-4M21 16H4l4 4" />,
   map: (
     <>
       <path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z" />
