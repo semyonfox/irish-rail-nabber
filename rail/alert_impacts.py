@@ -85,8 +85,8 @@ async def compute_alert_impacts(pool) -> None:
                    WHERE impact_computed_at IS NULL
                      AND category = ANY(%s)
                      AND cardinality(location_codes) > 0
-                     -- rollups rewrite the trailing two hours, wait until they settle
-                     AND LEAST(ends_at, last_seen) < NOW() - INTERVAL '2 hours'
+                     -- rollups rewrite the hour and the two before it, wait until they settle
+                     AND LEAST(ends_at, last_seen) < NOW() - INTERVAL '3 hours'
                    ORDER BY starts_at
                    LIMIT 20""",
                 (ALERT_IMPACT_CATEGORIES,),

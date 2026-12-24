@@ -47,9 +47,9 @@ async function writeSnapshot(scope: string, points: StoredDelayPoint[]) {
 }
 
 function mergePoints(current: StoredDelayPoint[], incoming: StoredDelayPoint[]) {
-  const byBucket = new Map(current.map((point) => [point.bucket, point]));
-  for (const point of incoming) byBucket.set(point.bucket, point);
-  return [...byBucket.values()].sort((a, b) => a.bucket.localeCompare(b.bucket));
+  const from = incoming[0]?.bucket;
+  if (from === undefined) return current;
+  return [...current.filter((point) => point.bucket < from), ...incoming];
 }
 
 export function useHistorySync(stationCode?: string) {
@@ -57,7 +57,8 @@ export function useHistorySync(stationCode?: string) {
   const [points, setPoints] = useState<StoredDelayPoint[]>([]);
   const [loadedScope, setLoadedScope] = useState<string>();
   const loaded = loadedScope === scope;
-  const cursor = loaded ? points.at(-1)?.bucket : undefined;
+  // the collector still changes the three latest hours, so ask for them again
+  const cursor = loaded ? points.at(-3)?.bucket : undefined;
 
   useEffect(() => {
     let active = true;

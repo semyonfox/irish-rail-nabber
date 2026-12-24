@@ -155,15 +155,24 @@ async def rollup_rail_segments(pool) -> None:
 
 
 async def refresh_delay_history_rollups(pool) -> None:
-    """Recompute only recent mutable hourly history buckets."""
+    """Recompute only recent mutable hourly history buckets.
+
+    a train's call at a station counts once, in the hour its board entry last
+    changed. counting every stored row would weigh late trains more, because
+    their entries change more often. the trailing buckets are replaced because a
+    call moves out of an hour when it changes again in the next one"""
     async with pool.connection() as conn:
+        await conn.execute(
+            """DELETE FROM delay_history_hourly
+               WHERE bucket >= date_trunc('hour', NOW()) - INTERVAL '2 hours'"""
+        )
         cursor = await conn.execute(
             """INSERT INTO delay_history_hourly (
                    bucket, scope_code, avg_late_minutes, p95_late_minutes,
                    max_late_minutes, on_time_pct, event_count, refreshed_at
                )
                SELECT
-                   date_trunc('hour', fetched_at),
+                   bucket,
                    CASE WHEN GROUPING(station_code) = 1 THEN '' ELSE station_code END,
                    AVG(late_minutes)::float8,
                    percentile_cont(0.95) WITHIN GROUP (ORDER BY late_minutes)::float8,
@@ -171,29 +180,24 @@ async def refresh_delay_history_rollups(pool) -> None:
                    (COUNT(*) FILTER (WHERE late_minutes <= 5) * 100.0 / COUNT(*))::float8,
                    COUNT(*),
                    NOW()
-               FROM station_events
-               WHERE fetched_at >= date_trunc('hour', NOW()) - INTERVAL '2 hours'
-                   AND late_minutes IS NOT NULL
-                   AND station_code IS NOT NULL
-                   AND NOT (
-                       ABS(late_minutes) > 720
-                       OR (
-                           late_minutes < -60
-                           AND COALESCE(expected_arrival, expected_departure) IS NOT NULL
-                           AND COALESCE(NULLIF(scheduled_arrival, TIME '00:00'), NULLIF(scheduled_departure, TIME '00:00'), scheduled_arrival, scheduled_departure) IS NOT NULL
-                           AND COALESCE(expected_arrival, expected_departure) < COALESCE(NULLIF(scheduled_arrival, TIME '00:00'), NULLIF(scheduled_departure, TIME '00:00'), scheduled_arrival, scheduled_departure)
+               FROM (
+                   SELECT DISTINCT ON (train_code, station_code, train_date)
+                       date_trunc('hour', fetched_at) AS bucket, station_code, late_minutes
+                   FROM station_events
+                   WHERE fetched_at >= date_trunc('hour', NOW()) - INTERVAL '2 hours'
+                       AND late_minutes IS NOT NULL
+                       AND station_code IS NOT NULL
+                       AND NOT (
+                           ABS(late_minutes) > 720
+                           OR (
+                               late_minutes < -60
+                               AND COALESCE(expected_arrival, expected_departure) IS NOT NULL
+                               AND COALESCE(NULLIF(scheduled_arrival, TIME '00:00'), NULLIF(scheduled_departure, TIME '00:00'), scheduled_arrival, scheduled_departure) IS NOT NULL
+                               AND COALESCE(expected_arrival, expected_departure) < COALESCE(NULLIF(scheduled_arrival, TIME '00:00'), NULLIF(scheduled_departure, TIME '00:00'), scheduled_arrival, scheduled_departure)
+                           )
                        )
-                   )
-               GROUP BY GROUPING SETS (
-                   (date_trunc('hour', fetched_at), station_code),
-                   (date_trunc('hour', fetched_at))
-               )
-               ON CONFLICT (scope_code, bucket) DO UPDATE SET
-                   avg_late_minutes = EXCLUDED.avg_late_minutes,
-                   p95_late_minutes = EXCLUDED.p95_late_minutes,
-                   max_late_minutes = EXCLUDED.max_late_minutes,
-                   on_time_pct = EXCLUDED.on_time_pct,
-                   event_count = EXCLUDED.event_count,
-                   refreshed_at = EXCLUDED.refreshed_at"""
+                   ORDER BY train_code, station_code, train_date, fetched_at DESC
+               ) calls
+               GROUP BY GROUPING SETS ((bucket, station_code), (bucket))"""
         )
         logger.info(f"history rollups: {cursor.rowcount} hourly scopes refreshed")

@@ -106,10 +106,11 @@ impl AnalyticsQuery {
 
         let rows = if let Some(sc) = station_code {
             sqlx::query_as::<_, HourlyDelayRow>(
-                "SELECT hour, station_code, avg_late_minutes, max_late_minutes, event_count
-                 FROM hourly_delays
-                 WHERE hour > NOW() - make_interval(hours => $1) AND station_code = $2
-                 ORDER BY hour DESC",
+                "SELECT bucket AS hour, scope_code AS station_code, avg_late_minutes,
+                    max_late_minutes, event_count
+                 FROM delay_history_hourly
+                 WHERE bucket > NOW() - make_interval(hours => $1) AND scope_code = $2
+                 ORDER BY bucket DESC",
             )
             .bind(bounded_hours)
             .bind(&sc)
@@ -117,10 +118,11 @@ impl AnalyticsQuery {
             .await?
         } else {
             sqlx::query_as::<_, HourlyDelayRow>(
-                "SELECT hour, station_code, avg_late_minutes, max_late_minutes, event_count
-                 FROM hourly_delays
-                 WHERE hour > NOW() - make_interval(hours => $1)
-                 ORDER BY hour DESC",
+                "SELECT bucket AS hour, scope_code AS station_code, avg_late_minutes,
+                    max_late_minutes, event_count
+                 FROM delay_history_hourly
+                 WHERE bucket > NOW() - make_interval(hours => $1) AND scope_code <> ''
+                 ORDER BY bucket DESC",
             )
             .bind(bounded_hours)
             .fetch_all(pool)

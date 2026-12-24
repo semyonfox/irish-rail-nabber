@@ -188,14 +188,14 @@ export default function History() {
                 index={2}
                 label="Average delay"
                 value={`+${avgDelay.toFixed(1)} min`}
-                detail={`Weighted by stops, ${selectedRange.label.toLowerCase()}, ${scopeName}`}
+                detail={`Weighted by observations, ${selectedRange.label.toLowerCase()}, ${scopeName}`}
                 tone={kpiTone(avgDelay)}
               />
               <Kpi
                 index={3}
                 label="On-time performance"
                 value={formatPct(onTime)}
-                detail={`${totalEvents.toLocaleString()} stops within five minutes of schedule`}
+                detail={`Within five minutes of schedule, from ${totalEvents.toLocaleString()} board observations`}
                 tone="ok"
               />
               <Kpi

@@ -448,7 +448,7 @@ impl From<HourlyDelayRow> for HourlyDelay {
         Self {
             hour: r.hour.format("%Y-%m-%dT%H:%M:%S").to_string(),
             station_code: r.station_code,
-            avg_late_minutes: bd_to_f64(&r.avg_late_minutes),
+            avg_late_minutes: r.avg_late_minutes,
             max_late_minutes: r.max_late_minutes,
             event_count: r.event_count,
         }

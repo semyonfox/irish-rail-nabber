@@ -79,6 +79,12 @@ This was the root cause of duplicate station_events rows before April 2026.
 
 The snapshot, event and movement tables are hypertables on `fetched_at`, which is naive UTC.
 
+### Hourly delay history
+
+`delay_history_hourly` counts each train's call at a station once, with its last delay, in the hour its board entry last changed. The task replaces the current hour and the two before it every 5 minutes, because a call moves on when its entry changes again. After that an hour is final.
+
+Hours stored before this counted every change to a board entry instead, so they hold several times more events and lean towards late trains, whose entries change more often. Totals that span both are weighted towards the older hours.
+
 ### Customer notices
 
 ```sql
@@ -107,7 +113,7 @@ Impact matching runs for `delay`, `disruption` and `works` alerts once they are 
 - `baseline_avg_late`: the same window on the same weekday over the previous 4 weeks
 - `pre_avg_late` and `pre_baseline_avg_late`: the 2 hours before the alert, today and on those weekdays
 
-If `pre_avg_late` is well above `pre_baseline_avg_late`, delays were already building before the notice's stated start. That is not the same as before it was posted: only `first_seen` says when it appeared, to within the 2 minute poll. The measured window is capped at 24 hours and ends at `impact_window_end`. Alerts that were withdrawn or stopped being seen before their start get no impact. Averages are weighted by station board readings, every poll of every train on the boards, and cover all trains at the corridor stations, not only the affected ones. Baseline weeks are offset by 7 days in UTC, so the week either side of a clock change compares hours one apart.
+If `pre_avg_late` is well above `pre_baseline_avg_late`, delays were already building before the notice's stated start. That is not the same as before it was posted: only `first_seen` says when it appeared, to within the 2 minute poll. The measured window is capped at 24 hours and ends at `impact_window_end`. Alerts that were withdrawn or stopped being seen before their start get no impact. Averages are weighted by station calls and cover all trains at the corridor stations, not only the affected ones. Baseline weeks are offset by 7 days in UTC, so the week either side of a clock change compares hours one apart.
 
 ### Segment delay
 
