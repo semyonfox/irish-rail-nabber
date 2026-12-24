@@ -15,13 +15,15 @@ export function deadlineFor(time: string | undefined, now: number) {
   const midnight = Math.floor((now + offset * hour) / day) * day;
   const wallTime =
     midnight + Number(time.slice(0, 2)) * hour + Number(time.slice(3)) * 60_000;
-  for (const date of [wallTime, wallTime + day]) {
+  for (const date of [wallTime - day, wallTime, wallTime + day]) {
     const matches = [date - hour, date].filter(
       (at) => dublinTime.format(at) === time,
     );
-    const next = matches.find((at) => at >= now);
-    if (next !== undefined) return new Date(next).toISOString();
-    if (!matches.length && time > dublinTime.format(now)) return null;
+    const deadline = matches.find((at) => at >= now) ?? matches.at(-1);
+    if (deadline !== undefined && deadline >= now - 3 * hour)
+      return new Date(deadline).toISOString();
+    if (date === wallTime && !matches.length && time > dublinTime.format(now))
+      return null;
   }
   return null;
 }
@@ -38,15 +40,20 @@ export function assessment(
   train: TripTrain,
   deadline: string | null,
   stale: boolean,
+  headline = false,
 ) {
   const result = train.arriveBy;
   if (
     !deadline ||
-    !result ||
+    Date.parse(train.scheduledArrival) < Date.parse(deadline) - 6 * hour ||
     train.state === "CANCELLED" ||
     train.state === "ARRIVED"
   )
     return null;
+  if (!result)
+    return headline && !stale
+      ? { label: "Not enough runs to judge", count: null }
+      : null;
   const { inTime, runs, basis } = result;
   if (stale && basis === "LIVE") return null;
   const count =
@@ -60,8 +67,8 @@ export function assessment(
     )
       return { label: "Expected after your deadline", count };
     if (
-      (train.departureDelayMinutes ?? 0) > 0 ||
-      (train.arrivalDelayMinutes ?? 0) > 0
+      (train.departureDelayMinutes ?? 0) > 5 ||
+      (train.arrivalDelayMinutes ?? 0) > 5
     )
       return { label: "Already running late", count };
   }

@@ -84,10 +84,8 @@ function TrainRow({
     day,
     stale ? "stale" : headline ? "range" : "estimate",
   );
-  const result = assessment(train, deadline, stale);
-  const verdict =
-    result?.label ??
-    (deadline && headline && !stale ? "Not enough runs to judge" : null);
+  const result = assessment(train, deadline, stale, headline);
+  const verdict = result?.label;
   const count = headline ? result?.count : null;
   const marker = lastLikely ? "Last train shown with this chance" : null;
   const details = [

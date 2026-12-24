@@ -22,7 +22,8 @@ export function ArriveByField({
 }) {
   const [draft, setDraft] = useState<string>();
   const [error, setError] = useState<string>();
-  const tomorrow = deadline && dayLabel(deadline, now) === "Tomorrow";
+  const day = deadline && dayLabel(deadline, now);
+  const suffix = !day ? "" : day === "Tomorrow" ? " tomorrow" : " yesterday";
 
   function apply() {
     const value = parseTime(draft ?? "");
@@ -44,11 +45,7 @@ export function ArriveByField({
     <View style={{ gap: 6 }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         <Button
-          label={
-            time
-              ? `Arrive by ${time}${tomorrow ? " tomorrow" : ""}`
-              : "Arrive by…"
-          }
+          label={time ? `Arrive by ${time}${suffix}` : "Arrive by…"}
           selected={!!time}
           disabled={saving}
           onPress={() => {
