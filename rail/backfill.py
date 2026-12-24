@@ -99,8 +99,8 @@ def additions(rows, live):
         arrival = row[12] if kind != "O" else None
         departure = row[13] if kind != "D" else None
         if order in live:
-            station, old_kind, sa, sd, has_aa, has_ad = live[order]
-            if (station, old_kind, sa, sd) != (row[2], kind, timestamp(row[8]), timestamp(row[9])):
+            station, _, sa, sd, has_aa, has_ad = live[order]
+            if (station, sa, sd) != (row[2], timestamp(row[8]), timestamp(row[9])):
                 raise Conflict(f"changed schedule or stop at {row[0]} {row[1]} #{order}")
             if has_aa:
                 arrival = None

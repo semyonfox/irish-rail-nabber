@@ -35,7 +35,7 @@ The preview makes real requests and writes nothing. The limit counts requests pe
 
 Only one process can hold the database lock. Requests start at least two seconds after the last reply. HTTP errors, a five-second timeout, five unusable journeys in a row and less than 10 GiB free stop the run. It pauses while a collector poll has failed or gone stale, and stops if that lasts 30 minutes. It does the same if the median duration of the last three polls exceeds both twice the previous 30 polls' median and that median plus 250 ms, for any of the four live feeds.
 
-Stop with Ctrl-C. Investigate any failure before repeating the same command with the same ID and state directory. Each train commits atomically. The table records successful additions and the local `.empty` journal records journeys with nothing to add. A journey is skipped and logged if its response is malformed or its route or timetable differs from the live record. Part-cancelled trains use their latest stop types. A failed request remains pending. Losing the journal can repeat empty requests. No existing records are updated.
+Stop with Ctrl-C. Investigate any failure before repeating the same command with the same ID and state directory. Each train commits atomically. The table records successful additions and the local `.empty` journal records journeys with nothing to add. A journey is skipped and logged if its response is malformed or its route or timetable differs from the live record. A stop that became the origin, the destination or cancelled during the day is not a conflict. A failed request remains pending. Losing the journal can repeat empty requests. No existing records are updated.
 
 ## Undo
 
