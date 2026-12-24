@@ -4,6 +4,9 @@ WITH notices AS (
            location_codes, NULL::bigint AS feed_version_id,
            '{}'::text[] AS route_ids, '{}'::text[] AS stop_ids, '{}'::text[] AS agency_ids,
            NULL::jsonb AS active_periods, INTERVAL '10 minutes' AS poll_grace,
+           -- a notice is only gone once a poll that worked did not list it
+           COALESCE((SELECT MAX(fetched_at) AT TIME ZONE 'UTC' FROM fetch_history
+                     WHERE endpoint = 'connect/messages' AND status = 'success'), NOW()) AS polled_at,
            CASE WHEN impact_computed_at IS NOT NULL THEN corridor_codes END AS corridor_codes,
            CASE WHEN impact_computed_at IS NOT NULL THEN impact_events END AS impact_events,
            CASE WHEN impact_computed_at IS NOT NULL THEN impact_avg_late END AS impact_avg_late,
@@ -24,7 +27,7 @@ WITH notices AS (
     SELECT 'BUS', alert_key, header, description, category,
            starts_at, ends_at, first_seen, last_seen, revisions,
            '{}', feed_version_id, route_ids, stop_ids, agency_ids,
-           active_periods, INTERVAL '30 minutes', NULL, NULL, NULL, NULL, NULL, NULL, NULL, false
+           active_periods, INTERVAL '30 minutes', NOW(), NULL, NULL, NULL, NULL, NULL, NULL, NULL, false
     FROM bus_service_alerts
     WHERE ($1 IS NULL OR $1 = 'BUS')
       AND ($2 IS NULL OR category = $2)
@@ -34,7 +37,7 @@ WITH notices AS (
 ), page AS (
     SELECT *
     FROM notices
-    WHERE $4 IS NULL OR last_seen + poll_grace >= NOW()
+    WHERE $4 IS NULL OR last_seen + poll_grace >= polled_at
        OR GREATEST(COALESCE(starts_at, first_seen), last_seen + poll_grace)
             >= ($4::timestamp AT TIME ZONE 'Europe/Dublin')
     ORDER BY COALESCE(starts_at, first_seen) DESC, mode, alert_key
@@ -42,9 +45,9 @@ WITH notices AS (
 )
 SELECT mode, alert_key, title, description, category,
        CASE
-           WHEN ends_at IS NOT NULL AND last_seen + poll_grace < LEAST(NOW(), ends_at)
+           WHEN ends_at IS NOT NULL AND last_seen + poll_grace < LEAST(polled_at, ends_at)
                THEN 'WITHDRAWN_EARLY'
-           WHEN ends_at <= NOW() OR last_seen + poll_grace < NOW() THEN 'ENDED'
+           WHEN ends_at <= NOW() OR last_seen + poll_grace < polled_at THEN 'ENDED'
            WHEN starts_at > NOW() THEN 'SCHEDULED'
            WHEN jsonb_array_length(active_periods) > 0 AND NOT EXISTS (
                SELECT 1 FROM jsonb_array_elements(active_periods) AS periods(period)

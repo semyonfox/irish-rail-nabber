@@ -21,6 +21,7 @@
   "api/src/schema/bus_live.rs": 22,
   "api/src/schema/bus_published.rs": 3,
   "api/src/schema/insights.rs": 9,
+  "api/src/schema/insights/alerts.sql": 1,
   "api/src/schema/insights/stretches.sql": 1,
   "api/src/schema/station.rs": 11,
   "api/src/schema/train.rs": 3,
