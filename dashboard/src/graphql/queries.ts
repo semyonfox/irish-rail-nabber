@@ -27,6 +27,7 @@ export const STATIONS = gql`
   query Stations($stationType: String, $isDart: Boolean) {
     stations(stationType: $stationType, isDart: $isDart) {
       stationCode
+      mainCode
       stationDesc
       stationType
       isDart

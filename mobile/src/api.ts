@@ -23,6 +23,7 @@ const train = z.object({
 
 const station = z.object({
   stationCode: z.string(),
+  mainCode: z.string(),
   stationDesc: z.string(),
   stationType: text,
   isDart: z.boolean().nullable(),
@@ -454,7 +455,9 @@ export function createApi(getToken: TokenGetter) {
     },
     async stations(signal: AbortSignal) {
       const field = await query(queries.STATIONS, {}, signal);
-      return decode(z.array(station), field("stations"));
+      return decode(z.array(station), field("stations")).filter(
+        ({ stationCode, mainCode }) => stationCode === mainCode,
+      );
     },
     async stationBoard(stationCode: string, signal: AbortSignal) {
       const field = await query(
