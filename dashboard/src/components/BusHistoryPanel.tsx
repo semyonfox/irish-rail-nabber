@@ -90,12 +90,26 @@ export default function BusHistoryPanel({
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Segmented
-          label="Bus history window"
-          options={busHistoryRanges(maxHours)}
+        <div className="hidden min-w-0 sm:block">
+          <Segmented
+            label="Bus history window"
+            options={busHistoryRanges(maxHours)}
+            value={hours}
+            onChange={setHours}
+          />
+        </div>
+        <select
+          className="control min-h-11 sm:!hidden"
+          aria-label="Bus history window"
           value={hours}
-          onChange={setHours}
-        />
+          onChange={(event) => setHours(Number(event.target.value))}
+        >
+          {busHistoryRanges(maxHours).map((range) => (
+            <option key={range.value} value={range.value}>
+              Last {range.label}
+            </option>
+          ))}
+        </select>
         <span className="text-xs text-muted" role="status">
           {fetching ? "Updating history…" : ""}
         </span>

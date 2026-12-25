@@ -185,6 +185,11 @@ function SavedStops() {
   );
 }
 
+function outOfDate(kind: string, updatedAt: string | null | undefined, now: number) {
+  const known = updatedAt && now >= Date.parse(updatedAt);
+  return `${kind} positions are out of date.${known ? ` Last update: ${busUpdateAge(updatedAt, now)}.` : ""}`;
+}
+
 export default function Live() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -224,9 +229,9 @@ export default function Live() {
   const notice = buses
     ? !bus || positions?.isLive
       ? undefined
-      : `Bus positions are old.${positions?.lastSuccessAt ? ` Last update: ${busUpdateAge(positions?.lastSuccessAt, now)}.` : ""}`
+      : outOfDate("Bus", positions?.lastSuccessAt, now)
     : trainFeed?.stale
-      ? `Train positions are old.${trainFeed.lastSuccessAt ? ` Last update: ${busUpdateAge(trainFeed.lastSuccessAt, now)}.` : ""}`
+      ? outOfDate("Train", trainFeed.lastSuccessAt, now)
       : undefined;
   const running = [...trains].sort((left, right) =>
     trainName(left.direction).localeCompare(trainName(right.direction), "en-IE"),

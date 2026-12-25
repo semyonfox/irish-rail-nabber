@@ -8,7 +8,11 @@ describe("old links", () => {
     ["/history", "", "/data?mode=rail"],
     ["/analytics/", "", "/data?mode=rail&view=compare"],
     ["/buses", "", "/?mode=bus"],
-    ["/buses/published", "?operator=Dublin+Bus&year=2024", "/data?operator=Dublin+Bus&year=2024&view=nta"],
+    [
+      "/buses/published",
+      "?operator=Dublin+Bus&year=2024",
+      "/data?operator=Dublin+Bus&year=2024&view=nta",
+    ],
   ])("%s%s opens %s", (path, search, next) => {
     expect(movedTo(path, search)).toBe(next);
   });

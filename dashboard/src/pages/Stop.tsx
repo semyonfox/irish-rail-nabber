@@ -161,15 +161,19 @@ function RailStop({ code }: { code: string }) {
                   {arrivals ? `From ${event.origin ?? "unknown"}` : (event.destination ?? "Train")}
                 </strong>
                 <small>
-                  {event.dueIn == null || event.dueIn < 0
-                    ? "Left"
-                    : event.dueIn === 0
+                  {[
+                    event.dueIn === 0
                       ? "Due now"
-                      : `In ${event.dueIn} min`}
-                  {expected && scheduled && formatTime(expected) !== formatTime(scheduled)
-                    ? ` · scheduled ${formatTime(scheduled)}`
-                    : ""}
-                  {event.lastLocation ? ` · ${event.lastLocation}` : ""}
+                      : event.dueIn != null && event.dueIn > 0
+                        ? `In ${event.dueIn} min`
+                        : null,
+                    expected && scheduled && formatTime(expected) !== formatTime(scheduled)
+                      ? `scheduled ${formatTime(scheduled)}`
+                      : null,
+                    event.lastLocation,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </small>
               </span>
               <DelayPill minutes={event.lateMinutes} />

@@ -111,7 +111,7 @@ export default function Data() {
               { value: "overview", label: "Overview" },
               { value: "compare", label: "Compare" },
               ...(mode === "bus" ? [{ value: "nta", label: "NTA figures" }] : []),
-              ...(admin ? [{ value: "notices", label: "Notices and stretches" }] : []),
+              ...(admin ? [{ value: "notices", label: "Notices" }] : []),
             ]}
             value={view}
             onChange={(next) => show({ view: next })}
