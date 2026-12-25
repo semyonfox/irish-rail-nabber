@@ -314,15 +314,6 @@ export default function MyTrip({
           </div>
         )}
         {saveError && <p role="status">{saveError}</p>}
-        {current && board && (
-          <TripAlerts
-            key={`${trip.from}-${trip.to}`}
-            route={alertRoute}
-            departure={
-              tripBoard("buses" in board ? board.buses : board.trains, now).next?.scheduledDeparture
-            }
-          />
-        )}
         {trip.from && trip.from === trip.to && (
           <p role="status">Choose two different {bus ? "stops" : "stations"}.</p>
         )}
@@ -344,6 +335,15 @@ export default function MyTrip({
           ) : (
             <Empty>Checking departures…</Empty>
           ))}
+        {current && board && (
+          <TripAlerts
+            key={`${trip.from}-${trip.to}`}
+            route={alertRoute}
+            departure={
+              tripBoard("buses" in board ? board.buses : board.trains, now).next?.scheduledDeparture
+            }
+          />
+        )}
         {bus ? (
           <BusAttribution />
         ) : (
