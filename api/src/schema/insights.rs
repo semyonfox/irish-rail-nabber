@@ -157,9 +157,9 @@ fn dates(input: InsightsDates, limit: DateRangeLimit) -> Result<(NaiveDate, Naiv
     let max_days = limit.max_days();
     if !(0..max_days).contains(&(to - from).num_days()) {
         let message = match limit {
-            DateRangeLimit::BusStretches => {
-                format!("Select a bus date range of 1 to {max_days} days")
-            }
+            DateRangeLimit::BusStretches => format!(
+                "Select a bus date range of 1 to {max_days} days"
+            ),
             _ => format!("Select a date range of 1 to {max_days} days"),
         };
         return Err(Error::new(message));
