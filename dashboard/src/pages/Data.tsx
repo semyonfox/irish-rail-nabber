@@ -55,10 +55,13 @@ export default function Data() {
     body = (
       <Card>
         <Empty>
-          <Icon name="lock" />
+          <Icon name="lock" className="size-5" />
           <span>
             Rail figures come with Coffee Club and Pro. Bus figures are free, and so are live trains
-            and station boards. <Link to="/pricing">See plans</Link>
+            and station boards.{" "}
+            <Link className="underline" to="/pricing">
+              See plans
+            </Link>
           </span>
         </Empty>
       </Card>
