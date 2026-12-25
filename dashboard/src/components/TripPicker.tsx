@@ -11,6 +11,7 @@ import { Icon } from "./ui";
 export interface Station {
   stationCode: string;
   stationDesc: string;
+  mainCode: string;
 }
 
 export default function TripPicker({
@@ -39,7 +40,11 @@ export default function TripPicker({
   choose: (choice: { code: string; name: string; meta: string }) => void;
 }) {
   const [query, setQuery] = useState("");
-  const other = field === "from" ? trip.to : trip.from;
+  const mainCode = (code: string) =>
+    stations?.find((station) => station.stationCode === code)?.mainCode ?? code;
+  const chosen = bus ? trip[field] : mainCode(trip[field]);
+  const otherField = field === "from" ? trip.to : trip.from;
+  const other = bus ? otherField : mainCode(otherField);
   const {
     data,
     fetching,
@@ -50,12 +55,14 @@ export default function TripPicker({
   const error = bus ? busError : railError;
   const known = open
     ? new Set([
-        ...saved.flatMap((item) => (item.mode === "bus" ? [] : [item.from, item.to])),
-        ...readStations().map((station) => station.stationCode),
+        ...saved.flatMap((item) =>
+          item.mode === "bus" ? [] : [mainCode(item.from), mainCode(item.to)],
+        ),
+        ...readStations().map((station) => mainCode(station.stationCode)),
       ])
     : new Set<string>();
   const stationOptions = stations
-    ?.filter(({ stationCode }) => stationCode !== other)
+    ?.filter((station) => station.stationCode === station.mainCode && station.stationCode !== other)
     .map(({ stationCode, stationDesc }) => ({
       value: stationCode,
       label: stationDesc,
@@ -78,7 +85,7 @@ export default function TripPicker({
     <Picker
       label={`${direction} which ${bus ? "stop" : "station"}?`}
       className="trip-stop"
-      value={trip[field]}
+      value={chosen}
       options={options}
       placeholder={`${direction} which ${bus ? "stop" : "station"}?`}
       emptyText={
