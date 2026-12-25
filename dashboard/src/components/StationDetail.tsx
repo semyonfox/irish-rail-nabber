@@ -128,7 +128,7 @@ export default function StationDetail({ station, onClose }: Props) {
         </p>
       ) : null}
       {fetching && !data ? <Empty>Loading departures…</Empty> : null}
-      {data ? (
+      {board.length > 0 ? (
         <div className="grid grid-cols-2 gap-2">
           <MiniStat label="Due in 10 min" value={dueSoon.length} />
           <MiniStat label="Worst delay" value={shortDelay(worstDelay)} />
