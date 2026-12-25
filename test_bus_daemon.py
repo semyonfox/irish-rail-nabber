@@ -1438,6 +1438,7 @@ class DatabaseRetentionTests(unittest.IsolatedAsyncioTestCase):
                                 datetime(2026, 9, 1, tzinfo=timezone.utc),
                                 False,
                                 True,
+                                True,
                             )
                         ]
                     )
@@ -1509,6 +1510,7 @@ class DatabaseRetentionTests(unittest.IsolatedAsyncioTestCase):
                                 datetime(2026, 9, 1, tzinfo=timezone.utc),
                                 True,
                                 False,
+                                True,
                             )
                         ]
                     )
@@ -1549,6 +1551,52 @@ class DatabaseRetentionTests(unittest.IsolatedAsyncioTestCase):
                 "SET shapes_imported = TRUE" in statement
                 for statement, _parameters in pool.execute_calls
             )
+        )
+
+    async def test_existing_active_hash_loads_missing_service_dates(self) -> None:
+        archive_bytes = io.BytesIO()
+        with zipfile.ZipFile(archive_bytes, "w") as archive:
+            for filename, contents in {
+                "agency.txt": "agency_id,agency_name\na,Agency\n",
+                "routes.txt": "route_id,agency_id,route_type\nr,a,3\n",
+                "trips.txt": "route_id,service_id,trip_id\nr,s,t\n",
+                "stops.txt": "stop_id,stop_name\nstop,Stop\n",
+                "stop_times.txt": (
+                    "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
+                    "t,12:00:00,12:01:00,stop,1\n"
+                ),
+                "calendar_dates.txt": (
+                    "service_id,date,exception_type\ns,20260913,1\n"
+                ),
+            }.items():
+                archive.writestr(filename, contents)
+        archive_bytes.seek(0)
+
+        class _Connection(_RecordingConnection):
+            async def execute(self, statement, parameters=()):
+                if "content_sha256" in statement:
+                    imported_at = datetime(2026, 9, 1, tzinfo=timezone.utc)
+                    return _ExecuteResult(rows=[(42, imported_at, True, True, False)])
+                return _ExecuteResult(rows=[(42,)])
+
+        pool = _RecordingPool()
+        pool.recording_connection = _Connection(pool.calls)
+        daemon = NtaBusDaemon("unused")
+        daemon.pool = pool
+        copied = {}
+
+        async def copy(_connection, table, _columns, rows):
+            copied[table] = list(rows)
+            return len(copied[table])
+
+        with patch("bus.static_import._copy_rows", side_effect=copy):
+            result = await daemon._import_static_feed(
+                archive_bytes, "hash", datetime(2026, 9, 13, tzinfo=timezone.utc)
+            )
+
+        self.assertEqual(result.service_dates, 1)
+        self.assertEqual(
+            copied, {"bus_service_dates": [(42, "s", date(2026, 9, 13))]}
         )
 
 

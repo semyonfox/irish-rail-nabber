@@ -237,8 +237,8 @@ class NtaBusDaemon:
                     return None
 
                 # keep inactive feed identities, but prune their stop times and shape points
-                version_id, has_stop_times, has_shapes = version
-                if not has_stop_times or not has_shapes:
+                version_id, *loaded = version
+                if not all(loaded):
                     return None
 
                 pruned = await self._activate_version_and_prune_stop_times(
