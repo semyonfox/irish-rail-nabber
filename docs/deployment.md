@@ -174,7 +174,6 @@ The private operator runbook holds emergency procedures. The production layout b
 - `/etc/cron.d/server-stacks-backups` runs the Irish Rail backup at `02:00` daily.
 - It writes a custom-format PostgreSQL archive and matching cluster-globals SQL file under `/mnt/media/backups/irish-rail/postgres/daily/`, checks the archive catalog, then imports both into the encrypted NAS restic repository.
 - The repository keeps its snapshots indefinitely; there is no automatic hourly backup or expiration policy.
-- The repository's `backup-db.sh` uses a different legacy gzip/plain-SQL layout. It is not the production backup job or a recovery source of truth.
 
 ### Targets
 

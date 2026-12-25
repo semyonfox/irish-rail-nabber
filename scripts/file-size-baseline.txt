@@ -5,7 +5,6 @@ api/src/chat.rs
 api/src/schema/bus.rs
 api/src/schema/bus_history.rs
 api/src/schema/bus_live.rs
-benchmark_api.py
 build_actual_network.py
 bus_daemon.py
 context_collector.py
