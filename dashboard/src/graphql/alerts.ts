@@ -18,6 +18,8 @@ export interface AlertDevice {
   alerts: TripAlert[];
 }
 
+const alertFields = "id mode from to days startsAt endsAt minDelayMinutes";
+
 export const ALERT_CONFIG = gql<{
   result: { enabled: boolean; webPushPublicKey: string | null };
 }>`
@@ -45,14 +47,7 @@ export const ALERT_DEVICE = gql<{ result: AlertDevice }>`
       quietStartsAt
       quietEndsAt
       alerts {
-        id
-        mode
-        from
-        to
-        days
-        startsAt
-        endsAt
-        minDelayMinutes
+        ${alertFields}
       }
     }
   }
@@ -61,14 +56,7 @@ export const ALERT_DEVICE = gql<{ result: AlertDevice }>`
 export const SAVE_TRIP_ALERT = gql<{ result: TripAlert }>`
   mutation SaveTripAlert($token: String!, $input: TripAlertInput!, $id: String) {
     result: saveTripAlert(token: $token, input: $input, id: $id) {
-      id
-      mode
-      from
-      to
-      days
-      startsAt
-      endsAt
-      minDelayMinutes
+      ${alertFields}
     }
   }
 `;

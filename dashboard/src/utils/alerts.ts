@@ -89,6 +89,8 @@ function result<T>(response: {
   return response.data.result;
 }
 
+export const expiredMessage = "Alerts in this browser had expired. Turn them on again.";
+
 async function mutate<T, V extends AnyVariables>(
   client: Client,
   document: TypedDocumentNode<{ result: T }, V>,
@@ -101,7 +103,7 @@ async function mutate<T, V extends AnyVariables>(
       localStorage.removeItem(storageKey);
       if (state.kind === "ready")
         set({ kind: "ready", publicKey: state.publicKey, forgotten: true });
-      throw new Error("Alerts in this browser had expired. Turn them on again.", { cause: error });
+      throw new Error(expiredMessage, { cause: error });
     }
     throw error;
   }

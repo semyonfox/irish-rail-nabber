@@ -11,6 +11,7 @@ import {
 import {
   alertError,
   deleteAlert,
+  expiredMessage,
   findAlert,
   loadAlerts,
   saveAlert,
@@ -21,6 +22,8 @@ import {
 } from "../utils/alerts";
 import { Card } from "./ui";
 
+const blockedMessage =
+  "Notifications are blocked. Allow them for Traein in your browser’s site settings.";
 const defaultQuiet = { quietStartsAt: "22:00", quietEndsAt: "07:00" };
 
 function TimeField({
@@ -48,6 +51,29 @@ function TimeField({
 
 function QuietButton(props: ComponentProps<"button">) {
   return <button type="button" className="btn btn-quiet" {...props} />;
+}
+
+function FormButtons({
+  save,
+  blocked,
+  busy,
+  onCancel,
+}: {
+  save: string;
+  blocked: boolean;
+  busy: boolean;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <button type="submit" className="btn btn-primary" disabled={blocked}>
+        {save}
+      </button>
+      <QuietButton disabled={busy} onClick={onCancel}>
+        Cancel
+      </QuietButton>
+    </div>
+  );
 }
 
 function Setup({
@@ -141,14 +167,12 @@ function Setup({
           nothing would be sent.
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
-        <button type="submit" className="btn btn-primary" disabled={busy || Boolean(problem)}>
-          Save alert
-        </button>
-        <QuietButton disabled={busy} onClick={onCancel}>
-          Cancel
-        </QuietButton>
-      </div>
+      <FormButtons
+        save="Save alert"
+        blocked={busy || Boolean(problem)}
+        busy={busy}
+        onCancel={onCancel}
+      />
     </form>
   );
 }
@@ -179,14 +203,12 @@ function QuietHours({
         <TimeField label="Until" value={end} onChange={setEnd} />
       </div>
       {start === end && <p role="status">Choose two different times.</p>}
-      <div className="flex flex-wrap gap-2">
-        <button type="submit" className="btn btn-primary" disabled={busy || start === end}>
-          Save quiet hours
-        </button>
-        <QuietButton disabled={busy} onClick={onCancel}>
-          Cancel
-        </QuietButton>
-      </div>
+      <FormButtons
+        save="Save quiet hours"
+        blocked={busy || start === end}
+        busy={busy}
+        onCancel={onCancel}
+      />
     </form>
   );
 }
@@ -219,10 +241,7 @@ export default function TripAlerts({
   }
 
   async function save(settings: AlertSettings) {
-    if ((await Notification.requestPermission()) !== "granted")
-      throw new Error(
-        "Notifications are blocked. Allow them for Traein in your browser’s site settings.",
-      );
+    if ((await Notification.requestPermission()) !== "granted") throw new Error(blockedMessage);
     await saveAlert(client, route, settings);
   }
 
@@ -262,9 +281,7 @@ export default function TripAlerts({
     const alert = findAlert(device, route);
     content = (
       <>
-        {forgotten && !device && (
-          <p role="status">Alerts in this browser had expired. Turn them on again.</p>
-        )}
+        {forgotten && !device && <p role="status">{expiredMessage}</p>}
         {editing === "alert" ? (
           <Setup
             initial={alert ?? defaultSettings(departure)}
@@ -281,7 +298,7 @@ export default function TripAlerts({
             </p>
             {Notification.permission !== "granted" && (
               <p className="tone-block px-3 py-2" data-tone="warn" role="status">
-                Notifications are blocked. Allow them for Traein in your browser’s site settings.
+                {blockedMessage}
               </p>
             )}
             <div className="flex flex-wrap gap-2">
