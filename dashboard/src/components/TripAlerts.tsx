@@ -1,4 +1,4 @@
-import { useEffect, useState, type SubmitEvent } from "react";
+import { useEffect, useState, type ComponentProps, type SubmitEvent } from "react";
 import { useClient } from "urql";
 import type { AlertDevice } from "../graphql/alerts";
 import {
@@ -46,6 +46,10 @@ function TimeField({
   );
 }
 
+function QuietButton(props: ComponentProps<"button">) {
+  return <button type="button" className="btn btn-quiet" {...props} />;
+}
+
 function Setup({
   initial,
   device,
@@ -83,10 +87,8 @@ function Setup({
             const day = index + 1;
             const selected = days.includes(day);
             return (
-              <button
+              <QuietButton
                 key={name}
-                type="button"
-                className="btn btn-quiet"
                 aria-pressed={selected}
                 onClick={() =>
                   setSettings({
@@ -98,7 +100,7 @@ function Setup({
                 }
               >
                 {name}
-              </button>
+              </QuietButton>
             );
           })}
         </div>
@@ -122,15 +124,13 @@ function Setup({
         <legend className="mb-1 text-sm font-semibold">Tell me from</legend>
         <div className="flex flex-wrap gap-2">
           {[5, 10, 15].map((value) => (
-            <button
+            <QuietButton
               key={value}
-              type="button"
-              className="btn btn-quiet"
               aria-pressed={minDelayMinutes === value}
               onClick={() => setSettings({ ...settings, minDelayMinutes: value })}
             >
               {value} min late
-            </button>
+            </QuietButton>
           ))}
         </div>
       </fieldset>
@@ -145,9 +145,9 @@ function Setup({
         <button type="submit" className="btn btn-primary" disabled={busy || Boolean(problem)}>
           Save alert
         </button>
-        <button type="button" className="btn btn-quiet" disabled={busy} onClick={onCancel}>
+        <QuietButton disabled={busy} onClick={onCancel}>
           Cancel
-        </button>
+        </QuietButton>
       </div>
     </form>
   );
@@ -183,9 +183,9 @@ function QuietHours({
         <button type="submit" className="btn btn-primary" disabled={busy || start === end}>
           Save quiet hours
         </button>
-        <button type="button" className="btn btn-quiet" disabled={busy} onClick={onCancel}>
+        <QuietButton disabled={busy} onClick={onCancel}>
           Cancel
-        </button>
+        </QuietButton>
       </div>
     </form>
   );
@@ -233,14 +233,9 @@ export default function TripAlerts({
     </p>
   );
   const turnOff = (
-    <button
-      type="button"
-      className="btn btn-quiet"
-      disabled={busy}
-      onClick={() => void run(() => turnOffAlerts(client))}
-    >
+    <QuietButton disabled={busy} onClick={() => void run(() => turnOffAlerts(client))}>
       Turn off all alerts in this browser
-    </button>
+    </QuietButton>
   );
 
   let content;
@@ -258,13 +253,7 @@ export default function TripAlerts({
       <>
         <p role="status">Couldn’t check your delay alerts. {alerts.message}</p>
         <div>
-          <button
-            type="button"
-            className="btn btn-quiet"
-            onClick={() => void loadAlerts(client, true)}
-          >
-            Try again
-          </button>
+          <QuietButton onClick={() => void loadAlerts(client, true)}>Try again</QuietButton>
         </div>
       </>
     );
@@ -296,37 +285,28 @@ export default function TripAlerts({
               </p>
             )}
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="btn btn-quiet"
-                disabled={busy}
-                onClick={() => setEditing("alert")}
-              >
+              <QuietButton disabled={busy} onClick={() => setEditing("alert")}>
                 Change
-              </button>
-              <button
-                type="button"
-                className="btn btn-quiet"
+              </QuietButton>
+              <QuietButton
                 disabled={busy}
                 onClick={() => void run(() => deleteAlert(client, alert.id))}
               >
                 Turn off for this trip
-              </button>
+              </QuietButton>
             </div>
           </>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-ink-2">Get a notification when this trip is late or cancelled.</p>
-            <button
-              type="button"
-              className="btn btn-quiet"
+            <QuietButton
               onClick={() => {
                 setError(undefined);
                 setEditing("alert");
               }}
             >
               Tell me about delays
-            </button>
+            </QuietButton>
           </div>
         )}
         {device && editing === "quiet" && (
@@ -344,14 +324,9 @@ export default function TripAlerts({
               browser.
             </p>
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="btn btn-quiet"
-                disabled={busy}
-                onClick={() => setEditing("quiet")}
-              >
+              <QuietButton disabled={busy} onClick={() => setEditing("quiet")}>
                 Change quiet hours
-              </button>
+              </QuietButton>
               {turnOff}
             </div>
           </div>
