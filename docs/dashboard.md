@@ -9,6 +9,17 @@ React 19 SPA. Built and served with [Vite+](https://viteplus.dev/) under `dashbo
 /trip              MyTrip          public
 /stations          Stations        public
 /buses             Buses           public
+/buses/stops       Buses           public
+/buses/network     Buses           public
+/buses/routes      BusRoutes       public
+/buses/history     BusHistory      public
+/buses/published   BusPublished    public
+/buses/routes/:feedVersionId/:routeId
+                   BusRouteDetail  public
+/buses/routes/:feedVersionId/:routeId/journeys/:tripInstanceKey
+                   BusJourneyDetail public
+/buses/stops/:feedVersionId/:stopId
+                   BusStopDetail   public
 /login             LoginPage       public
 /register          RegisterPage    public
 /pricing           PricingPage     public
@@ -125,8 +136,6 @@ vp build             # production bundle
 ```
 
 `vp build` fails when the first load, the MapLibre chunk or the other pages go over their size budget in `dashboard/vite.config.ts`. The budgets are minified kB, about 5% above the build of 24 December 2026. They replace Vite's single chunk limit, which had to be large enough for MapLibre. Raise a budget only when the extra JavaScript is intended.
-
-The full Vite+ cheat sheet is checked in at `dashboard/AGENTS.md`.
 
 ### Vite dev proxy
 
