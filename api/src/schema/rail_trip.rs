@@ -151,7 +151,7 @@ const SPLIT_STATIONS: [[&str; 3]; 5] = [
     ["CHORC", "PWESF", "PWESS"],
 ];
 
-fn station_codes(code: &str) -> Vec<&str> {
+pub(super) fn station_codes(code: &str) -> Vec<&str> {
     SPLIT_STATIONS
         .iter()
         .find(|codes| codes.contains(&code))

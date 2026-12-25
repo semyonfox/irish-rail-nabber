@@ -4,6 +4,7 @@ pub mod bus;
 pub mod bus_history;
 pub mod bus_live;
 pub mod bus_published;
+pub(crate) mod bus_stop_search;
 mod bus_trip;
 mod insights;
 pub(crate) mod rail_freshness;
@@ -11,6 +12,7 @@ pub(crate) mod rail_trip;
 mod sql;
 pub mod station;
 pub mod train;
+mod trip_alerts;
 pub mod types;
 
 use async_graphql::{MergedObject, Schema};
@@ -22,11 +24,14 @@ use bus::BusQuery;
 use bus_history::BusHistoryQuery;
 use bus_live::BusLiveQuery;
 use bus_published::BusPublishedQuery;
+pub(crate) use bus_trip::position::PositionCache;
 use bus_trip::BusTripQuery;
 use insights::InsightsQuery;
 use rail_trip::RailTripQuery;
 use station::StationQuery;
 use train::TrainQuery;
+pub(crate) use trip_alerts::redact_alert_error;
+use trip_alerts::{TripAlertMutation, TripAlertQuery};
 
 // ADR-0003
 pub(crate) fn rail_cutoff(window: chrono::Duration) -> chrono::NaiveDateTime {
@@ -48,18 +53,21 @@ pub struct Query(
     BusPublishedQuery,
     BusTripQuery,
     InsightsQuery,
+    TripAlertQuery,
 );
 
-pub type AppSchema = Schema<Query, async_graphql::EmptyMutation, async_graphql::EmptySubscription>;
+pub type AppSchema = Schema<Query, TripAlertMutation, async_graphql::EmptySubscription>;
 
 pub fn build_schema(pool: PgPool, cache: QueryCache) -> AppSchema {
+    bus_trip::position::warn_if_expiring(chrono::Utc::now().date_naive());
     Schema::build(
         Query::default(),
-        async_graphql::EmptyMutation,
+        TripAlertMutation,
         async_graphql::EmptySubscription,
     )
     .limit_complexity(MAX_QUERY_COMPLEXITY)
     .limit_depth(MAX_QUERY_DEPTH)
+    .data(trip_alerts::TripAlertConfig::default())
     .data(pool)
     .data(cache)
     .finish()

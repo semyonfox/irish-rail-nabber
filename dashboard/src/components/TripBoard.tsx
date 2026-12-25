@@ -2,13 +2,15 @@ import { useLayoutEffect, useRef, useState } from "react";
 import BusTripDetail from "./BusTripDetail";
 import TrainDetail from "./TrainDetail";
 import { arrivalAdvice, arrivalWindow, days } from "../utils/arriveBy";
-import { busEstimate, busStatus, scheduledOnly } from "../utils/tripBus";
+import { busEstimate, busStatus, positionLabel, scheduledOnly } from "../utils/tripBus";
 import type { BusTrip, TripBus, RailTrip, TripTrain } from "../graphql/trip";
 import {
   reportAge,
   nextDayNotice,
   nextDepartureLabel,
   dayLabel,
+  heustonNotice,
+  shareText,
   departure,
   trainStatus,
   tripBoard,
@@ -32,6 +34,8 @@ function TripTimes({
   const expectedDeparture = bus ? busEstimate(bus, "departure", now) : service.expectedDeparture;
   const cancelled = state === "CANCELLED";
   const estimate = bus ? busEstimate(bus, "arrival", now) : service.expectedArrival;
+  const positionDeparture = expectedDeparture && bus?.departureSource === "POSITION";
+  const positionArrival = estimate && bus?.arrivalSource === "POSITION";
   const arrives = estimate || scheduledArrival;
   const day = dayLabel(leaves, now);
   const arrivalDay = dayLabel(arrives, now);
@@ -57,6 +61,7 @@ function TripTimes({
                 ? `Scheduled ${tripTime(scheduledDeparture)}`
                 : "Departs"}
         </p>
+        {positionDeparture && !positionArrival && <p>{positionLabel}</p>}
       </div>
       {!cancelled && (
         <>
@@ -64,18 +69,20 @@ function TripTimes({
           <div>
             <strong>{tripTime(arrives)}</strong>
             <p>
-              {arrivalLabel}
+              {positionArrival && !positionDeparture ? positionLabel : arrivalLabel}
               {arrivalDay !== day && ` · ${arrivalDay}`}
             </p>
           </div>
         </>
       )}
+      {positionDeparture && positionArrival && <p className="col-span-full">{positionLabel}</p>}
     </div>
   );
 }
 
 function Train({
   train,
+  to,
   now,
   stale,
   section,
@@ -83,6 +90,7 @@ function Train({
   lastLikely,
 }: {
   train: TripTrain;
+  to: string;
   now: number;
   stale: boolean;
   section: Section;
@@ -148,7 +156,7 @@ function Train({
         <p className="flex items-start gap-1.5 text-ink-2">
           <Icon name="pin" className="mt-0.5 size-4 shrink-0" />
           <span>
-            {train.lastLocation}
+            {heustonNotice(train, to, now) ?? train.lastLocation}
             {train.lastSeenAt && (
               <span className="text-muted"> · {reportAge(train.lastSeenAt, now)}</span>
             )}
@@ -217,7 +225,7 @@ function Bus({
         </p>
       )}
       {headline && !scheduled && bus.lastSeenAt && (
-        <p className="text-muted">Last report {reportAge(bus.lastSeenAt, now)}</p>
+        <p className="text-muted">Last update {reportAge(bus.lastSeenAt, now)}</p>
       )}
     </>
   );
@@ -259,13 +267,39 @@ function StopSheet({
         <TrainDetail
           trainCode={service.trainCode}
           trainDate={service.trainDate}
-          trip={route}
+          trip={{ ...route, train: service, now }}
           stale={stale}
-          cancelled={service.state === "CANCELLED"}
           onClose={onClose}
         />
       )}
     </dialog>
+  );
+}
+
+function ShareArrival({ text }: { text: string }) {
+  const [result, setResult] = useState("");
+  async function share() {
+    setResult("");
+    try {
+      if (navigator.share) await navigator.share({ text });
+      else {
+        await navigator.clipboard.writeText(text);
+        setResult("Copied. Paste it into a message.");
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setResult(`Your browser blocked sharing. Copy this instead: ${text}`);
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <button type="button" className="btn btn-quiet min-h-11" onClick={() => void share()}>
+        Share arrival time
+      </button>
+      <span className="text-sm text-muted" role="status">
+        {result}
+      </span>
+    </div>
   );
 }
 
@@ -318,6 +352,7 @@ export default function TripBoard({
         ) : (
           <Train
             train={service}
+            to={trip.to.code}
             now={now}
             stale={stale}
             section={section}
@@ -375,7 +410,10 @@ export default function TripBoard({
       )}
       {notice && <p className="font-semibold text-balance">{notice}</p>}
       {next ? (
-        <Card>{row(next, "headline")}</Card>
+        <>
+          <Card>{row(next, "headline")}</Card>
+          {!stale && <ShareArrival text={shareText(next, trip.to.name, now)} />}
+        </>
       ) : (
         <Card>
           <Empty>

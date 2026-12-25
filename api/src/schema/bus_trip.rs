@@ -1,6 +1,6 @@
 use std::{collections::HashSet, sync::Arc};
 
-use async_graphql::{Context, Enum, Error, Object, Result, SimpleObject};
+use async_graphql::{ComplexObject, Context, Enum, Error, Object, Result, SimpleObject};
 use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
 use sqlx::{types::Json, FromRow, PgPool};
@@ -10,6 +10,8 @@ use crate::state::QueryCache;
 use detail::BusTripStops;
 
 mod detail;
+pub(crate) mod position;
+mod projection;
 
 #[derive(Default)]
 pub struct BusTripQuery;
@@ -32,7 +34,14 @@ struct TripStop {
 }
 
 #[derive(SimpleObject)]
+#[graphql(complex)]
 struct TripBus {
+    #[graphql(skip)]
+    route: position::Route,
+    #[graphql(skip)]
+    boarding: i32,
+    #[graphql(skip)]
+    alighting: i32,
     trip_id: String,
     service_date: String,
     route_short_name: Option<String>,
@@ -45,13 +54,26 @@ struct TripBus {
     scheduled_departure: String,
     expected_departure: Option<String>,
     departure_delay_minutes: Option<i32>,
+    #[graphql(skip)]
     departure_source: BusTimeSource,
     scheduled_arrival: String,
     expected_arrival: Option<String>,
     arrival_delay_minutes: Option<i32>,
+    #[graphql(skip)]
     arrival_source: BusTimeSource,
     last_seen_at: Option<String>,
     tracked: bool,
+}
+
+#[ComplexObject]
+impl TripBus {
+    async fn departure_source(&self, #[graphql(default)] position: bool) -> BusTimeSource {
+        self.departure_source.known_to(position)
+    }
+
+    async fn arrival_source(&self, #[graphql(default)] position: bool) -> BusTimeSource {
+        self.arrival_source.known_to(position)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
@@ -65,7 +87,18 @@ enum TripBusState {
 enum BusTimeSource {
     Reported,
     CarriedForward,
+    Position,
     None,
+}
+
+impl BusTimeSource {
+    /// Apps from before `POSITION` reject the whole answer if they see it, so clients ask for it.
+    fn known_to(self, position: bool) -> Self {
+        match self {
+            Self::Position if !position => Self::CarriedForward,
+            source => source,
+        }
+    }
 }
 
 #[derive(FromRow)]
@@ -81,6 +114,8 @@ struct Stops {
 
 #[derive(FromRow)]
 struct Run {
+    #[sqlx(flatten)]
+    route: position::Route,
     trip_id: String,
     service_date: NaiveDate,
     route_short_name: Option<String>,
@@ -207,6 +242,9 @@ impl Run {
             return None;
         }
         Some(TripBus {
+            route: self.route,
+            boarding: self.boarding,
+            alighting: self.alighting,
             trip_id: self.trip_id,
             service_date: self.service_date.to_string(),
             route_short_name: self.route_short_name,
@@ -311,6 +349,38 @@ impl BusTripQuery {
         let mut seen = HashSet::new();
         buses.retain(|bus| seen.insert((bus.trip_id.clone(), bus.service_date.clone())));
         buses.truncate(limit as usize);
+        let stale = live_stale(stops.live_updated_at, now);
+        if !stale {
+            let today = now.date_naive().to_string();
+            let requests = buses
+                .iter()
+                .filter(|b| {
+                    b.service_date == today
+                        && b.state == TripBusState::Live
+                        && (b.departure_source == BusTimeSource::CarriedForward
+                            || b.arrival_source == BusTimeSource::CarriedForward)
+                })
+                .filter_map(|b| b.route.request(&b.trip_id, b.route_short_name.as_deref()));
+            let times = position::load(ctx, stops.version, now, requests).await?;
+            for bus in buses.iter_mut().filter(|b| b.service_date == today) {
+                if let Some(t) = times.get(&bus.trip_id) {
+                    t.apply(&mut [
+                        position::Shown {
+                            sequence: bus.boarding,
+                            source: &mut bus.departure_source,
+                            expected: &mut bus.expected_departure,
+                            minutes: &mut bus.departure_delay_minutes,
+                        },
+                        position::Shown {
+                            sequence: bus.alighting,
+                            source: &mut bus.arrival_source,
+                            expected: &mut bus.expected_arrival,
+                            minutes: &mut bus.arrival_delay_minutes,
+                        },
+                    ]);
+                }
+            }
+        }
         Ok(BusTrip {
             from: TripStop {
                 stop_id: from,
@@ -324,7 +394,7 @@ impl BusTripQuery {
             has_timetable: stops.has_timetable,
             timetable_updated_at: stops.imported_at.map(instant),
             live_updated_at: stops.live_updated_at.map(instant),
-            live_stale: live_stale(stops.live_updated_at, now),
+            live_stale: stale,
         })
     }
 }
@@ -345,6 +415,50 @@ mod tests {
             arrival,
             departure,
         }
+    }
+
+    #[tokio::test]
+    async fn older_apps_never_see_a_source_they_reject() {
+        let time = "2026-12-25T00:04:00Z".to_owned();
+        let bus = TripBus {
+            route: position::Route {
+                agency_id: None,
+                shape_id: None,
+            },
+            boarding: 1,
+            alighting: 2,
+            trip_id: "t".into(),
+            service_date: "2026-12-24".into(),
+            route_short_name: None,
+            headsign: None,
+            operator_name: None,
+            origin: None,
+            destination: None,
+            operator_has_live: true,
+            state: TripBusState::Live,
+            scheduled_departure: time.clone(),
+            expected_departure: Some(time.clone()),
+            departure_delay_minutes: Some(0),
+            departure_source: BusTimeSource::Position,
+            scheduled_arrival: time.clone(),
+            expected_arrival: Some(time),
+            arrival_delay_minutes: Some(0),
+            arrival_source: BusTimeSource::None,
+            last_seen_at: None,
+            tracked: true,
+        };
+        let schema = async_graphql::Schema::new(
+            bus,
+            async_graphql::EmptyMutation,
+            async_graphql::EmptySubscription,
+        );
+        let answer = schema
+            .execute("{ departureSource arrivalSource asked: departureSource(position: true) }")
+            .await;
+        assert_eq!(
+            answer.data.to_string(),
+            r#"{departureSource: CARRIED_FORWARD, arrivalSource: NONE, asked: POSITION}"#
+        );
     }
 
     #[test]
@@ -378,6 +492,10 @@ mod tests {
             .unwrap()
             .to_utc();
         let run = |cancelled| Run {
+            route: position::Route {
+                agency_id: None,
+                shape_id: None,
+            },
             trip_id: "night".into(),
             service_date: departure.date_naive().pred_opt().unwrap(),
             route_short_name: None,

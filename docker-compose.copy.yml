@@ -14,6 +14,8 @@ services:
   daemon:
     image: ${COMPOSE_PROJECT_NAME}-rail-nabber-daemon:latest
     container_name: ${COMPOSE_PROJECT_NAME}_rail_daemon
+    environment:
+      TRIP_ALERTS: "off"
 
   bus-daemon:
     image: ${COMPOSE_PROJECT_NAME}-rail-nabber-daemon:latest
@@ -22,6 +24,8 @@ services:
   api:
     image: ${COMPOSE_PROJECT_NAME}-rail-nabber-api:latest
     container_name: ${COMPOSE_PROJECT_NAME}_rail_api
+    environment:
+      TRIP_ALERTS: "off"
     ports: !override
       - "127.0.0.1:${API_PORT:?set API_PORT to a free port}:8000"
 

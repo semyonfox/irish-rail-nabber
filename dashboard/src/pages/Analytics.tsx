@@ -66,8 +66,8 @@ export default function Analytics() {
 
   const routes = routeData?.routeReliability ?? [];
   const stations = stationData?.stationDelayStats ?? [];
-  const delayedRoutes = routes.filter((route) => route.avgLateMinutes >= 5).length;
-  const delayedStations = stations.filter((station) => station.avgLateMinutes >= 5).length;
+  const delayedRoutes = routes.filter((route) => route.avgLateMinutes > 5).length;
+  const delayedStations = stations.filter((station) => station.avgLateMinutes > 5).length;
   const routeEvents = routes.reduce((total, route) => total + route.trainCount, 0);
   const stationEvents = stations.reduce((total, station) => total + station.totalEvents, 0);
   const weightedRouteDelay =

@@ -1,5 +1,5 @@
 import { useCallback, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Share, View } from "react-native";
 
 import { dublinTime, type TripBus, type TripTrain } from "./api";
 import { arrivalText, assessment, deadlineFor } from "./arrive-by";
@@ -9,19 +9,26 @@ import { BusAttribution, BusRoute } from "./bus-stops";
 import {
   busArrival,
   busDeparture,
+  busExpectedArrival,
   busStatus,
   operatorInfo,
   orderBuses,
+  positionNote,
 } from "./bus-trip";
 import type { DelayStatus } from "./delay";
 import type { Trip } from "./saved-trips";
 import { useApi } from "./session";
 import { spokenStatus } from "./stop-list";
 import { TrainJourney } from "./train-journey";
+import { TripAlerts } from "./trip-alerts";
 import {
+  countdown,
   dayLabel,
   departure,
+  heustonNotice,
+  nextDayNotice,
   orderTrains,
+  shareText,
   tripStatus,
   tripTime,
   usualRecord,
@@ -130,6 +137,7 @@ function DepartureTime({
 
 function TrainRow({
   train,
+  to,
   now,
   stale,
   headline,
@@ -140,6 +148,7 @@ function TrainRow({
   onPress,
 }: {
   train: TripTrain;
+  to: string;
   now: number;
   stale: boolean;
   headline: boolean;
@@ -164,7 +173,7 @@ function TrainRow({
   const result = assessment(train, deadline, stale, now, headline);
   const verdict = result?.label;
   const count = headline ? result?.count : null;
-  const marker = lastLikely ? "Last train shown with this chance" : null;
+  const marker = lastLikely ? "Last train marked ‘Very likely in time’" : null;
   const details = [
     `Train ${train.trainCode}`,
     Date.parse(scheduled) !== Date.parse(leaving) &&
@@ -173,7 +182,10 @@ function TrainRow({
     .filter(Boolean)
     .join(" · ");
   const report = train.lastLocation
-    ? [train.lastSeenAt && tripTime(train.lastSeenAt, now), train.lastLocation]
+    ? [
+        train.lastSeenAt && tripTime(train.lastSeenAt, now),
+        heustonNotice(train, to, now) ?? train.lastLocation,
+      ]
         .filter(Boolean)
         .join(" · ")
     : null;
@@ -283,6 +295,7 @@ function BusRow({
   const time = tripTime(leaving, now);
   const { label, tone } = busStatus(bus, now, stale);
   const arrival = busArrival(bus, now, stale);
+  const position = positionNote(bus, now);
   const details = [
     leaving !== bus.scheduledDeparture &&
       `Scheduled ${tripTime(bus.scheduledDeparture, now)}`,
@@ -297,6 +310,7 @@ function BusRow({
     `Departure ${time}`,
     spokenStatus(label, bus.departureDelayMinutes),
     arrival,
+    position,
     details,
     "Show stops",
   ]
@@ -327,6 +341,11 @@ function BusRow({
           tone={tone}
         />
         {arrival ? <Copy variant="label">{arrival}</Copy> : null}
+        {position ? (
+          <Copy variant="small" tone="secondary">
+            {position}
+          </Copy>
+        ) : null}
         {details ? (
           <Copy variant="small" tone="secondary">
             {details}
@@ -342,9 +361,11 @@ export function TripBoard({
   direction,
   onTime,
   saving,
+  saved,
   children,
 }: {
   trip: Trip;
+  saved: boolean;
   direction: ReactNode;
   onTime: (value?: string) => void;
   saving: boolean;
@@ -394,18 +415,53 @@ export function TripBoard({
   );
   const finished = rail?.hasTimetable && noMoreToday;
   const cancelled = !next || headline.length > 1;
+  const leaving = buses?.next
+    ? busDeparture(buses.next, now)
+    : next && departure(next);
+  const soon = leaving && !stale ? countdown(leaving, now) : "";
   const title = finished
-    ? "No more trains today"
+    ? ((next && nextDayNotice(departure(next), now)) ?? "No more trains today")
     : deadline
       ? "Next departure"
       : "Next train";
+
+  const upNext = bus ? buses?.next : next;
+  const share =
+    upNext && data && !stale ? (
+      <Button
+        label="Share arrival time"
+        onPress={() =>
+          void Share.share({
+            message: shareText(
+              upNext,
+              "tripId" in upNext
+                ? busExpectedArrival(upNext, now)
+                : upNext.expectedArrival,
+              bus ? "bus" : "train",
+              data.to.name,
+              now,
+            ),
+          }).catch(() => undefined)
+        }
+      />
+    ) : null;
+
+  const alerts = saved ? (
+    <TripAlerts
+      key={`${from}:${to}`}
+      trip={trip}
+      departure={(buses?.next ?? next)?.scheduledDeparture}
+    />
+  ) : null;
 
   function group(title: string, rows: TripTrain[] | TripBus[]) {
     if (!rows.length) return null;
     return (
       <View style={{ gap: 8 }}>
         <Copy variant="section" accessibilityRole="header">
-          {title}
+          {soon && (rows === headline || rows === buses?.headline)
+            ? `${title} · ${soon}`
+            : title}
         </Copy>
         <Card>
           {rows.map((row, index) =>
@@ -423,6 +479,7 @@ export function TripBoard({
               <TrainRow
                 key={`${row.trainCode}:${row.trainDate}`}
                 train={row}
+                to={to}
                 headline={row === next}
                 later={rows === later}
                 stale={stale}
@@ -501,7 +558,9 @@ export function TripBoard({
                   : "Next bus",
               buses.headline,
             )}
+          {share}
           {children}
+          {alerts}
           {buses && group("Later buses", buses.later)}
           <BusAttribution />
         </>
@@ -528,7 +587,9 @@ export function TripBoard({
                 : title,
             headline,
           )}
+          {share}
           {children}
+          {alerts}
           {group("Later trains", later)}
           {group("Earlier trains", earlier)}
           <Copy variant="small" tone="secondary">

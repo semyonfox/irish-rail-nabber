@@ -35,6 +35,14 @@ The basemap comes from [OpenFreeMap](https://openfreemap.org), which needs no ke
 
 For browser development use `pnpm start --web`. Leaflet provides the web map. A browser on a different origin needs an API that allows that origin via CORS.
 
+## Delay alerts
+
+Android only for now. The app gets its own Firebase token and Traein's server sends straight to Firebase, so there is no push service in between and no Expo account involved.
+
+The build needs the Firebase app file for `ie.semyon.traein`, saved as `mobile/google-services.json`. `app.config.js` picks it up when it exists and Git ignores it. Without it a saved trip says alerts are not available in the app yet, and everything else works. The file changes the native build, so adding it needs a new APK.
+
+The server needs a Firebase service account key. [Trip alerts](../docs/trip-alerts.md) covers that side.
+
 ## Builds and over-the-air updates
 
 Builds and JS updates go through EAS. Store builds come from `eas build`. Changes that only touch JS, styles or assets ship as updates with no store review.

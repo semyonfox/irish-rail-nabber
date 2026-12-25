@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { STATION_BOARD, type StationBoardData, type StationEvent } from "../graphql/queries";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import { formatTime, shortDelay } from "../utils/format";
+import { readStations, toggleStation } from "../utils/savedStations";
 import type { RailStation } from "./TrainMap";
-import { DelayPill, Empty, MiniStat, Sheet } from "./ui";
+import { DelayPill, Empty, Icon, MiniStat, Segmented, Sheet } from "./ui";
 import RequestError from "./RequestError";
 
 interface Props {
@@ -19,18 +21,12 @@ function stationTypeLabel(station: Props["station"]) {
   return "Rail station";
 }
 
-function eventKind(event: StationEvent) {
-  if (event.expectedDeparture ?? event.scheduledDeparture) return "Dep";
-  if (event.expectedArrival ?? event.scheduledArrival) return "Arr";
-  return "-";
-}
+type Board = "departures" | "arrivals";
 
-function eventTime(event: StationEvent) {
-  const time =
-    eventKind(event) === "Dep"
-      ? (event.expectedDeparture ?? event.scheduledDeparture)
-      : (event.expectedArrival ?? event.scheduledArrival);
-  return formatTime(time);
+function eventTime(event: StationEvent, board: Board) {
+  return board === "departures"
+    ? (event.expectedDeparture ?? event.scheduledDeparture)
+    : (event.expectedArrival ?? event.scheduledArrival);
 }
 
 function dueLabel(dueIn: number | null) {
@@ -47,17 +43,18 @@ function routeText(event: StationEvent) {
 export default function StationDetail({ station, onClose }: Props) {
   const [{ data, fetching, error }, retry] = usePollingQuery<StationBoardData>({
     query: STATION_BOARD,
-    variables: { stationCode: station.stationCode, limit: 18 },
+    variables: { stationCode: station.stationCode, limit: 60 },
     pollInterval: 10000,
   });
 
-  const board = data?.stationBoard ?? [];
-  const sortedBoard = [...board].sort((a, b) => {
-    const pressure = (b.lateMinutes ?? 0) - (a.lateMinutes ?? 0);
-    if (pressure !== 0) return pressure;
-    return (a.dueIn ?? 9999) - (b.dueIn ?? 9999);
-  });
-  const delayed = board.filter((event) => (event.lateMinutes ?? 0) >= 5);
+  const [kind, setKind] = useState<Board>("departures");
+  const [saved, setSaved] = useState(() =>
+    readStations().some((item) => item.stationCode === station.stationCode),
+  );
+  const [saveFailed, setSaveFailed] = useState(false);
+  const board = (data?.stationBoard ?? []).filter((event) => eventTime(event, kind));
+  const sortedBoard = [...board].sort((a, b) => (a.dueIn ?? 9999) - (b.dueIn ?? 9999));
+  const delayed = board.filter((event) => (event.lateMinutes ?? 0) > 5);
   const severe = board.filter((event) => (event.lateMinutes ?? 0) >= 15);
   const dueSoon = board.filter(
     (event) => event.dueIn != null && event.dueIn >= 0 && event.dueIn <= 10,
@@ -100,6 +97,36 @@ export default function StationDetail({ station, onClose }: Props) {
           onRetry={() => retry({ requestPolicy: "network-only" })}
         />
       ) : null}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Segmented
+          label="Station board"
+          options={[
+            { value: "departures", label: "Departures" },
+            { value: "arrivals", label: "Arrivals" },
+          ]}
+          value={kind}
+          onChange={setKind}
+        />
+        <button
+          type="button"
+          className="btn btn-quiet min-h-11"
+          aria-pressed={saved}
+          onClick={() => {
+            const stored = toggleStation(station);
+            setSaveFailed(!stored);
+            if (stored) setSaved(!saved);
+          }}
+        >
+          <Icon name="bookmark" />
+          {saved ? "Saved" : "Save"}
+        </button>
+      </div>
+      {saveFailed ? (
+        <p role="status">
+          This browser isn’t letting Traein store anything, so the station wasn’t saved. Check its
+          site data settings and try again.
+        </p>
+      ) : null}
       {fetching && !data ? <Empty>Loading departures…</Empty> : null}
       {data ? (
         <div className="grid grid-cols-2 gap-2">
@@ -127,12 +154,12 @@ export default function StationDetail({ station, onClose }: Props) {
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-baseline gap-3">
               <span className="font-mono text-[26px] font-semibold tracking-[-0.03em]">
-                {eventTime(nextEvent)}
+                {formatTime(eventTime(nextEvent, kind))}
               </span>
               <div className="min-w-0">
                 <div className="break-words font-semibold">{routeText(nextEvent)}</div>
                 <div className="code">
-                  {nextEvent.trainCode} · {eventKind(nextEvent) === "Dep" ? "departs" : "arrives"}
+                  {nextEvent.trainCode} · {kind === "departures" ? "departs" : "arrives"}
                 </div>
               </div>
             </div>
@@ -148,18 +175,20 @@ export default function StationDetail({ station, onClose }: Props) {
 
       <div>
         <div className="section-label">
-          <span>Live board · most delayed first</span>
+          <span>Live board</span>
           {fetching ? <span className="code">Updating…</span> : null}
         </div>
         {board.length === 0 && !fetching && !error ? (
-          <Empty className="!min-h-24">No live board rows in the latest poll window.</Empty>
+          <Empty className="!min-h-24">
+            No {kind} reported. Check the other board or try again in a moment.
+          </Empty>
         ) : null}
         {sortedBoard.map((event) => {
           const scheduled = event.scheduledArrival || event.scheduledDeparture;
           const expected = event.expectedArrival || event.expectedDeparture;
           return (
             <div key={`${event.trainCode}-${scheduled}-${expected}`} className="board-row">
-              <span className="board-time">{eventTime(event)}</span>
+              <span className="board-time">{formatTime(eventTime(event, kind))}</span>
               <div className="min-w-0">
                 <div className="break-words text-[14.5px] font-semibold">{routeText(event)}</div>
                 <div className="break-words text-[12.5px] text-muted">

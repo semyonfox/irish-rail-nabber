@@ -1,12 +1,15 @@
 import { startTransition, useEffect, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
+import { useClient } from "urql";
 import BusAttribution from "../components/BusAttribution";
 import RequestError from "../components/RequestError";
+import TripAlerts from "../components/TripAlerts";
 import TripBoard from "../components/TripBoard";
 import TripPicker, { type Station } from "../components/TripPicker";
 import { Empty, Icon, PageHeader } from "../components/ui";
 import { BUS_TRIP, RAIL_TRIP, type BusTrip, type RailTrip } from "../graphql/trip";
 import { STATIONS } from "../graphql/queries";
+import { deleteTripAlerts } from "../utils/alerts";
 import {
   readTrips,
   writeTrips,
@@ -19,6 +22,7 @@ import {
   dayLabel,
   defaultDirection,
   reverse,
+  tripBoard,
   validTime,
   type Trip,
 } from "../utils/trip";
@@ -99,7 +103,8 @@ export default function MyTrip({
       ? bus && item.from === trip.from && item.to === trip.to
       : !bus && samePair(item, trip),
   );
-  const [saveError, setSaveError] = useState(false);
+  const client = useClient();
+  const [saveError, setSaveError] = useState<string>();
   const [{ data: stations, error: stationError }, retryStations] = usePollingQuery<{
     stations: Station[];
   }>({
@@ -116,6 +121,15 @@ export default function MyTrip({
     return stopNames.get(id) ?? (board ? `${board[field].name} · ${id}` : id);
   }
 
+  // a tapped alert only knows the stops, so bring back the saved arrival time
+  if (params.has("alert"))
+    return (
+      <Navigate
+        replace
+        to={{ search: savedParams(bus ? { ...trip, mode: "bus" } : trip, saved).toString() }}
+      />
+    );
+
   const first = mode ? saved.find((item) => (item.mode === "bus") === bus) : saved[0];
   if (!trip.from && !trip.to && first) {
     const initial =
@@ -129,18 +143,28 @@ export default function MyTrip({
 
   function updateSaved(updated: SavedTrip[]) {
     if (writeTrips(updated)) {
-      setSaveError(false);
+      setSaveError(undefined);
       setSaved(updated);
     } else {
-      setSaveError(true);
+      setSaveError("Couldn’t update saved trips on this device.");
     }
   }
 
-  function toggleSaved() {
+  const alertRoute = { ...trip, mode: bus ? ("BUS" as const) : ("RAIL" as const) };
+
+  async function toggleSaved() {
     if (!bus) setSwapThisVisit(undefined);
     const newTrip: SavedTrip = bus
       ? { ...trip, mode: "bus", fromName: stopLabel("from"), toName: stopLabel("to") }
       : { ...trip, arriveBy: time || undefined };
+    if (current) {
+      try {
+        await deleteTripAlerts(client, alertRoute);
+      } catch {
+        setSaveError("Couldn’t turn off this trip’s delay alerts, so it was kept.");
+        return;
+      }
+    }
     updateSaved(current ? saved.filter((item) => item !== current) : [...saved, newTrip]);
   }
 
@@ -155,7 +179,7 @@ export default function MyTrip({
   }
 
   const saveButton = (board || current) && (
-    <button type="button" className="btn btn-quiet min-h-11" onClick={toggleSaved}>
+    <button type="button" className="btn btn-quiet min-h-11" onClick={() => void toggleSaved()}>
       <Icon name={current ? "x" : "bookmark"} />
       {current ? "Remove trip" : "Save trip"}
     </button>
@@ -281,7 +305,16 @@ export default function MyTrip({
             {saveButton}
           </div>
         )}
-        {saveError && <p role="status">Couldn’t update saved trips on this device.</p>}
+        {saveError && <p role="status">{saveError}</p>}
+        {current && board && (
+          <TripAlerts
+            key={`${trip.from}-${trip.to}`}
+            route={alertRoute}
+            departure={
+              tripBoard("buses" in board ? board.buses : board.trains, now).next?.scheduledDeparture
+            }
+          />
+        )}
         {trip.from && trip.from === trip.to && (
           <p role="status">Choose two different {bus ? "stops" : "stations"}.</p>
         )}

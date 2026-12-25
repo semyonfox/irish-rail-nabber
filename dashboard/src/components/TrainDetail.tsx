@@ -2,7 +2,8 @@ import { TRAIN_JOURNEY } from "../graphql/queries";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import JourneyStops from "./JourneyStops";
 import { railStops, type Movement } from "../utils/journeyStops";
-import type { Trip } from "../utils/trip";
+import type { TripTrain } from "../graphql/trip";
+import { heustonNotice, type Trip } from "../utils/trip";
 import { shortDelay } from "../utils/format";
 import { DelayPill, Empty, MiniStat, Sheet } from "./ui";
 import RequestError from "./RequestError";
@@ -11,19 +12,11 @@ interface Props {
   trainCode: string;
   trainDate: string | null;
   onClose: () => void;
-  trip?: Trip;
+  trip?: Trip & { train: TripTrain; now: number };
   stale?: boolean;
-  cancelled?: boolean;
 }
 
-export default function TrainDetail({
-  trainCode,
-  trainDate,
-  onClose,
-  trip,
-  stale,
-  cancelled,
-}: Props) {
+export default function TrainDetail({ trainCode, trainDate, onClose, trip, stale }: Props) {
   const [{ data, fetching, error }, retry] = usePollingQuery<{ trainJourney: Movement[] }>({
     query: TRAIN_JOURNEY,
     variables: { trainCode, trainDate },
@@ -36,15 +29,17 @@ export default function TrainDetail({
   const destination = stops[0]?.trainDestination ?? "";
   // the feed fills the arrival at an origin and the departure at a destination
   // with 00:00, so only the other side of those two calls is real
+  const cancelled = trip?.train.state === "CANCELLED";
   const rows = railStops(stops, trip?.from, cancelled);
   const position = rows.findLast((row) => row.label !== "Expected");
+  const notice = trip && position && heustonNotice(trip.train, trip.to, trip.now, position.code);
   const completedStops = rows.filter((row) => row.label !== "Expected").length;
   const progress = rows.length > 0 ? Math.round((completedStops / rows.length) * 100) : 0;
   const nextStop = rows.find(
     (row) => row.label === "Expected" && row.time && row.sequence > (position?.sequence ?? -1),
   );
   const delays = rows.flatMap((row) => (row.delay === null ? [] : [row.delay]));
-  const delayedStops = delays.filter((delay) => delay >= 5);
+  const delayedStops = delays.filter((delay) => delay > 5);
   const severeStops = delays.filter((delay) => delay >= 15);
 
   return (
@@ -64,7 +59,7 @@ export default function TrainDetail({
             {stale && <p role="status">Live times may be out of date.</p>}
             {position && (
               <p>
-                Last report · {position.label} {position.name} at {position.time}
+                {notice ?? `Last report · ${position.label} ${position.name} at ${position.time}`}
               </p>
             )}
           </>

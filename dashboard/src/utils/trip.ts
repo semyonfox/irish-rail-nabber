@@ -72,6 +72,23 @@ export function nextDepartureLabel(instant: string, now: number, stale: boolean)
   return minutes > 0 ? `in ${minutes} min` : "due now";
 }
 
+// the app's shareText says the same
+export function shareText(service: Service, to: string, now: number) {
+  const bus = "tripId" in service;
+  const expected = bus ? busEstimate(service, "arrival", now) : service.expectedArrival;
+  const arrives = expected ?? service.scheduledArrival;
+  const day = dayLabel(arrives, now);
+  const when =
+    day === "Today"
+      ? ""
+      : day === "Tomorrow"
+        ? "tomorrow "
+        : `on ${fullDate.format(Date.parse(arrives))} `;
+  const unsure = expected ? "" : " if it runs to time";
+  const left = tripTime(service.scheduledDeparture);
+  return `I'll be there ${when}about ${tripTime(arrives)}${unsure}. I'm getting the ${left} ${bus ? "bus" : "train"} to ${to}.`;
+}
+
 export type Trip = { from: string; to: string };
 
 export function reverse({ from, to }: Trip) {
@@ -114,6 +131,25 @@ export function tripBoard(services: Service[], now: number) {
     later: upcoming.slice(index + 1),
     recent,
   };
+}
+
+export function heustonNotice(
+  train: TripTrain,
+  to: string,
+  now: number,
+  location = train.lastLocation,
+) {
+  const point = location?.trim().replace(/^(?:departed|arrived|passed)(?: at)? /i, "");
+  if (
+    to === "HSTON" &&
+    (train.state === "LIVE" || train.state === "DEPARTED") &&
+    train.expectedArrival &&
+    Date.parse(train.expectedArrival) < now &&
+    point &&
+    /^(?:PWESF|CHORC|Park West(?: (?:and|&) Cherry Orchard)?)$/i.test(point)
+  )
+    return "Last reported at Park West. Arrival at Heuston unconfirmed.";
+  return null;
 }
 
 export function trainStatus(train: TripTrain, stale: boolean) {

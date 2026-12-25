@@ -28,15 +28,12 @@ export function deadlineFor(time: string | undefined, now: number) {
   return null;
 }
 
-const likelyShare = 0.75;
-
-function verdict(inTime: number, runs: number) {
-  const share = inTime / runs;
-  if (share >= 0.95) return "Very likely in time";
-  if (share >= likelyShare) return "Probably in time";
-  if (share >= 0.4) return "Could go either way";
-  return "Probably late";
-}
+const verdicts = {
+  VERY_LIKELY: "Very likely in time",
+  PROBABLE: "Probably in time",
+  EITHER_WAY: "Could go either way",
+  UNLIKELY: "Probably late",
+};
 
 function deadlineOverride(train: TripTrain, deadline: string) {
   if (
@@ -72,7 +69,9 @@ export function assessment(
   )
     return headline && note ? { label: null, count: null, note } : null;
 
-  if (!arriveBy || (active && arriveBy.inTime / arriveBy.runs >= likelyShare)) {
+  const positive =
+    arriveBy?.chance === "VERY_LIKELY" || arriveBy?.chance === "PROBABLE";
+  if (!arriveBy || (active && positive)) {
     if (stale) return null;
     const override = deadlineOverride(train, deadline);
     if (override) return { label: override, count: null, note };
@@ -86,14 +85,14 @@ export function assessment(
       ? { label: "Not enough runs to judge", count: null, note: null }
       : null;
   }
-  const { inTime, runs, basis } = arriveBy;
+  const { inTime, runs, basis, chance } = arriveBy;
   if (stale && basis === "LIVE") return null;
   const count =
     basis === "LIVE"
       ? `In time on ${inTime} of ${runs} similar runs`
       : `In time on ${inTime} of its last ${runs} ${train.usual ? days[train.usual.dayKind] : "runs"}`;
   const override = basis === "USUAL" ? deadlineOverride(train, deadline) : null;
-  return { label: override ?? verdict(inTime, runs), count, note };
+  return { label: override ?? verdicts[chance], count, note };
 }
 
 export function arrivalText(

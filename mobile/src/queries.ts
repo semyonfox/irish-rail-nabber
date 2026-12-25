@@ -2,6 +2,7 @@ export const STATIONS = `
   query Stations($stationType: String, $isDart: Boolean) {
     stations(stationType: $stationType, isDart: $isDart) {
       stationCode
+      mainCode
       stationDesc
       stationType
       isDart
@@ -72,6 +73,7 @@ const railTrip = (trouble: string) => `
           inTime
           runs
           basis
+          chance
         }
         usual {
           runs
@@ -137,11 +139,11 @@ const busTrip = (operatorFields: string) => `
         scheduledDeparture
         expectedDeparture
         departureDelayMinutes
-        departureSource
+        departureSource(position: true)
         scheduledArrival
         expectedArrival
         arrivalDelayMinutes
-        arrivalSource
+        arrivalSource(position: true)
         lastSeenAt
         tracked
       }
@@ -171,7 +173,7 @@ export const BUS_TRIP_STOPS = `
         scheduled
         expected
         delayMinutes
-        source
+        source(position: true)
         skipped
         changeMinutes
       }
@@ -202,6 +204,9 @@ export const LIVE_TRAINS = `
       direction
       trainType
       fetchedAt
+    }
+    countryBoard(limit: 200, minutes: 45, onePerTrain: true) {
+      lateMinutes
     }
     railFeedStatus {
       endpoint
@@ -246,5 +251,79 @@ export const BUS_STOP_BOARD = `
       scheduleRelationship
       fetchedAt
     }
+  }
+`;
+
+export const ALERT_CONFIG = `
+  query TripAlertConfig {
+    result: tripAlertConfig {
+      enabled
+      androidPush
+    }
+  }
+`;
+
+export const SET_ALERT_ADDRESS = `
+  mutation SetAlertAddress($token: String!, $endpoint: String!) {
+    result: setAlertAddress(token: $token, endpoint: $endpoint)
+  }
+`;
+
+export const REGISTER_ALERT_DEVICE = `
+  mutation RegisterAlertDevice($input: AlertDeviceInput!) {
+    result: registerAlertDevice(input: $input) {
+      id
+      token
+    }
+  }
+`;
+
+const tripAlert = `
+  id
+  mode
+  from
+  to
+  days
+  startsAt
+  endsAt
+  minDelayMinutes
+`;
+
+export const ALERT_DEVICE = `
+  mutation AlertDevice($token: String!) {
+    result: alertDevice(token: $token) {
+      id
+      quietStartsAt
+      quietEndsAt
+      alerts {
+        ${tripAlert}
+      }
+    }
+  }
+`;
+
+export const SAVE_TRIP_ALERT = `
+  mutation SaveTripAlert($token: String!, $input: TripAlertInput!, $id: String) {
+    result: saveTripAlert(token: $token, input: $input, id: $id) {
+      ${tripAlert}
+    }
+  }
+`;
+
+export const DELETE_TRIP_ALERT = `
+  mutation DeleteTripAlert($token: String!, $id: String!) {
+    result: deleteTripAlert(token: $token, id: $id)
+  }
+`;
+
+export const SET_ALERT_QUIET_HOURS = `
+  mutation SetAlertQuietHours($token: String!, $startsAt: String!, $endsAt: String!) {
+    result: setAlertQuietHours(token: $token, startsAt: $startsAt, endsAt: $endsAt)
+  }
+`;
+
+export const DELETE_ALERT_DEVICE = `
+  mutation DeleteAlertDevice($token: String!) {
+    result: deleteAlertDevice(token: $token)
   }
 `;

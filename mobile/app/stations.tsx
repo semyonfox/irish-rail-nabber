@@ -108,6 +108,12 @@ function RailBoard({
     [board.data, mode, now],
   );
 
+  const coming = rows.filter(({ gone }) => !gone);
+  const delays = coming.map(({ event }) => event.lateMinutes ?? 0);
+  const soon = coming.filter(({ until }) => until <= 10).length;
+  const late = delays.filter((delay) => delay > 5).length;
+  const worst = Math.max(0, ...delays);
+
   if (train) return <TrainScreen train={train} onBack={() => setTrain(null)} />;
 
   return (
@@ -171,6 +177,17 @@ function RailBoard({
         </Notice>
       ) : null}
       {rows.length ? (
+        <Copy variant="small">
+          {[
+            `${soon} due in 10 min`,
+            `${late} more than 5 min late`,
+            worst > 0 && `worst delay ${worst} min`,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </Copy>
+      ) : null}
+      {rows.length ? (
         <Card>
           {rows.map(({ event, scheduled, time, until, gone }, index) => {
             const place =
@@ -225,6 +242,11 @@ function RailBoard({
                       .filter(Boolean)
                       .join(" · ")}
                   </Copy>
+                  {event.lastLocation ? (
+                    <Copy variant="small" tone="secondary">
+                      {event.lastLocation}
+                    </Copy>
+                  ) : null}
                 </View>
                 <Delay
                   minutes={event.lateMinutes}

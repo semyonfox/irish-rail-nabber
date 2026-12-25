@@ -23,7 +23,7 @@ export default function JourneyStops({
     if (!from) return;
     const target =
       list.current?.querySelector<HTMLElement>('[data-point="From"]') ??
-      list.current?.querySelector<HTMLElement>('[aria-current="location"]');
+      list.current?.querySelector<HTMLElement>('[data-next="true"]')?.parentElement;
     (target?.previousElementSibling ?? target)?.scrollIntoView({ block: "start" });
   }, [from]);
   return (
@@ -33,7 +33,11 @@ export default function JourneyStops({
         const here = stop === position;
         const delay = stop.delay;
         return (
-          <li key={stop.sequence} data-point={point} aria-current={here ? "location" : undefined}>
+          <li
+            key={stop.sequence}
+            data-point={point}
+            aria-current={here && !bus ? "location" : undefined}
+          >
             <span className="tl-rail" data-done={stop.label !== "Expected"} data-next={here}>
               <span className="tl-dot" />
             </span>

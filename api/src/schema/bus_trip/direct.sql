@@ -20,7 +20,7 @@ timetable AS (
     SELECT c.*, l.service_date, l.base, l.trip_instance_key, l.last_seen_at, l.cancelled
     FROM calls c JOIN live l USING (trip_id)
 )
-SELECT r.trip_id, r.service_date, r.boarding, r.alighting, r.last_seen_at, r.cancelled,
+SELECT route.agency_id, t.shape_id, r.trip_id, r.service_date, r.boarding, r.alighting, r.last_seen_at, r.cancelled,
        r.base + make_interval(secs => r.departure) AS departure,
        r.base + make_interval(secs => r.arrival) AS arrival,
        NULLIF(BTRIM(route.route_short_name), '') AS route_short_name,

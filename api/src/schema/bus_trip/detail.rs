@@ -15,6 +15,7 @@ pub(super) struct BusTripStops {
 }
 
 #[derive(SimpleObject)]
+#[graphql(complex)]
 struct BusTripStop {
     sequence: i32,
     stop_id: String,
@@ -22,13 +23,23 @@ struct BusTripStop {
     scheduled: String,
     expected: Option<String>,
     delay_minutes: Option<i32>,
+    #[graphql(skip)]
     source: BusTimeSource,
     skipped: bool,
     change_minutes: Option<i32>,
 }
 
+#[ComplexObject]
+impl BusTripStop {
+    async fn source(&self, #[graphql(default)] position: bool) -> BusTimeSource {
+        self.source.known_to(position)
+    }
+}
+
 #[derive(FromRow)]
 struct Detail {
+    #[sqlx(flatten)]
+    route: position::Route,
     route_short_name: Option<String>,
     headsign: Option<String>,
     operator_name: Option<String>,
@@ -125,6 +136,32 @@ pub(super) async fn load(
         return Ok(None);
     };
     let operators = operators?;
+    let now = Utc::now();
+    let stale = live_stale(run.live_updated_at, now);
+    let state = bus_state(run.cancelled, run.last_seen_at);
+    let mut stops = stop_list(run.base, run.stops.0, &run.updates, to);
+    if !stale
+        && state == TripBusState::Live
+        && day == now.date_naive()
+        && stops
+            .iter()
+            .any(|s| s.source == BusTimeSource::CarriedForward)
+    {
+        let request = run.route.request(&trip_id, run.route_short_name.as_deref());
+        let times = position::load(ctx, version, now, request.into_iter()).await?;
+        if let Some(t) = times.get(&trip_id) {
+            let mut calls: Vec<_> = stops
+                .iter_mut()
+                .map(|stop| position::Shown {
+                    sequence: stop.sequence,
+                    source: &mut stop.source,
+                    expected: &mut stop.expected,
+                    minutes: &mut stop.delay_minutes,
+                })
+                .collect();
+            t.apply(&mut calls);
+        }
+    }
     Ok(Some(BusTripStops {
         trip_id,
         service_date: day.to_string(),
@@ -135,10 +172,10 @@ pub(super) async fn load(
             .as_ref()
             .is_some_and(|name| operators.contains(name)),
         operator_name: run.operator_name,
-        state: bus_state(run.cancelled, run.last_seen_at),
+        state,
         last_seen_at: run.last_seen_at.map(instant),
-        live_stale: live_stale(run.live_updated_at, Utc::now()),
-        stops: stop_list(run.base, run.stops.0, &run.updates, to),
+        live_stale: stale,
+        stops,
     }))
 }
 

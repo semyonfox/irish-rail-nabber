@@ -788,7 +788,7 @@ class StopUpdatePersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(live_calls[0][1][0][-1], "sequence:1")
         self.assertEqual(delay_calls[0][1][0][-2], 10)
         self.assertNotIn("bus_trips", delay_calls[0][0])
-        self.assertEqual(freshness_calls[0][1][0][-1], "trip")
+        self.assertEqual(freshness_calls[0][1][0][-2:], (feed_a.trip_freshness[0].trip_id, feed_a.trip_freshness[0].service_date))
         self.assertEqual(len(daemon._previous_update_hashes), 1)
 
     async def test_unchanged_poll_after_a_feed_gap_rewrites_rolled_up_live_rows(self) -> None:

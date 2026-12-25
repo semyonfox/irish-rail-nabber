@@ -96,7 +96,7 @@ function pressureScore(row: BoardEvent) {
   const delay = row.lateMinutes ?? 0;
   const due = row.dueIn ?? 999;
   if (delay >= 15) return 8;
-  if (delay >= 5) return 5;
+  if (delay > 5) return 5;
   if (due >= 0 && due <= 5) return 3;
   if (due >= 0 && due <= 10) return 2;
   return 0;
@@ -104,7 +104,7 @@ function pressureScore(row: BoardEvent) {
 
 function rowTone(row: BoardEvent) {
   if ((row.lateMinutes ?? 0) >= 15) return "bad";
-  if ((row.lateMinutes ?? 0) >= 5) return "warn";
+  if ((row.lateMinutes ?? 0) > 5) return "warn";
   return undefined;
 }
 
@@ -131,7 +131,7 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
     return Number.isNaN(parsed.getTime()) ? null : parsed;
   }, [rows]);
   const trains = data?.trains ?? [];
-  const delayed = trains.filter((train) => (train.lateMinutes ?? 0) >= 5).length;
+  const delayed = trains.filter((train) => (train.lateMinutes ?? 0) > 5).length;
   const severe = trains.filter((train) => (train.lateMinutes ?? 0) >= 15).length;
   const dueSoon = trains.filter((train) => train.dueIn != null && train.dueIn <= 10).length;
   const topDelay =
@@ -167,7 +167,7 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
       };
       const delay = row.lateMinutes ?? 0;
       if (row.dueIn != null && row.dueIn >= 0 && row.dueIn <= 10) current.due += 1;
-      if (delay >= 5) current.late += 1;
+      if (delay > 5) current.late += 1;
       if (delay >= 15) current.severe += 1;
       current.score += pressureScore(row);
       current.worstDelay = Math.max(current.worstDelay, delay);
@@ -192,9 +192,7 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
   const visibleRows = useMemo(() => {
     const byMode =
       mode === "critical"
-        ? rows.filter(
-            (row) => (row.lateMinutes ?? 0) >= 5 || (row.dueIn != null && row.dueIn <= 10),
-          )
+        ? rows.filter((row) => (row.lateMinutes ?? 0) > 5 || (row.dueIn != null && row.dueIn <= 10))
         : mode === "soon"
           ? rows
               .filter((row) => row.dueIn != null && row.dueIn >= -2)
@@ -279,7 +277,7 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
 
       <div className="grid grid-cols-2 gap-2 px-5 pb-4 md:grid-cols-4">
         <MiniStat label="Due in 10 min" value={dueSoon} />
-        <MiniStat label="Late 5 min+" value={delayed} tone={delayed > 0 ? "warn" : undefined} />
+        <MiniStat label="Over 5 min late" value={delayed} tone={delayed > 0 ? "warn" : undefined} />
         <MiniStat label="Severe 15 min+" value={severe} tone={severe > 0 ? "bad" : undefined} />
         <MiniStat label="Worst delay" value={shortDelay(worstDelay)} />
       </div>

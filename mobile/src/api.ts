@@ -23,6 +23,7 @@ const train = z.object({
 
 const station = z.object({
   stationCode: z.string(),
+  mainCode: z.string(),
   stationDesc: z.string(),
   stationType: text,
   isDart: z.boolean().nullable(),
@@ -75,6 +76,7 @@ const arriveByResult = z
     inTime: z.int().nonnegative(),
     runs: z.int().positive(),
     basis: z.enum(["USUAL", "LIVE"]),
+    chance: z.enum(["VERY_LIKELY", "PROBABLE", "EITHER_WAY", "UNLIKELY"]),
   })
   .refine(({ inTime, runs }) => inTime <= runs);
 
@@ -148,7 +150,11 @@ const busStop = z.object({
   longitude: longitude.nullable(),
 });
 
-const busTimeSource = z.enum(["REPORTED", "CARRIED_FORWARD", "NONE"]);
+const busTimeSource = z
+  .string()
+  .pipe(
+    z.enum(["REPORTED", "CARRIED_FORWARD", "POSITION", "NONE"]).catch("NONE"),
+  );
 const busState = z
   .string()
   .pipe(z.enum(["LIVE", "CANCELLED", "SCHEDULED", "UNKNOWN"]).catch("UNKNOWN"));
@@ -441,12 +447,18 @@ export function createApi(getToken: TokenGetter) {
       const field = await query(queries.LIVE_TRAINS, {}, signal);
       return {
         trains: decode(z.array(train), field("liveTrains")),
+        delays: decode(
+          z.array(z.object({ lateMinutes: z.int().nullable() })),
+          field("countryBoard"),
+        ).map(({ lateMinutes }) => lateMinutes ?? 0),
         stale: feedIsStale(field("railFeedStatus"), "getCurrentTrainsXML"),
       };
     },
     async stations(signal: AbortSignal) {
       const field = await query(queries.STATIONS, {}, signal);
-      return decode(z.array(station), field("stations"));
+      return decode(z.array(station), field("stations")).filter(
+        ({ stationCode, mainCode }) => stationCode === mainCode,
+      );
     },
     async stationBoard(stationCode: string, signal: AbortSignal) {
       const field = await query(
@@ -540,6 +552,24 @@ export function createApi(getToken: TokenGetter) {
         signal,
       );
       return decode(z.array(busDeparture), field("busStopBoard"));
+    },
+    async alerts<T>(
+      document: string,
+      schema: z.ZodType<T>,
+      variables: Record<string, unknown>,
+    ) {
+      const parsed = decode(
+        envelope,
+        await request(
+          "/graphql",
+          getToken,
+          new AbortController().signal,
+          limits,
+          JSON.stringify({ query: document, variables }),
+        ),
+      );
+      if (parsed.errors?.length) throw new Error(parsed.errors[0].message);
+      return decode(schema, parsed.data?.result);
     },
     async me(signal: AbortSignal) {
       return decode(me, await request("/auth/me", getToken, signal, limits));

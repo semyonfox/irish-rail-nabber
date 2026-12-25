@@ -17,11 +17,49 @@ pub(super) struct ArriveBy {
     in_time: i32,
     runs: i32,
     basis: ArriveByBasis,
+    chance: Chance,
 }
 
+#[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
+enum Chance {
+    VeryLikely,
+    Probable,
+    EitherWay,
+    Unlikely,
+}
+
+/// Percent of runs needed for very likely, probably and either way.
+const PLAIN_BARS: [i32; 3] = [95, 75, 40];
+/// Similar runs promise too much, so these ask for more. Set to `PLAIN_BARS` to turn that off.
+const LIVE_BARS: [i32; 3] = [97, 84, 49];
+
 impl ArriveBy {
+    fn new(in_time: usize, runs: i32, basis: ArriveByBasis) -> Self {
+        let in_time = in_time as i32;
+        let [very_likely, probable, either_way] = match basis {
+            ArriveByBasis::Usual => PLAIN_BARS,
+            ArriveByBasis::Live => LIVE_BARS,
+        };
+        let reaches = |bar| in_time * 100 >= runs * bar;
+        let chance = if reaches(very_likely) {
+            Chance::VeryLikely
+        } else if reaches(probable) {
+            Chance::Probable
+        } else if reaches(either_way) {
+            Chance::EitherWay
+        } else {
+            Chance::Unlikely
+        };
+        Self {
+            in_time,
+            runs,
+            basis,
+            chance,
+        }
+    }
+
     pub(super) fn positive(&self) -> bool {
-        self.in_time * 4 >= self.runs * 3
+        matches!(self.chance, Chance::VeryLikely | Chance::Probable)
     }
 }
 
@@ -54,11 +92,11 @@ fn usual_count(
         .iter()
         .filter(|&&s| scheduled + Duration::seconds(s.into()) <= by)
         .count();
-    Some(ArriveBy {
-        in_time: in_time as i32,
-        runs: delays.len() as i32,
-        basis: ArriveByBasis::Usual,
-    })
+    Some(ArriveBy::new(
+        in_time,
+        delays.len() as i32,
+        ArriveByBasis::Usual,
+    ))
 }
 
 impl Forecast {
@@ -80,10 +118,9 @@ impl Forecast {
             latest: instant(quantile(9) + margin),
             runs: self.runs,
         };
-        let count = deadline.map(|by| ArriveBy {
-            in_time: self.changes_s.partition_point(|&change| at(change) <= by) as i32,
-            runs: self.runs,
-            basis: ArriveByBasis::Live,
+        let count = deadline.map(|by| {
+            let in_time = self.changes_s.partition_point(|&change| at(change) <= by);
+            ArriveBy::new(in_time, self.runs, ArriveByBasis::Live)
         });
         (range, count)
     }
@@ -220,6 +257,21 @@ mod tests {
         assert!(forecast.predict(scheduled, None).1.is_none());
     }
 
+    #[test]
+    fn similar_runs_need_a_better_record_than_usual_runs() {
+        use ArriveByBasis::{Live, Usual};
+        for (in_time, usual, live) in [
+            (97, Chance::VeryLikely, Chance::VeryLikely),
+            (95, Chance::VeryLikely, Chance::Probable),
+            (84, Chance::Probable, Chance::Probable),
+            (75, Chance::Probable, Chance::EitherWay),
+            (40, Chance::EitherWay, Chance::Unlikely),
+        ] {
+            assert_eq!(ArriveBy::new(in_time, 100, Usual).chance, usual);
+            assert_eq!(ArriveBy::new(in_time, 100, Live).chance, live);
+        }
+    }
+
     #[tokio::test]
     #[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
     async fn trouble_on_the_remaining_route_withholds_the_range_and_positive_promises() {
@@ -257,7 +309,8 @@ mod tests {
             let departure = at("09:25:00");
             let arrival = at("09:30:00");
             let mut runs = Vec::new();
-            for in_time in [29, 30, 40] {
+            let positive = if train == "next" { 30 } else { 34 };
+            for in_time in [positive - 1, positive, 40] {
                 let mut run = Journey {
                     timetable: Some(Timetable {
                         trip_id: train.into(),
