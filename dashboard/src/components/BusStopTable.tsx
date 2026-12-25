@@ -77,7 +77,9 @@ export default function BusStopTable({
                 />
               </td>
               <td role="cell" data-label="Observed" className="whitespace-nowrap">
-                <time dateTime={stop.lastUpdated}>{busDateTime.format(Date.parse(stop.lastUpdated))}</time>
+                <time dateTime={stop.lastUpdated}>
+                  {busDateTime.format(Date.parse(stop.lastUpdated))}
+                </time>
               </td>
             </tr>
           ))}
