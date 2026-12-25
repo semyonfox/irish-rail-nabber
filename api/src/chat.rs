@@ -1010,6 +1010,18 @@ async fn run_chat(
             )
         })?;
 
+    answer_with_tools(&state, &user, &client, cfg, message)
+        .await
+        .map(Json)
+}
+
+async fn answer_with_tools(
+    state: &AppState,
+    user: &AuthUser,
+    client: &Client,
+    cfg: ChatConfig,
+    message: &str,
+) -> Result<ChatResponse, (StatusCode, Json<ErrorResponse>)> {
     let tool_defs = tool_definitions();
     let mut messages = vec![
         ModelMessage {
@@ -1030,7 +1042,7 @@ async fn run_chat(
 
     let mut used_tools: Vec<ChatToolCallLog> = Vec::new();
     for _ in 0..cfg.max_tool_iterations {
-        let response = call_model(&client, &cfg, &messages, &tool_defs).await?;
+        let response = call_model(client, &cfg, &messages, &tool_defs).await?;
         let assistant = match response.choices.first() {
             Some(choice) => choice.message.clone(),
             None => {
@@ -1045,11 +1057,11 @@ async fn run_chat(
             if tool_calls.is_empty() {
                 if let Some(content) = &assistant.content {
                     if !content.trim().is_empty() {
-                        return Ok(Json(ChatResponse {
+                        return Ok(ChatResponse {
                             answer: content.clone(),
                             tools: used_tools,
                             model: cfg.model,
-                        }));
+                        });
                     }
                 }
             } else {
@@ -1070,8 +1082,8 @@ async fn run_chat(
 
                 for tool_call in tool_calls {
                     let tool_result = execute_tool(
-                        &state,
-                        &user,
+                        state,
+                        user,
                         tool_call,
                         &cfg.limits,
                         cfg.tool_result_max_chars,
@@ -1093,11 +1105,11 @@ async fn run_chat(
 
         if let Some(content) = assistant.content {
             if !content.trim().is_empty() {
-                return Ok(Json(ChatResponse {
+                return Ok(ChatResponse {
                     answer: content,
                     tools: used_tools,
                     model: cfg.model,
-                }));
+                });
             }
         }
     }
@@ -1123,12 +1135,251 @@ pub async fn chat(
 
 #[cfg(test)]
 mod tests {
-    use axum::http::StatusCode;
+    use std::sync::{Arc, Mutex};
+
+    use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
+    use reqwest::Client;
+    use serde_json::{json, Value};
+    use sqlx::postgres::PgPoolOptions;
 
     use super::{
-        chat_provider_unconfigured_error, chat_timeout_error, model_endpoint_error,
-        non_blank_env_value,
+        answer_with_tools, chat_provider_unconfigured_error, chat_timeout_error,
+        model_endpoint_error, non_blank_env_value, normalize_openai_base_url, run_chat,
+        summarize_result, ChatConfig, ChatRequest, ChatResponse, ErrorResponse, ToolLimits,
     };
+    use crate::{models::AuthUser, schema::build_schema, state::AppState, state::QueryCache};
+
+    type ChatResult = Result<ChatResponse, (StatusCode, Json<ErrorResponse>)>;
+
+    #[derive(Clone)]
+    struct StubModel {
+        replies: Arc<Mutex<Vec<Value>>>,
+        requests: Arc<Mutex<Vec<Value>>>,
+    }
+
+    async fn stub_completion(State(stub): State<StubModel>, Json(body): Json<Value>) -> Json<Value> {
+        stub.requests.lock().unwrap().push(body);
+        let mut replies = stub.replies.lock().unwrap();
+        let reply = if replies.len() > 1 {
+            replies.remove(0)
+        } else {
+            replies[0].clone()
+        };
+        Json(reply)
+    }
+
+    fn test_state() -> AppState {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://127.0.0.1:1/unused")
+            .unwrap();
+        AppState {
+            schema: build_schema(pool.clone(), QueryCache::new()),
+            pool,
+        }
+    }
+
+    fn test_user() -> AuthUser {
+        AuthUser {
+            id: uuid::Uuid::nil(),
+            email: "rider@example.com".to_string(),
+            role: "pro".to_string(),
+        }
+    }
+
+    async fn chat_against_stub(
+        replies: Vec<Value>,
+        max_tool_iterations: usize,
+        max_tool_calls_per_turn: usize,
+    ) -> (ChatResult, Vec<Value>) {
+        let stub = StubModel {
+            replies: Arc::new(Mutex::new(replies)),
+            requests: Arc::default(),
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = Router::new()
+            .route("/v1/chat/completions", post(stub_completion))
+            .with_state(stub.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let cfg = ChatConfig {
+            api_key: "test-key".to_string(),
+            model: "stub-model".to_string(),
+            base_url: format!("http://{addr}/v1"),
+            max_tokens: 100,
+            max_tool_iterations,
+            max_tool_calls_per_turn,
+            tool_result_max_chars: 3500,
+            request_timeout_secs: 5,
+            limits: ToolLimits {
+                station_board_limit: 120,
+                station_delay_stats_limit: 40,
+                station_delay_stats_hours: 168,
+                hourly_delay_hours: 168,
+                station_hourly_hours: 72,
+                route_hours: 720,
+                route_min_trains: 3,
+                live_trains_limit: 200,
+            },
+        };
+        let result =
+            answer_with_tools(&test_state(), &test_user(), &Client::new(), cfg, "trains from Bray").await;
+        let requests = stub.requests.lock().unwrap().clone();
+        (result, requests)
+    }
+
+    fn tool_turn(calls: &[(&str, &str, &str)]) -> Value {
+        let tool_calls = calls
+            .iter()
+            .map(|(id, name, arguments)| {
+                json!({ "id": id, "type": "function", "function": { "name": name, "arguments": arguments } })
+            })
+            .collect::<Vec<_>>();
+        json!({ "choices": [{
+            "message": { "role": "assistant", "content": null, "tool_calls": tool_calls },
+            "finish_reason": "tool_calls"
+        }] })
+    }
+
+    fn answer_turn(content: &str) -> Value {
+        json!({ "choices": [{
+            "message": { "role": "assistant", "content": content },
+            "finish_reason": "stop"
+        }] })
+    }
+
+    fn tool_replies(request: &Value) -> Vec<(String, String)> {
+        request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| message["role"] == "tool")
+            .map(|message| {
+                (
+                    message["tool_call_id"].as_str().unwrap().to_string(),
+                    message["content"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn failed_tool_call_goes_back_to_the_model() {
+        let (result, requests) = chat_against_stub(
+            vec![
+                tool_turn(&[("call_1", "station_board", r#"{"stationName":"Bray"}"#)]),
+                answer_turn("Bray has a train every 10 minutes."),
+            ],
+            3,
+            3,
+        )
+        .await;
+
+        assert_eq!(result.unwrap().answer, "Bray has a train every 10 minutes.");
+        let replies = tool_replies(&requests[1]);
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].0, "call_1");
+        assert!(replies[0].1.contains("stationCode"), "{}", replies[0].1);
+    }
+
+    #[tokio::test]
+    async fn tool_round_on_the_last_iteration_still_gets_an_answer() {
+        let (result, requests) = chat_against_stub(
+            vec![
+                tool_turn(&[("call_1", "timetable", "{}")]),
+                answer_turn("I could not look that up."),
+            ],
+            1,
+            3,
+        )
+        .await;
+
+        assert_eq!(result.unwrap().answer, "I could not look that up.");
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1]["tool_choice"], "none");
+    }
+
+    #[tokio::test]
+    async fn empty_reply_fails_at_once_without_resending() {
+        let (result, requests) = chat_against_stub(
+            vec![json!({ "choices": [{
+                "message": { "role": "assistant", "content": "" },
+                "finish_reason": "length"
+            }] })],
+            3,
+            3,
+        )
+        .await;
+
+        let (status, body) = result.unwrap_err();
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(body.code, Some("model_empty_reply"));
+        assert_eq!(requests.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn tool_calls_over_the_turn_cap_are_answered_not_fatal() {
+        let (result, requests) = chat_against_stub(
+            vec![
+                tool_turn(&[("call_1", "timetable", "{}"), ("call_2", "timetable", "{}")]),
+                answer_turn("Done."),
+            ],
+            3,
+            1,
+        )
+        .await;
+
+        assert_eq!(result.unwrap().answer, "Done.");
+        let ids = tool_replies(&requests[1])
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["call_1", "call_2"]);
+    }
+
+    #[tokio::test]
+    async fn overlong_message_is_rejected_before_the_model() {
+        let body = ChatRequest {
+            message: "a".repeat(10_000),
+        };
+        let (status, body) = run_chat(test_state(), Some(test_user()), body)
+            .await
+            .unwrap_err();
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body.code, Some("message_too_long"));
+    }
+
+    #[test]
+    fn base_url_keeps_existing_version_paths() {
+        for (configured, endpoint) in [
+            ("https://api.moonshot.ai/v1", "https://api.moonshot.ai/v1/chat/completions"),
+            ("https://api.openai.com", "https://api.openai.com/v1/chat/completions"),
+            (
+                "https://generativelanguage.googleapis.com/v1beta/openai/",
+                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            ),
+            (
+                "https://api.openai.com/v1/chat/completions",
+                "https://api.openai.com/v1/chat/completions",
+            ),
+        ] {
+            assert_eq!(normalize_openai_base_url(configured), endpoint);
+        }
+    }
+
+    #[test]
+    fn long_tool_results_keep_whole_rows_and_say_how_many() {
+        let stations = (0..170)
+            .map(|index| json!({ "stationCode": format!("S{index:03}"), "stationDesc": format!("Station {index}") }))
+            .collect::<Vec<_>>();
+        let (content, truncated) = summarize_result(&Value::Array(stations), 3500);
+
+        assert!(truncated);
+        let (rows, note) = content.split_once('\n').expect("row note");
+        let rows: Vec<Value> = serde_json::from_str(rows).expect("whole rows");
+        assert!(rows.len() > 40, "only {} rows fit", rows.len());
+        assert!(note.contains(&format!("{} of 170", rows.len())), "{note}");
+    }
 
     #[test]
     fn non_blank_env_value_ignores_empty_or_whitespace() {
