@@ -101,7 +101,7 @@ async function mutate<T, V extends AnyVariables>(
       localStorage.removeItem(storageKey);
       if (state.kind === "ready")
         set({ kind: "ready", publicKey: state.publicKey, forgotten: true });
-      throw new Error("Alerts in this browser had expired. Turn them on again.");
+      throw new Error("Alerts in this browser had expired. Turn them on again.", { cause: error });
     }
     throw error;
   }
