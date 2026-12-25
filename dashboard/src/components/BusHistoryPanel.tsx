@@ -17,6 +17,7 @@ import {
   summarizeBusHistory,
   type BusHistoryPoint,
 } from "../utils/busHistory";
+import { busDateTime } from "../utils/busRealtime";
 import { CHART, CHART_TOOLTIP_STYLE } from "../utils/format";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import RequestError from "./RequestError";
@@ -24,15 +25,6 @@ import { Card, ChartLegend, Empty, Kpi, Segmented } from "./ui";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
-
-const dateFormat = new Intl.DateTimeFormat("en-IE", {
-  timeZone: "Europe/Dublin",
-  month: "short",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
 
 // daily buckets start at midnight UTC, so label them in UTC to keep the date right
 const dayFormat = new Intl.DateTimeFormat("en-IE", {
@@ -62,7 +54,7 @@ export default function BusHistoryPanel({
   const resolution = busHistoryResolution(hours);
   const daily = resolution === "DAY";
   const bucketMs = daily ? DAY_MS : HOUR_MS;
-  const format = daily ? dayFormat : dateFormat;
+  const format = daily ? dayFormat : busDateTime;
   const [result, retry] = usePollingQuery<{
     busDelayHistory: BusHistoryPoint[];
   }>({
