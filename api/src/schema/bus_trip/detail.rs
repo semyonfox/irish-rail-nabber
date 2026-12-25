@@ -15,6 +15,7 @@ pub(super) struct BusTripStops {
 }
 
 #[derive(SimpleObject)]
+#[graphql(complex)]
 struct BusTripStop {
     sequence: i32,
     stop_id: String,
@@ -22,9 +23,17 @@ struct BusTripStop {
     scheduled: String,
     expected: Option<String>,
     delay_minutes: Option<i32>,
+    #[graphql(skip)]
     source: BusTimeSource,
     skipped: bool,
     change_minutes: Option<i32>,
+}
+
+#[ComplexObject]
+impl BusTripStop {
+    async fn source(&self, #[graphql(default)] position: bool) -> BusTimeSource {
+        self.source.known_to(position)
+    }
 }
 
 #[derive(FromRow)]

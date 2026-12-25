@@ -138,11 +138,11 @@ const busTrip = (operatorFields: string) => `
         scheduledDeparture
         expectedDeparture
         departureDelayMinutes
-        departureSource
+        departureSource(position: true)
         scheduledArrival
         expectedArrival
         arrivalDelayMinutes
-        arrivalSource
+        arrivalSource(position: true)
         lastSeenAt
         tracked
       }
@@ -172,7 +172,7 @@ export const BUS_TRIP_STOPS = `
         scheduled
         expected
         delayMinutes
-        source
+        source(position: true)
         skipped
         changeMinutes
       }

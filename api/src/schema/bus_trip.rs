@@ -1,6 +1,6 @@
 use std::{collections::HashSet, sync::Arc};
 
-use async_graphql::{Context, Enum, Error, Object, Result, SimpleObject};
+use async_graphql::{ComplexObject, Context, Enum, Error, Object, Result, SimpleObject};
 use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
 use sqlx::{types::Json, FromRow, PgPool};
@@ -34,6 +34,7 @@ struct TripStop {
 }
 
 #[derive(SimpleObject)]
+#[graphql(complex)]
 struct TripBus {
     #[graphql(skip)]
     route: position::Route,
@@ -53,13 +54,26 @@ struct TripBus {
     scheduled_departure: String,
     expected_departure: Option<String>,
     departure_delay_minutes: Option<i32>,
+    #[graphql(skip)]
     departure_source: BusTimeSource,
     scheduled_arrival: String,
     expected_arrival: Option<String>,
     arrival_delay_minutes: Option<i32>,
+    #[graphql(skip)]
     arrival_source: BusTimeSource,
     last_seen_at: Option<String>,
     tracked: bool,
+}
+
+#[ComplexObject]
+impl TripBus {
+    async fn departure_source(&self, #[graphql(default)] position: bool) -> BusTimeSource {
+        self.departure_source.known_to(position)
+    }
+
+    async fn arrival_source(&self, #[graphql(default)] position: bool) -> BusTimeSource {
+        self.arrival_source.known_to(position)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
@@ -75,6 +89,16 @@ enum BusTimeSource {
     CarriedForward,
     Position,
     None,
+}
+
+impl BusTimeSource {
+    /// Apps from before `POSITION` reject the whole answer if they see it, so clients ask for it.
+    fn known_to(self, position: bool) -> Self {
+        match self {
+            Self::Position if !position => Self::CarriedForward,
+            source => source,
+        }
+    }
 }
 
 #[derive(FromRow)]
@@ -391,6 +415,50 @@ mod tests {
             arrival,
             departure,
         }
+    }
+
+    #[tokio::test]
+    async fn older_apps_never_see_a_source_they_reject() {
+        let time = "2026-12-25T00:04:00Z".to_owned();
+        let bus = TripBus {
+            route: position::Route {
+                agency_id: None,
+                shape_id: None,
+            },
+            boarding: 1,
+            alighting: 2,
+            trip_id: "t".into(),
+            service_date: "2026-12-24".into(),
+            route_short_name: None,
+            headsign: None,
+            operator_name: None,
+            origin: None,
+            destination: None,
+            operator_has_live: true,
+            state: TripBusState::Live,
+            scheduled_departure: time.clone(),
+            expected_departure: Some(time.clone()),
+            departure_delay_minutes: Some(0),
+            departure_source: BusTimeSource::Position,
+            scheduled_arrival: time.clone(),
+            expected_arrival: Some(time),
+            arrival_delay_minutes: Some(0),
+            arrival_source: BusTimeSource::None,
+            last_seen_at: None,
+            tracked: true,
+        };
+        let schema = async_graphql::Schema::new(
+            bus,
+            async_graphql::EmptyMutation,
+            async_graphql::EmptySubscription,
+        );
+        let answer = schema
+            .execute("{ departureSource arrivalSource asked: departureSource(position: true) }")
+            .await;
+        assert_eq!(
+            answer.data.to_string(),
+            r#"{departureSource: CARRIED_FORWARD, arrivalSource: NONE, asked: POSITION}"#
+        );
     }
 
     #[test]

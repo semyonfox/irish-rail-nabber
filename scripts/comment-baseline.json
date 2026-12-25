@@ -21,6 +21,7 @@
   "api/src/schema/bus_live.rs": 22,
   "api/src/schema/bus_published.rs": 3,
   "api/src/schema/bus_stop_search.rs": 2,
+  "api/src/schema/bus_trip.rs": 1,
   "api/src/schema/bus_trip/position.rs": 5,
   "api/src/schema/bus_trip/projection.rs": 2,
   "api/src/schema/insights.rs": 9,

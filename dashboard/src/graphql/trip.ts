@@ -118,11 +118,11 @@ export const BUS_TRIP = gql`
         scheduledDeparture
         expectedDeparture
         departureDelayMinutes
-        departureSource
+        departureSource(position: true)
         scheduledArrival
         expectedArrival
         arrivalDelayMinutes
-        arrivalSource
+        arrivalSource(position: true)
         lastSeenAt
         tracked
       }
@@ -178,7 +178,7 @@ export const BUS_TRIP_STOPS = gql`
         scheduled
         expected
         delayMinutes
-        source
+        source(position: true)
         skipped
         changeMinutes
       }
