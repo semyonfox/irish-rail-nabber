@@ -50,10 +50,10 @@ export default function HelpDialog({ onClose }: { onClose: () => void }) {
       <div className="sheet-body">
         <p>Live maps and departures are free. You can use them without an account.</p>
         <p>
-          Choose Rail or Bus, then use the service list or Stops to open departures. Rail Stations
-          also shows delay statistics.
+          Search for a stop, station, route or train on Live, then pick a departure to follow it.
+          Save the journeys you take often in Trip.
         </p>
-        <p>Rail Network, History and Assistant need a Coffee or Pro plan. Bus Network is public.</p>
+        <p>Bus figures in Data are free. Rail figures and the assistant need Coffee Club or Pro.</p>
         <Link to="/pricing" className="btn btn-quiet" onClick={onClose}>
           Compare plans
         </Link>

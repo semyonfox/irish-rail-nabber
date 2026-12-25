@@ -42,9 +42,9 @@ export function defaultPublishedMetric(rows: BusPublishedPoint[]): PublishedMetr
 // operator names differ between the published contracts and GTFS agencies, so
 // route pages link by search rather than by contract
 export function publishedRouteSearchPath(routeShortName: string) {
-  return `/buses/published?${new URLSearchParams({ q: routeShortName })}`;
+  return `/data?${new URLSearchParams({ view: "nta", q: routeShortName })}`;
 }
 
 export function publishedContractPath(operatorName: string, routeShortName: string) {
-  return `/buses/published?${new URLSearchParams({ operator: operatorName, route: routeShortName })}`;
+  return `/data?${new URLSearchParams({ view: "nta", operator: operatorName, route: routeShortName })}`;
 }

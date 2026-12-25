@@ -29,8 +29,8 @@ function RouteDetail({ routeId, feedVersionId }: { routeId: string; feedVersionI
   return (
     <div className="page">
       <div className="page-inner">
-        <Link to="/buses/routes" className="text-sm underline">
-          ← All bus routes
+        <Link to="/data?view=compare" className="text-sm underline">
+          ← All routes in Data
         </Link>
         <PageHeader
           eyebrow={route?.operatorName || "Bus route"}
@@ -53,13 +53,7 @@ function RouteDetail({ routeId, feedVersionId }: { routeId: string; feedVersionI
         ) : null}
         {route && !route.isActive ? (
           <p className="text-sm text-muted">
-            This route belongs to an older schedule. Its recorded history stays available.{" "}
-            <Link
-              className="underline"
-              to={`/buses/routes?q=${encodeURIComponent(route.routeShortName || routeId)}`}
-            >
-              Find it in the current schedule
-            </Link>
+            This route belongs to an older timetable. Its recorded history stays available.
           </p>
         ) : null}
         {route?.routeShortName ? (

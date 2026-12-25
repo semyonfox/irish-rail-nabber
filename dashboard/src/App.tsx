@@ -4,7 +4,8 @@ import GraphqlProvider from "./graphql/GraphqlProvider";
 import { AuthProvider } from "./auth/AuthProvider";
 import ProtectedRoute from "./auth/ProtectedRoute";
 import Layout from "./components/Layout";
-import LiveMap from "./pages/LiveMap";
+import Live from "./pages/Live";
+import Moved from "./pages/Moved";
 import type { Trip } from "./utils/trip";
 
 const LoginPage = lazy(() => import("./auth/LoginPage"));
@@ -13,17 +14,11 @@ const AccountPage = lazy(() => import("./billing/AccountPage"));
 const PricingPage = lazy(() => import("./billing/PricingPage"));
 const ChatAssistant = lazy(() => import("./pages/ChatAssistant"));
 const MyTrip = lazy(() => import("./pages/Trip"));
-const Stations = lazy(() => import("./pages/Stations"));
-const Buses = lazy(() => import("./pages/Buses"));
-const BusRoutes = lazy(() => import("./pages/BusRoutes"));
+const Stop = lazy(() => import("./pages/Stop"));
+const Service = lazy(() => import("./pages/Service"));
+const Data = lazy(() => import("./pages/Data"));
 const BusRouteDetail = lazy(() => import("./pages/BusRouteDetail"));
 const BusJourneyDetail = lazy(() => import("./pages/BusJourneyDetail"));
-const BusStopDetail = lazy(() => import("./pages/BusStopDetail"));
-const BusHistory = lazy(() => import("./pages/BusHistory"));
-const BusPublished = lazy(() => import("./pages/BusPublished"));
-const Analytics = lazy(() => import("./pages/Analytics"));
-const Insights = lazy(() => import("./pages/Insights"));
-const History = lazy(() => import("./pages/History"));
 
 function RouteFallback() {
   return (
@@ -41,63 +36,49 @@ export default function App() {
           <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route element={<Layout />}>
-                <Route index element={<LiveMap />} />
+                <Route index element={<Live />} />
                 <Route
                   path="trip"
                   element={
                     <MyTrip swapThisVisit={swapThisVisit} setSwapThisVisit={setSwapThisVisit} />
                   }
                 />
-                <Route path="stations" element={<Stations />} />
-                <Route path="buses" element={<Buses />} />
-                <Route path="buses/stops" element={<Buses view="stops" />} />
-                <Route path="buses/network" element={<Buses view="network" />} />
-                <Route path="buses/routes" element={<BusRoutes />} />
+                <Route path="stop/:mode/:id" element={<Stop />} />
+                <Route path="live/:mode/:id" element={<Service />} />
+                <Route path="data" element={<Data />} />
                 <Route path="buses/routes/:feedVersionId/:routeId" element={<BusRouteDetail />} />
                 <Route
                   path="buses/routes/:feedVersionId/:routeId/journeys/:tripInstanceKey"
                   element={<BusJourneyDetail />}
                 />
-                <Route path="buses/stops/:feedVersionId/:stopId" element={<BusStopDetail />} />
-                <Route path="buses/history" element={<BusHistory />} />
-                <Route path="buses/published" element={<BusPublished />} />
                 {/* clerk walks multi-step flows under these paths */}
                 <Route path="login/*" element={<LoginPage />} />
                 <Route path="register/*" element={<RegisterPage />} />
                 <Route path="pricing" element={<PricingPage />} />
+                {[
+                  "stations",
+                  "analytics",
+                  "history",
+                  "insights",
+                  "buses",
+                  "buses/stops",
+                  "buses/stops/:feedVersionId/:stopId",
+                  "buses/routes",
+                  "buses/network",
+                  "buses/history",
+                  "buses/published",
+                ].map((path) => (
+                  <Route key={path} path={path} element={<Moved />} />
+                ))}
                 <Route
                   path="*"
                   element={
                     <div className="page">
                       <div className="page-inner">
                         <h1 className="page-title">Page not found</h1>
-                        <p>Choose Rail or Bus to return to live transport.</p>
+                        <p>Choose Live to find a stop, station or route.</p>
                       </div>
                     </div>
-                  }
-                />
-                <Route
-                  path="analytics"
-                  element={
-                    <ProtectedRoute requirePaid>
-                      <Analytics />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="insights"
-                  element={
-                    <ProtectedRoute requireAdmin>
-                      <Insights />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="history"
-                  element={
-                    <ProtectedRoute requirePaid>
-                      <History />
-                    </ProtectedRoute>
                   }
                 />
                 <Route

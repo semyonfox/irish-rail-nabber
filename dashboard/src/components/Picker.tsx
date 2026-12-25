@@ -27,6 +27,7 @@ interface PickerProps {
   onSearch?: (search: string) => void;
   problem?: ReactNode;
   grouped?: boolean;
+  ordered?: boolean;
 }
 
 const gap = 6;
@@ -66,13 +67,22 @@ function PickerPanel({
   onSearch,
   problem,
   grouped,
+  ordered,
   initialSearch,
   trigger,
   choose,
   close,
 }: Pick<
   PickerProps,
-  "label" | "value" | "options" | "placeholder" | "emptyText" | "onSearch" | "problem" | "grouped"
+  | "label"
+  | "value"
+  | "options"
+  | "placeholder"
+  | "emptyText"
+  | "onSearch"
+  | "problem"
+  | "grouped"
+  | "ordered"
 > & {
   initialSearch: string;
   trigger: HTMLElement;
@@ -225,7 +235,7 @@ function PickerPanel({
         >
           {results?.map((option, index) => (
             <Fragment key={option.value}>
-              {(grouped || !search) &&
+              {(grouped || ordered || !search) &&
               option.group &&
               option.group !== results[index - 1]?.group ? (
                 <div className="picker-group" role="presentation">

@@ -1,6 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import BusTripDetail from "./BusTripDetail";
-import TrainDetail from "./TrainDetail";
+import { useState } from "react";
+import { Link } from "react-router-dom";
 import { arrivalAdvice, arrivalWindow, days } from "../utils/arriveBy";
 import { busEstimate, busStatus, positionLabel, scheduledOnly } from "../utils/tripBus";
 import type { BusTrip, TripBus, RailTrip, TripTrain } from "../graphql/trip";
@@ -16,6 +15,7 @@ import {
   tripBoard,
   tripTime,
 } from "../utils/trip";
+import { servicePath } from "../utils/paths";
 import { Card, Empty, Icon } from "./ui";
 
 type Section = "headline" | "later" | "earlier" | "cancelled";
@@ -231,51 +231,6 @@ function Bus({
   );
 }
 
-function StopSheet({
-  service,
-  trip,
-  now,
-  stale,
-  onClose,
-}: {
-  service: TripBus | TripTrain;
-  trip: RailTrip | BusTrip;
-  now: number;
-  stale: boolean;
-  onClose: () => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const dialog = ref.current;
-    dialog?.showModal();
-    return () => dialog?.close();
-  }, []);
-  const route = { from: trip.from.code, to: trip.to.code };
-  return (
-    <dialog
-      ref={ref}
-      className="trip-sheet"
-      aria-label="Journey stops"
-      onCancel={onClose}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      {"tripId" in service ? (
-        <BusTripDetail bus={service} trip={route} now={now} stale={stale} onClose={onClose} />
-      ) : (
-        <TrainDetail
-          trainCode={service.trainCode}
-          trainDate={service.trainDate}
-          trip={{ ...route, train: service, now }}
-          stale={stale}
-          onClose={onClose}
-        />
-      )}
-    </dialog>
-  );
-}
-
 function ShareArrival({ text }: { text: string }) {
   const [result, setResult] = useState("");
   async function share() {
@@ -322,7 +277,6 @@ export default function TripBoard({
   now: number;
   deadline?: string;
 }) {
-  const [selected, setSelected] = useState<TripBus | TripTrain>();
   const { liveUpdatedAt, liveStale } = trip;
   const bus = "buses" in trip;
   const unavailable = !bus && !trip.hasTimetable;
@@ -330,9 +284,6 @@ export default function TripBoard({
   const stale = updateMissing || interrupted;
   const services = bus ? trip.buses : trip.trains;
   const { cancellations, next, later, recent } = tripBoard(services, now);
-  const openService =
-    selected && services.find((service) => serviceKey(service) === serviceKey(selected));
-  if (openService && openService !== selected) setSelected(openService);
   const notice = next && !bus && trip.hasTimetable && nextDayNotice(departure(next, now), now);
   const lastLikely = later.findLast(
     (train) => "trainCode" in train && arrivalAdvice(train, deadline, stale, now)?.veryLikely,
@@ -360,33 +311,33 @@ export default function TripBoard({
             lastLikely={service === lastLikely}
           />
         )}
-        <button
-          type="button"
-          className="trip-open"
-          aria-haspopup="dialog"
-          aria-label={`View stops for the ${tripTime(service.scheduledDeparture)} ${name}`}
-          onClick={(event) => {
-            event.currentTarget.focus({ preventScroll: true });
-            setSelected(service);
-          }}
-        >
-          View stops <Icon name="arrow" className="size-4" />
-        </button>
+        {service.state === "CANCELLED" ? null : (
+          <Link
+            className="trip-open"
+            aria-label={`Follow the ${tripTime(service.scheduledDeparture)} ${name}`}
+            to={
+              isBus
+                ? servicePath("bus", service.tripId, {
+                    date: service.serviceDate,
+                    stop: trip.from.code,
+                    to: trip.to.code,
+                  })
+                : servicePath("rail", service.trainCode, {
+                    date: service.trainDate,
+                    stop: trip.from.code,
+                    to: trip.to.code,
+                  })
+            }
+          >
+            Follow this {isBus ? "bus" : "train"} <Icon name="arrow" className="size-4" />
+          </Link>
+        )}
       </article>
     );
   };
 
   return (
     <>
-      {selected && (
-        <StopSheet
-          service={selected}
-          trip={trip}
-          now={now}
-          stale={stale}
-          onClose={() => setSelected(undefined)}
-        />
-      )}
       {(updateMissing || unavailable) && (
         <div className="tone-block p-4 text-sm" data-tone="warn" role="status">
           {updateMissing && (

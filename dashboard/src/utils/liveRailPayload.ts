@@ -1,5 +1,8 @@
-import type { RailBoardEvent } from "../components/NetworkStats";
 import type { LiveTrain } from "../components/TrainMap";
+
+interface RailBoardEvent {
+  lateMinutes: number | null;
+}
 
 interface RailFeedStatus {
   endpoint: string;

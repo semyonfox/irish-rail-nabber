@@ -5,30 +5,24 @@ React 19 SPA. Built and served with [Vite+](https://viteplus.dev/) under `dashbo
 ## Routes
 
 ```
-/                  LiveMap         public
-/trip              MyTrip          public
-/stations          Stations        public
-/buses             Buses           public
-/buses/stops       Buses           public
-/buses/network     Buses           public
-/buses/routes      BusRoutes       public
-/buses/history     BusHistory      public
-/buses/published   BusPublished    public
-/buses/routes/:feedVersionId/:routeId
-                   BusRouteDetail  public
-/buses/routes/:feedVersionId/:routeId/journeys/:tripInstanceKey
-                   BusJourneyDetail public
-/buses/stops/:feedVersionId/:stopId
-                   BusStopDetail   public
-/login             LoginPage       public
-/register          RegisterPage    public
-/pricing           PricingPage     public
-/history           History         protected (coffee/pro)
-/account           AccountPage     protected (any signed-in user)
-/analytics         Analytics       protected + paid (coffee/pro)
-/insights          Insights        admin only
-/chat              Chat Assistant   protected + paid (uses live tools)
+/                              Live             public
+/trip                          MyTrip           public
+/data                          Data             public, longer histories need coffee/pro
+/stop/:mode/:id                Stop             public, mode is rail or bus
+/live/:mode/:id                Service          public, one running train or bus
+/buses/routes/:feed/:route     BusRouteDetail   public
+/buses/routes/:feed/:route/journeys/:journey
+                               BusJourneyDetail public
+/login                         LoginPage        public
+/register                      RegisterPage     public
+/pricing                       PricingPage      public
+/account                       AccountPage      protected (any signed-in user)
+/chat                          ChatAssistant    protected + paid (uses live tools)
 ```
+
+The menu is Live, Trip and Data. Live finds any stop, station, route, train or bus and lists saved trips. Stop and Service are shared by rail and bus. Data holds route rankings, histories, notices and the published NTA figures.
+
+Older addresses such as `/stations?station=GALWY`, `/buses/stops/:feed/:stop` and `/analytics` redirect through `Moved` using the table in `utils/paths.ts`. nginx matches `/live/rail` exactly for the train stream, so `/live/rail/:id` still reaches the app.
 
 `ProtectedRoute` redirects signed-out visitors to `/login`. Routes marked `requirePaid` accept only `coffee`, `pro`, and `admin` roles and send other signed-in users to `/pricing`. The API repeats the entitlement check on every paid resolver and chat request.
 
@@ -69,10 +63,12 @@ dashboard/src/
 │   ├── PricingPage.tsx      plan cards, calls /billing/checkout
 │   └── AccountPage.tsx      current plan, link to portal
 ├── pages/
-│   ├── LiveMap.tsx          map + live rail stream
-│   ├── Stations.tsx         station list + per-station board
-│   ├── Buses.tsx            stop finder, live board + route delays
-│   └── Analytics.tsx        paid: delay history, percentiles
+│   ├── Live.tsx             search, saved trips, running trains, map
+│   ├── Trip.tsx             two saved stops and the next departures
+│   ├── Stop.tsx             one stop or station board
+│   ├── Service.tsx          one running train or bus
+│   ├── Data.tsx             rankings, histories, notices, NTA figures
+│   └── Moved.tsx            redirects from older addresses
 ├── components/              shared UI primitives
 ├── graphql/
 │   ├── client.ts            URQL client (credentials: 'include')
@@ -112,9 +108,9 @@ The live rail map opens a same-origin `EventSource` to `/live/rail`. If the conn
 
 “Stale rail data” appears in the rail map summary when any public rail feed passes its freshness limit. The summary details list the affected feeds and how long ago each last succeeded. The map keeps showing the data it has. Both the stream and its public GraphQL fallback include freshness in the overview, so visitors see the warning without an account. Successful empty polls keep a quiet overnight feed fresh.
 
-My trip polls direct trains every 30 seconds. Saved trips stay in this browser. Opening `/` with a saved trip goes to `/trip`, where the first saved trip reverses from 13:00 Irish time. The Live link still opens the map.
+My trip polls direct trains every 30 seconds. Saved trips stay in this browser and appear at the top of Live. On `/trip` the first saved trip reverses from 13:00 Irish time.
 
-The public bus page searches the active static GTFS snapshot and polls one GraphQL request each minute for the selected stop board, current vehicle positions, and route delay history over 6-, 24-, or 72-hour windows. The API serves cached database state while the collector alternates the upstream NTA TripUpdates and Vehicles operations within one shared request-per-minute budget. Vehicle dots use the latest accepted Vehicles snapshot; when that operation has no current positions, the stop search and static schedule remain available.
+The public bus pages search the active static GTFS snapshot and poll each minute for the selected stop board and current vehicle positions. Data reads route delay history over 6-, 24-, or 72-hour windows. The API serves cached database state while the collector alternates the upstream NTA TripUpdates and Vehicles operations within one shared request-per-minute budget. Vehicle dots use the latest accepted Vehicles snapshot; when that operation has no current positions, the stop search and static schedule remain available.
 
 ## Auth flow
 
@@ -145,7 +141,7 @@ vp build             # production bundle
 server: {
   proxy: {
     "/graphql": "http://localhost:8001",
-    "/live/rail": "http://localhost:8001",
+    "^/live/rail$": "http://localhost:8001",
     "/auth":    "http://localhost:8001",
     "/billing": "http://localhost:8001",
   },

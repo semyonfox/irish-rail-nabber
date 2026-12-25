@@ -75,7 +75,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/graphql": API,
-      "/live/rail": API,
+      "^/live/rail$": API,
       "/api/chat": {
         target: API,
         rewrite: (path) => path.replace(/^\/api\/chat/, "/chat"),
