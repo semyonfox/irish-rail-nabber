@@ -224,9 +224,9 @@ export default function Live() {
   const notice = buses
     ? !bus || positions?.isLive
       ? undefined
-      : `Bus positions are old. Last update: ${busUpdateAge(positions?.lastSuccessAt, now)}.`
+      : `Bus positions are old.${positions?.lastSuccessAt ? ` Last update: ${busUpdateAge(positions?.lastSuccessAt, now)}.` : ""}`
     : trainFeed?.stale
-      ? `Train positions are old. Last update: ${busUpdateAge(trainFeed.lastSuccessAt, now)}.`
+      ? `Train positions are old.${trainFeed.lastSuccessAt ? ` Last update: ${busUpdateAge(trainFeed.lastSuccessAt, now)}.` : ""}`
       : undefined;
   const running = [...trains].sort((left, right) =>
     trainName(left.direction).localeCompare(trainName(right.direction), "en-IE"),

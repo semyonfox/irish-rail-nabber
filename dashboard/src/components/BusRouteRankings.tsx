@@ -49,7 +49,7 @@ export default function BusRouteRankings() {
           value={search}
           onChange={setSearch}
           label="Filter routes"
-          placeholder="Route, destination or company"
+          placeholder="Route, place or company"
         />
         <Segmented
           label="Route ranking window"

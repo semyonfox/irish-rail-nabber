@@ -40,13 +40,13 @@ export default function HistoryCharts({ data }: { data: HistoryChartPoint[] }) {
       <Card
         index={5}
         title="Delay trend"
-        description="Average and 95th-percentile delay, with board observations below"
+        description="Average delay and the worst 1 in 20, with the number of reports below"
       >
         <div className="card-body">
           <ChartLegend
             items={[
               { label: "Average delay", color: CHART.series1 },
-              { label: "95th percentile", color: CHART.series2 },
+              { label: "1 in 20 later than this", color: CHART.series2 },
             ]}
           />
           <ResponsiveContainer width="100%" height={260}>
@@ -77,7 +77,7 @@ export default function HistoryCharts({ data }: { data: HistoryChartPoint[] }) {
                 animationDuration={250}
                 type="monotone"
                 dataKey="p95LateMinutes"
-                name="95th percentile"
+                name="1 in 20 later than this"
                 stroke={CHART.series2}
                 strokeWidth={2}
                 dot={false}
