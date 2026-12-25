@@ -1,3 +1,6 @@
+# without its own name, up or down here would act on the live containers and database
+name: irish-rail-local
+
 services:
   db:
     image: timescale/timescaledb:2.25.2-pg18
@@ -15,7 +18,7 @@ services:
       retries: 5
 
   migrate:
-    image: irish-rail-nabber-daemon:latest
+    image: irish-rail-local-daemon:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -29,7 +32,7 @@ services:
     restart: "no"
 
   daemon:
-    image: irish-rail-nabber-daemon:latest
+    image: irish-rail-local-daemon:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -74,7 +77,7 @@ services:
         max-file: "3"
 
   bus-daemon:
-    image: irish-rail-nabber-daemon:latest
+    image: irish-rail-local-daemon:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -111,7 +114,7 @@ services:
         max-file: "3"
 
   api:
-    image: irish-rail-nabber-api:latest
+    image: irish-rail-local-api:latest
     build:
       context: ./api
       dockerfile: Dockerfile
@@ -170,7 +173,7 @@ services:
       start_period: 30s
 
   dashboard:
-    image: irish-rail-nabber-dashboard:latest
+    image: irish-rail-local-dashboard:latest
     build:
       context: ./dashboard
       dockerfile: Dockerfile

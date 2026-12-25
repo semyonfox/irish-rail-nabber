@@ -41,6 +41,8 @@ function bundleBudgets(): Plugin {
   };
 }
 
+const API = `http://localhost:${process.env.API_PORT ?? "8001"}`;
+
 export default defineConfig({
   plugins: [react(), tailwindcss(), bundleBudgets()],
   lint: {
@@ -72,14 +74,14 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      "/graphql": "http://localhost:8001",
-      "/live/rail": "http://localhost:8001",
+      "/graphql": API,
+      "/live/rail": API,
       "/api/chat": {
-        target: "http://localhost:8001",
+        target: API,
         rewrite: (path) => path.replace(/^\/api\/chat/, "/chat"),
       },
-      "/auth": "http://localhost:8001",
-      "/billing": "http://localhost:8001",
+      "/auth": API,
+      "/billing": API,
     },
   },
 });
