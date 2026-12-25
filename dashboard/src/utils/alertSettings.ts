@@ -7,9 +7,7 @@ export const dayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 const clock = (value: number) =>
-  [Math.floor(value / 60) % 24, value % 60]
-    .map((part) => String(part).padStart(2, "0"))
-    .join(":");
+  [Math.floor(value / 60) % 24, value % 60].map((part) => String(part).padStart(2, "0")).join(":");
 
 export function defaultSettings(departure: string | undefined): AlertSettings {
   const settings = { days: [1, 2, 3, 4, 5], minDelayMinutes: 10 };
@@ -43,7 +41,6 @@ export function insideQuietHours(
 ) {
   const length = (from: string, to: string) => (minutes(to) - minutes(from) + 1440) % 1440;
   return (
-    length(quietStartsAt, startsAt) + length(startsAt, endsAt) <=
-    length(quietStartsAt, quietEndsAt)
+    length(quietStartsAt, startsAt) + length(startsAt, endsAt) <= length(quietStartsAt, quietEndsAt)
   );
 }

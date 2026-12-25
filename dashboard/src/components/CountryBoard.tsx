@@ -192,9 +192,7 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
   const visibleRows = useMemo(() => {
     const byMode =
       mode === "critical"
-        ? rows.filter(
-            (row) => (row.lateMinutes ?? 0) > 5 || (row.dueIn != null && row.dueIn <= 10),
-          )
+        ? rows.filter((row) => (row.lateMinutes ?? 0) > 5 || (row.dueIn != null && row.dueIn <= 10))
         : mode === "soon"
           ? rows
               .filter((row) => row.dueIn != null && row.dueIn >= -2)

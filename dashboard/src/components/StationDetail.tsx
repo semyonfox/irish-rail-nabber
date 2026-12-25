@@ -179,7 +179,9 @@ export default function StationDetail({ station, onClose }: Props) {
           {fetching ? <span className="code">Updating…</span> : null}
         </div>
         {board.length === 0 && !fetching && !error ? (
-          <Empty className="!min-h-24">No {kind} reported. Check the other board or try again in a moment.</Empty>
+          <Empty className="!min-h-24">
+            No {kind} reported. Check the other board or try again in a moment.
+          </Empty>
         ) : null}
         {sortedBoard.map((event) => {
           const scheduled = event.scheduledArrival || event.scheduledDeparture;
