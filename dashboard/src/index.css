@@ -46,7 +46,6 @@
   --subtle-bg: rgb(18 24 20 / 0.05);
   --raised-hover-bg: rgb(255 255 255 / 0.7);
   --float-bg: rgb(255 255 255 / 0.94);
-  --overlay-bg: rgb(255 255 255 / 0.96);
   --map-control-bg: rgb(255 255 255 / 0.96);
   --map-attribution-bg: rgb(255 255 255 / 0.85);
   --map-bg: #e9ebe6;
@@ -56,7 +55,6 @@
   --focus-ring: rgb(11 107 77 / 0.15);
   --warn-border: #efd39c;
   --danger-border: #f2c7bf;
-  --bus-border: #ead29f;
   --series-soft: #e3edfa;
   --series-blue: #2a78d6;
   --map-station: #ffffff;
@@ -107,7 +105,6 @@
   --subtle-bg: rgb(255 255 255 / 0.055);
   --raised-hover-bg: rgb(255 255 255 / 0.08);
   --float-bg: rgb(23 30 26 / 0.94);
-  --overlay-bg: rgb(23 30 26 / 0.97);
   --map-control-bg: rgb(23 30 26 / 0.96);
   --map-attribution-bg: rgb(23 30 26 / 0.9);
   --map-bg: #111713;
@@ -117,7 +114,6 @@
   --focus-ring: rgb(88 201 155 / 0.2);
   --warn-border: #644a1d;
   --danger-border: #61342d;
-  --bus-border: #60471c;
   --series-soft: #1b3046;
   --series-blue: #6da7ef;
   --map-station: #e8ede9;
@@ -605,11 +601,6 @@
   textarea.control {
     height: auto;
     padding: 10px 12px;
-  }
-  .control-lg {
-    height: 46px;
-    border-radius: 12px;
-    font-size: 15px;
   }
   .search {
     position: relative;
@@ -1197,28 +1188,6 @@
   .bus-page .eyebrow {
     color: var(--color-bus-deep);
   }
-  .bus-hero {
-    display: grid;
-    grid-template-columns: auto minmax(240px, 1fr) auto auto;
-    align-items: stretch;
-    min-height: 116px;
-    overflow: hidden;
-    border-radius: 18px;
-    background: #171a18;
-    color: #fff;
-    box-shadow: var(--shadow-card);
-  }
-  .bus-hero > div {
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    justify-content: center;
-    padding: 20px 24px;
-  }
-  .bus-hero > div + div {
-    border-left: 1px solid rgb(255 255 255 / 0.13);
-  }
-  .bus-route-sign,
   .bus-route-chip {
     display: inline-flex;
     width: fit-content;
@@ -1230,66 +1199,6 @@
     font-family: var(--font-mono);
     font-weight: 750;
     font-variant-numeric: tabular-nums;
-  }
-  .bus-route-sign {
-    min-width: 64px;
-    height: 40px;
-    padding: 0 12px;
-    font-size: 21px;
-    letter-spacing: 0.06em;
-  }
-  .bus-hero p,
-  .bus-hero span {
-    margin: 8px 0 0;
-    color: #aeb5af;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-  .bus-destination strong {
-    overflow: hidden;
-    color: #f5a91b;
-    font-family: var(--font-mono);
-    font-size: clamp(20px, 3vw, 31px);
-    font-weight: 560;
-    letter-spacing: 0.04em;
-    text-overflow: ellipsis;
-    text-transform: uppercase;
-    white-space: nowrap;
-  }
-  .bus-destination span {
-    margin: 0 0 7px;
-  }
-  .bus-hero-stat {
-    min-width: 128px;
-  }
-  .bus-hero-stat span {
-    margin: 0;
-  }
-  .bus-hero-stat strong {
-    margin-top: 4px;
-    font-family: var(--font-display);
-    font-size: 34px;
-    font-style: italic;
-    font-weight: 400;
-    line-height: 1;
-  }
-  .bus-map-card .card-head {
-    align-items: center;
-  }
-  .bus-map-count {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--color-ink-2);
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-  }
-  .bus-map-count .live-dot,
-  .bus-map-count .live-dot::after {
-    background: var(--color-bus);
   }
   .bus-map-frame {
     position: relative;
@@ -1614,12 +1523,6 @@
 }
 
 @media (max-width: 960px) {
-  .bus-hero {
-    grid-template-columns: auto minmax(200px, 1fr) auto;
-  }
-  .bus-hero-stat:last-child {
-    display: none;
-  }
   .bus-workspace {
     grid-template-columns: 1fr;
   }
@@ -1632,21 +1535,6 @@
 @media (max-width: 639px) {
   .brand-sub {
     display: none;
-  }
-  .bus-hero {
-    grid-template-columns: auto minmax(0, 1fr);
-    min-height: 98px;
-  }
-  .bus-hero > div {
-    padding: 16px;
-  }
-  .bus-hero-stat {
-    display: none;
-  }
-  .bus-route-sign {
-    min-width: 54px;
-    height: 36px;
-    font-size: 17px;
   }
   .bus-departure {
     grid-template-columns: 50px minmax(0, 1fr) auto;
