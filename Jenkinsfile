@@ -30,6 +30,15 @@ pipeline {
           branches: [[name: "*/${env.APP_BRANCH}"]],
           userRemoteConfigs: [[url: env.APP_REPO, credentialsId: 'github-pat']]
         ])
+        script {
+          def byHand = currentBuild.getBuildCauses('hudson.model.Cause$UserIdCause').size() > 0
+          if (!byHand && sh(returnStatus: true, script: 'scripts/already-live.sh') == 0) {
+            def commit = sh(returnStdout: true, script: 'git rev-parse --short=7 HEAD').trim()
+            currentBuild.description = "${commit} is already live"
+            currentBuild.result = 'NOT_BUILT'
+            error("${commit} is already live and healthy, nothing to deploy")
+          }
+        }
       }
     }
 

@@ -117,6 +117,7 @@
   "rail/notices.py": 6,
   "rail/rollups.py": 7,
   "schema.sql": 5,
+  "scripts/already-live.sh": 1,
   "scripts/check-file-size.py": 1,
   "scripts/check-image-contents.sh": 3,
   "scripts/compact_bus_archive.py": 15,
