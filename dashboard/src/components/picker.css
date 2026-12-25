@@ -99,6 +99,12 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.picker-label small {
+  display: block;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
 .picker-meta {
   flex: none;
   color: var(--color-muted);

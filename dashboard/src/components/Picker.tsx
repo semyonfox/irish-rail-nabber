@@ -26,6 +26,7 @@ interface PickerProps {
   onOpenChange?: (open: boolean) => void;
   onSearch?: (search: string) => void;
   problem?: ReactNode;
+  grouped?: boolean;
 }
 
 const gap = 6;
@@ -64,13 +65,14 @@ function PickerPanel({
   emptyText,
   onSearch,
   problem,
+  grouped,
   initialSearch,
   trigger,
   choose,
   close,
 }: Pick<
   PickerProps,
-  "label" | "value" | "options" | "placeholder" | "emptyText" | "onSearch" | "problem"
+  "label" | "value" | "options" | "placeholder" | "emptyText" | "onSearch" | "problem" | "grouped"
 > & {
   initialSearch: string;
   trigger: HTMLElement;
@@ -84,7 +86,7 @@ function PickerPanel({
   const closeRef = useRef(close);
   const [search, setSearch] = useState(initialSearch);
   const [moved, setMoved] = useState<string>();
-  const results = options && (onSearch ? options : searchOptions(options, search));
+  const results = options && (onSearch ? options : searchOptions(options, search, grouped));
   const fallback = search ? undefined : results?.find((option) => option.value === value);
   const active = results?.find((option) => option.value === moved) ?? fallback ?? results?.[0];
   const activeIndex = active && results ? results.indexOf(active) : -1;
@@ -223,7 +225,9 @@ function PickerPanel({
         >
           {results?.map((option, index) => (
             <Fragment key={option.value}>
-              {!search && option.group && option.group !== results[index - 1]?.group ? (
+              {(grouped || !search) &&
+              option.group &&
+              option.group !== results[index - 1]?.group ? (
                 <div className="picker-group" role="presentation">
                   {option.group}
                 </div>
@@ -233,13 +237,23 @@ function PickerPanel({
                 role="option"
                 className="picker-option"
                 aria-selected={option.value === value}
+                aria-label={
+                  grouped
+                    ? [option.group, option.label, option.meta, option.detail]
+                        .filter(Boolean)
+                        .join(", ")
+                    : undefined
+                }
                 data-active={index === activeIndex}
                 onPointerMove={() => {
                   if (index !== activeIndex) setMoved(option.value);
                 }}
                 onClick={() => choose(option)}
               >
-                <span className="picker-label">{option.label}</span>
+                <span className="picker-label">
+                  {option.label}
+                  {option.detail ? <small>{option.detail}</small> : null}
+                </span>
                 {option.meta ? <span className="picker-meta">{option.meta}</span> : null}
                 {option.value === value ? <Icon name="check" /> : null}
               </div>
@@ -279,6 +293,8 @@ export default function Picker({
   }
 
   const selected = panel.options?.find((option) => option.value === panel.value);
+  const chosen =
+    panel.grouped && selected ? `${selected.group}, ${selected.label}` : selected?.label;
   return (
     <>
       <button
@@ -288,7 +304,7 @@ export default function Picker({
         className={className}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
-        aria-label={children ? undefined : `${panel.label}: ${selected?.label ?? "none chosen"}`}
+        aria-label={children ? undefined : `${panel.label}: ${chosen ?? "none chosen"}`}
         onClick={() => setOpen(!isOpen)}
         onKeyDown={(event) => {
           const typed = event.key.length === 1 && event.key !== " ";
@@ -300,7 +316,7 @@ export default function Picker({
       >
         {children ?? (
           <>
-            <span className="picker-value">{selected?.label ?? panel.placeholder}</span>
+            <span className="picker-value">{chosen ?? panel.placeholder}</span>
             <Icon name="sortDown" />
           </>
         )}

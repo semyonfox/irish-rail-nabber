@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import LiveMapShell from "../components/LiveMapShell";
 import LiveNetworkSummary from "../components/LiveNetworkSummary";
 import BusAttribution from "../components/BusAttribution";
+import BusPicker from "../components/BusPicker";
 import BusVehicleMap from "../components/BusVehicleMap";
 import Picker from "../components/Picker";
 import RequestError from "../components/RequestError";
@@ -21,7 +22,7 @@ import {
 } from "../utils/busRealtime";
 import { busRoutePath } from "../utils/busHistory";
 import type { BusRouteShape } from "../utils/busShapes";
-import { busVehicleKey, busVehicleRoute, type BusVehicle } from "../utils/busVehicles";
+import { busVehicleKey, type BusVehicle } from "../utils/busVehicles";
 import { stopMeta, stopName, useBusStops, type BusStop } from "../utils/useBusStops";
 import { usePollingQuery } from "../utils/usePollingQuery";
 
@@ -232,13 +233,6 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
 
   if (view === "live") {
     const liveVehicles = feedState.isLive ? vehicles : [];
-    const vehicleOptions = liveVehicles
-      .map((vehicle) => ({
-        value: busVehicleKey(vehicle),
-        label: `${busVehicleRoute(vehicle)} · ${vehicle.headsign || vehicle.routeLongName || "Destination not reported"}`,
-        meta: vehicle.vehicleLabel || vehicle.vehicleId || undefined,
-      }))
-      .sort((left, right) => left.label.localeCompare(right.label, "en-IE", { numeric: true }));
     const bunchOptions = bunches.flatMap((bunch) => {
       const lead = liveVehicles.find(
         (vehicle) => vehicle.tripId != null && bunch.tripIds.includes(vehicle.tripId),
@@ -277,14 +271,10 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
             caption={vehicles.length === 1 ? "bus running" : "buses running"}
             find={
               liveVehicles.length > 0 && (
-                <Picker
-                  label="Find a live bus"
-                  className="control picker-trigger mt-3 w-full"
-                  value={selectedVehicleKey ?? ""}
-                  options={vehicleOptions}
-                  placeholder="Find a live bus"
-                  emptyText="No live buses match. Try a route or destination."
-                  onChange={({ value }) => setSelectedVehicleKey(value)}
+                <BusPicker
+                  vehicles={liveVehicles}
+                  value={selectedVehicleKey}
+                  onChange={setSelectedVehicleKey}
                 />
               )
             }

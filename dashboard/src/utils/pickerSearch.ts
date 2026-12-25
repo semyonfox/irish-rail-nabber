@@ -3,6 +3,7 @@ export interface PickerOption {
   label: string;
   meta?: string;
   group?: string;
+  detail?: string;
 }
 
 function plain(text: string) {
@@ -62,13 +63,24 @@ function typoRank(query: string, label: string) {
   return total;
 }
 
-export function searchOptions(options: PickerOption[], search: string): PickerOption[] {
+function regroup(options: PickerOption[]) {
+  const groups = new Map<string | undefined, PickerOption[]>();
+  for (const option of options)
+    groups.set(option.group, [...(groups.get(option.group) ?? []), option]);
+  return [...groups.values()].flat();
+}
+
+export function searchOptions(
+  options: PickerOption[],
+  search: string,
+  grouped = false,
+): PickerOption[] {
   const query = plain(search);
   if (!query) return options;
   const entries = options.map((option) => ({
     option,
-    label: plain(option.label),
-    meta: plain(option.meta ?? ""),
+    label: plain(grouped ? `${option.group} ${option.label}` : option.label),
+    meta: plain(option.detail ?? option.meta ?? ""),
   }));
   const ranked = (rank: (entry: (typeof entries)[number]) => number | undefined) =>
     entries
@@ -79,5 +91,6 @@ export function searchOptions(options: PickerOption[], search: string): PickerOp
       .sort((left, right) => left.score - right.score)
       .map(({ option }) => option);
   const exact = ranked(({ label, meta }) => exactRank(query, label, meta));
-  return exact.length > 0 ? exact : ranked(({ label }) => typoRank(query, label));
+  const found = exact.length > 0 ? exact : ranked(({ label }) => typoRank(query, label));
+  return grouped ? regroup(found) : found;
 }
