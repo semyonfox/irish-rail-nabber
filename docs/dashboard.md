@@ -114,7 +114,7 @@ The public bus pages search the active static GTFS snapshot and poll each minute
 
 ## Auth flow
 
-On boot, `AuthProvider` loads the public Clerk key from `GET /auth/config`. Once Clerk resolves the browser session, it calls `GET /auth/session` to load the local plan role. Account provisioning or network failures appear as retryable errors with a sign-out escape instead of silently logging the user out. A keyed identity boundary clears the local user and URQL cache when the active Clerk user changes. Protected routes carry their path through the Clerk flow so a successful login returns to the requested page.
+On boot, `AuthProvider` loads the public Clerk key from `GET /auth/config`. Once Clerk resolves the browser session, it calls `GET /auth/session` to load the local plan role. Account provisioning or network failures appear as retryable errors with a sign-out escape instead of silently logging the user out. The page sits beside `ClerkProvider`, not inside it, so it stays mounted while Clerk loads. When someone signs in, signs out or switches account, the page remounts and the local user and URQL cache are cleared. Protected routes carry their path through the Clerk flow so a successful login returns to the requested page.
 
 Clerk rotates its own short-lived session token. Explicit account refreshes request a fresh bearer token before reloading the local role. See [auth-billing.md](auth-billing.md#clerk-sessions).
 
