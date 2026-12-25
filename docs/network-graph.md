@@ -77,8 +77,6 @@ network_graphs/irish_rail_network_actual_data_quality.md  human-readable quality
 network_graphs/irish_rail_stations.json                   158 stations w/ coordinates
 ```
 
-Legacy proximity-based outputs (`irish_rail_network_proximity.*`) may still sit in a local `network_graphs/` folder. Nothing builds or reads them now, and they should not be used for new analysis. The 50 km proximity heuristic invents long-hop edges that distort centrality and shortest-path metrics.
-
 ## Current quality (snapshot)
 
 From `irish_rail_network_actual_data_quality.md`:
