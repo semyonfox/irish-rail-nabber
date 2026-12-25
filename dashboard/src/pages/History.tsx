@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import HistoryCharts from "../components/HistoryCharts";
+import Picker from "../components/Picker";
 import RequestError from "../components/RequestError";
 import { Card, Empty, Kpi, PageHeader, Segmented } from "../components/ui";
 import { STATIONS } from "../graphql/queries";
@@ -11,7 +12,7 @@ type RangeId = "day" | "week" | "month" | "all";
 type Bucket = "hour" | "day" | "week";
 
 interface StationData {
-  stations: { stationCode: string; stationDesc: string }[];
+  stations: { stationCode: string; stationDesc: string; mainCode: string }[];
 }
 
 const ranges: { id: RangeId; label: string; hours: number; bucket: Bucket }[] = [
@@ -163,22 +164,25 @@ export default function History() {
               <Segmented label="Detail" options={buckets} value={bucket} onChange={setBucket} />
             </div>
             <div className="w-full min-w-0 sm:min-w-56 sm:flex-1">
-              <label className="field-label" htmlFor="history-station">
-                Scope
-              </label>
-              <select
-                id="history-station"
+              <span className="field-label">Scope</span>
+              <Picker
+                label="Scope"
+                className="control picker-trigger w-full"
                 value={stationCode}
-                onChange={(event) => setStationCode(event.target.value)}
-                className="control w-full"
-              >
-                <option value="">All-Ireland network</option>
-                {(stationData?.stations ?? []).map((station) => (
-                  <option key={station.stationCode} value={station.stationCode}>
-                    {station.stationDesc}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: "", label: "All-Ireland network" },
+                  ...(stationData?.stations ?? [])
+                    .filter((station) => station.stationCode === station.mainCode)
+                    .map((station) => ({
+                      value: station.stationCode,
+                      label: station.stationDesc,
+                      meta: station.stationCode,
+                    })),
+                ]}
+                placeholder="Station name or code"
+                emptyText="No matching stations. Try another name or code."
+                onChange={({ value }) => setStationCode(value)}
+              />
             </div>
           </div>
         </Card>

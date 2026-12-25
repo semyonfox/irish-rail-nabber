@@ -9,6 +9,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import Picker from "../components/Picker";
 import RequestError from "../components/RequestError";
 import { Card, Empty, Kpi, PageHeader, SearchInput, Segmented } from "../components/ui";
 import { BUS_PUBLISHED_DATASET, BUS_PUBLISHED_PERFORMANCE } from "../graphql/queries";
@@ -139,36 +140,31 @@ function PublishedRecords({ dataset }: { dataset: BusPublishedDataset }) {
             />
           </div>
           <div className="w-full min-w-0 sm:w-56">
-            <label className="field-label" htmlFor="published-operator">
-              Contract
-            </label>
-            <select
-              id="published-operator"
-              className="control w-full"
+            <span className="field-label">Contract</span>
+            <Picker
+              label="Contract"
+              className="control picker-trigger w-full"
               value={operatorName ?? ""}
-              onChange={(event) => update({ operator: event.target.value })}
-            >
-              <option value="">All contracts</option>
-              {dataset.operators.map((operator) => (
-                <option key={operator}>{operator}</option>
-              ))}
-            </select>
+              options={[
+                { value: "", label: "All contracts" },
+                ...dataset.operators.map((operator) => ({ value: operator, label: operator })),
+              ]}
+              placeholder="Contract name"
+              emptyText="No matching contracts."
+              onChange={({ value }) => update({ operator: value })}
+            />
           </div>
-          <div className="w-full min-w-0 sm:w-36">
-            <label className="field-label" htmlFor="published-year">
-              Year
-            </label>
-            <select
-              id="published-year"
-              className="control w-full"
-              value={year ?? ""}
-              onChange={(event) => update({ year: event.target.value })}
-            >
-              <option value="">All years</option>
-              {dataset.years.map((value) => (
-                <option key={value}>{value}</option>
-              ))}
-            </select>
+          <div className="min-w-0">
+            <span className="field-label">Year</span>
+            <Segmented
+              label="Year"
+              options={[
+                { value: "", label: "All years" },
+                ...dataset.years.map((value) => ({ value: String(value), label: String(value) })),
+              ]}
+              value={year ? String(year) : ""}
+              onChange={(value) => update({ year: value })}
+            />
           </div>
           {routeShortName ? (
             <button type="button" className="btn" onClick={() => update({ route: undefined })}>

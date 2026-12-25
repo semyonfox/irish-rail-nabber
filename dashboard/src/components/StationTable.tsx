@@ -11,6 +11,7 @@ import { useAuth } from "../auth/useAuth";
 import { STATION_DELAY_STATS } from "../graphql/queries";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import { formatPct } from "../utils/format";
+import Picker from "./Picker";
 import RequestError from "./RequestError";
 import { DelayPill, Empty, Icon, SearchInput, Segmented } from "./ui";
 
@@ -34,6 +35,19 @@ const hoursOptions = [
   { value: 24, label: "24 hours" },
   { value: 72, label: "3 days" },
   { value: 168, label: "7 days" },
+];
+
+const sortOptions = [
+  { value: "stationDesc:asc", label: "Station name, A to Z" },
+  { value: "stationDesc:desc", label: "Station name, Z to A" },
+  { value: "avgLateMinutes:desc", label: "Average delay, highest first" },
+  { value: "avgLateMinutes:asc", label: "Average delay, lowest first" },
+  { value: "maxLateMinutes:desc", label: "Worst delay, highest first" },
+  { value: "maxLateMinutes:asc", label: "Worst delay, lowest first" },
+  { value: "onTimePct:desc", label: "Within 5 min, highest first" },
+  { value: "onTimePct:asc", label: "Within 5 min, lowest first" },
+  { value: "totalEvents:desc", label: "Stops observed, most first" },
+  { value: "totalEvents:asc", label: "Stops observed, fewest first" },
 ];
 
 export default function StationTable({
@@ -117,9 +131,12 @@ export default function StationTable({
     columns,
     state: { sorting },
     onSortingChange: setSorting,
+    enableSortingRemoval: false,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
   });
+
+  const sorted = `${sorting[0].id}:${sorting[0].desc ? "desc" : "asc"}`;
 
   if (authLoading) {
     return <Empty>Loading station data…</Empty>;
@@ -173,38 +190,29 @@ export default function StationTable({
           value={hours}
           onChange={setHours}
         />
+        <Picker
+          label="Sort stations"
+          className="control picker-trigger w-full sm:w-auto"
+          value={sorted}
+          options={sortOptions}
+          placeholder="Sort by"
+          emptyText="No matching order."
+          onChange={({ value }) => {
+            const [id, direction] = value.split(":");
+            setSorting([{ id, desc: direction === "desc" }]);
+          }}
+        >
+          <span className="picker-value">
+            <span className="text-muted">Sort </span>
+            {sortOptions.find((option) => option.value === sorted)?.label}
+          </span>
+          <Icon name="sortDown" />
+        </Picker>
         <span className="ml-auto text-[13px] text-muted" role="status">
           {pendingWindow
             ? `Loading ${hours}-hour statistics. Showing ${loadedHours}-hour results.`
             : `${rows.length} stations in the ${loadedHours}-hour results`}
         </span>
-      </div>
-      <div className="px-4 pb-4 sm:hidden">
-        <label className="field-label" htmlFor="station-sort">
-          Sort stations
-        </label>
-        <select
-          id="station-sort"
-          className="control w-full"
-          value={
-            sorting[0] ? `${sorting[0].id}:${sorting[0].desc ? "desc" : "asc"}` : "stationDesc:asc"
-          }
-          onChange={(event) => {
-            const [id, direction] = event.target.value.split(":");
-            setSorting([{ id, desc: direction === "desc" }]);
-          }}
-        >
-          <option value="stationDesc:asc">Station name, A to Z</option>
-          <option value="stationDesc:desc">Station name, Z to A</option>
-          <option value="avgLateMinutes:desc">Average delay, highest first</option>
-          <option value="avgLateMinutes:asc">Average delay, lowest first</option>
-          <option value="maxLateMinutes:desc">Worst delay, highest first</option>
-          <option value="maxLateMinutes:asc">Worst delay, lowest first</option>
-          <option value="onTimePct:asc">Within 5 min, lowest first</option>
-          <option value="onTimePct:desc">Within 5 min, highest first</option>
-          <option value="totalEvents:desc">Stops observed, most first</option>
-          <option value="totalEvents:asc">Stops observed, fewest first</option>
-        </select>
       </div>
       <div
         className="responsive-table-frame overflow-auto"

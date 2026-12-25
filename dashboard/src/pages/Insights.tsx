@@ -3,6 +3,7 @@ import { useQuery } from "urql";
 
 import BusAttribution from "../components/BusAttribution";
 import DelayStretchMap from "../components/DelayStretchMap";
+import Picker from "../components/Picker";
 import { Empty, Segmented } from "../components/ui";
 import {
   DELAY_STRETCHES,
@@ -46,8 +47,18 @@ const categories = [
 const impactCategories = new Set(["delay", "disruption", "works"]);
 const bands = [
   { label: "All day", start: 0, end: 24 },
-  { label: "AM peak · 07:00–10:00", start: 7, end: 10 },
-  { label: "PM peak · 16:00–19:00", start: 16, end: 19 },
+  { label: "07:00 to 10:00", start: 7, end: 10 },
+  { label: "16:00 to 19:00", start: 16, end: 19 },
+];
+
+const bandOptions = bands.map(({ label }, index) => ({ value: index, label }));
+const minimumOptions = [1, 5, 10, 25, 50, 100].map((trips) => ({
+  value: String(trips),
+  label: String(trips),
+}));
+const categoryOptions = [
+  { value: "", label: "All categories" },
+  ...categories.map((value) => ({ value, label: labelCategory(value) })),
 ];
 
 function recentDates(): InsightsRange {
@@ -285,40 +296,32 @@ function Alerts() {
             resetPage();
           }}
         />
-        <label className="grid min-w-0 gap-1">
+        <div className="grid min-w-0 content-start gap-1">
           Mode
-          <select
-            className="control"
+          <Segmented
+            label="Mode"
+            options={[{ value: "", label: "All" }, ...modes]}
             value={mode ?? ""}
-            onChange={(event) => {
-              const value = event.target.value;
-              setMode(value === "RAIL" || value === "BUS" ? value : undefined);
+            onChange={(value) => {
+              setMode(value || undefined);
               resetPage();
             }}
-          >
-            <option value="">Rail and bus</option>
-            <option value="RAIL">Rail</option>
-            <option value="BUS">Bus / NTA</option>
-          </select>
-        </label>
-        <label className="grid min-w-0 gap-1">
+          />
+        </div>
+        <div className="grid min-w-0 content-start gap-1">
           Category
-          <select
-            className="control"
+          <Picker
+            label="Category"
             value={category}
-            onChange={(event) => {
-              setCategory(event.target.value);
+            options={categoryOptions}
+            placeholder="Category name"
+            emptyText="No matching categories."
+            onChange={({ value }) => {
+              setCategory(value);
               resetPage();
             }}
-          >
-            <option value="">All categories</option>
-            {categories.map((value) => (
-              <option key={value} value={value}>
-                {labelCategory(value)}
-              </option>
-            ))}
-          </select>
-        </label>
+          />
+        </div>
       </div>
       {!valid ? (
         <RangeMessage maxDays={90} />
@@ -454,8 +457,9 @@ function Stretches() {
   return (
     <>
       <div className="card grid min-w-0 gap-3 p-4 text-sm">
-        <div className="sm:justify-self-start [&>.seg]:w-full">
+        <div className="flex flex-wrap gap-3">
           <Segmented label="Stretch mode" options={modes} value={mode} onChange={setMode} />
+          <Segmented label="Irish time" options={bandOptions} value={band} onChange={setBand} />
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <DateControls
@@ -463,34 +467,17 @@ function Stretches() {
             onChange={setRange}
             descriptionId={mode === "BUS" ? "bus-stretch-range-help" : undefined}
           />
-          <label className="grid min-w-0 gap-1">
-            Irish time
-            <select
-              className="control"
-              value={band}
-              onChange={(event) => setBand(Number(event.target.value))}
-            >
-              {bands.map(({ label }, index) => (
-                <option key={label} value={index}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="grid min-w-0 gap-1">
+          <div className="grid min-w-0 content-start gap-1">
             Minimum trips
-            <select
-              className="control"
-              value={minimum}
-              onChange={(event) => setMinimum(Number(event.target.value))}
-            >
-              {[1, 5, 10, 25, 50, 100].map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
+            <Picker
+              label="Minimum trips"
+              value={String(minimum)}
+              options={minimumOptions}
+              placeholder="Number of trips"
+              emptyText="No matching number."
+              onChange={({ value }) => setMinimum(Number(value))}
+            />
+          </div>
         </div>
         {mode === "BUS" ? (
           <p id="bus-stretch-range-help" className="text-sm text-ink-2">

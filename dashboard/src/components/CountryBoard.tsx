@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { COUNTRY_BOARD } from "../graphql/queries";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import { delayTone, formatTime, parseRailTimestamp, shortDelay } from "../utils/format";
+import Picker from "./Picker";
 import { Card, DelayPill, Empty, Icon, MiniStat, SearchInput, Segmented } from "./ui";
 
 interface BoardEvent {
@@ -44,7 +45,10 @@ const modes: { value: Mode; label: string }[] = [
   { value: "all", label: "Everything" },
 ];
 
-const windowOptions = [15, 30, 60, 90, 180];
+const windowOptions = [15, 30, 60, 90, 180].map((minutes) => ({
+  value: String(minutes),
+  label: `Next ${minutes} min`,
+}));
 
 const updatedFormat = new Intl.DateTimeFormat("en-IE", {
   timeZone: "Europe/Dublin",
@@ -254,18 +258,14 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
     >
       <div className="flex flex-wrap items-center gap-2 px-5 pb-4">
         <Segmented label="Board filter" options={modes} value={mode} onChange={setMode} />
-        <select
-          value={windowMinutes}
-          onChange={(event) => setWindowMinutes(Number(event.target.value))}
-          className="control"
-          aria-label="Board time window"
-        >
-          {windowOptions.map((option) => (
-            <option key={option} value={option}>
-              Next {option} min
-            </option>
-          ))}
-        </select>
+        <Picker
+          label="Board time window"
+          value={String(windowMinutes)}
+          options={windowOptions}
+          placeholder="Choose a time"
+          emptyText="No matching time."
+          onChange={({ value }) => setWindowMinutes(Number(value))}
+        />
         <SearchInput
           value={filter}
           onChange={setFilter}
