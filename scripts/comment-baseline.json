@@ -37,7 +37,7 @@
   "bus/identity.py": 5,
   "bus/realtime.py": 2,
   "bus/schedule.py": 6,
-  "bus/static_import.py": 2,
+  "bus/static_import.py": 3,
   "bus/trip_updates.py": 2,
   "bus_daemon.py": 2,
   "context_collector.py": 16,

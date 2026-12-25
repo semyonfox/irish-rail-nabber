@@ -323,8 +323,6 @@ async def load_new_version(
         connection, version_id, archive, selection, "reading"
     )
 
-    await connection.execute("ANALYZE bus_stops (feed_version_id)")
-    await connection.execute("ANALYZE bus_trips (feed_version_id)")
     await connection.execute(
         """UPDATE transit_feed_versions
            SET imported_at = NOW(), shapes_imported = TRUE
@@ -379,4 +377,9 @@ async def activate_version(connection: Any, version_id: int) -> int:
         (FEED_SOURCE, version_id),
     )
     cursor = await connection.execute(PRUNE_STOP_TIMES_SQL, (FEED_SOURCE, version_id))
+    # the planner expects one row for a version its statistics lack, and trip searches time out
+    await connection.execute(
+        """ANALYZE bus_service_dates (feed_version_id), bus_stop_times (feed_version_id),
+                   bus_stops (feed_version_id), bus_trips (feed_version_id)"""
+    )
     return max(0, cursor.rowcount)

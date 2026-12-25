@@ -1371,8 +1371,9 @@ class DatabaseRetentionTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(pruned, 1)
-        delete_statement, parameters = pool.execute_calls[-1]
-        self.assertIn("DELETE FROM bus_stop_times", delete_statement)
+        delete_statement, parameters = next(
+            call for call in pool.execute_calls if "DELETE FROM bus_stop_times" in call[0]
+        )
         self.assertIn("id <> %s", delete_statement)
         self.assertEqual(parameters, ("nta_gtfs", 42))
         self.assertTrue(
