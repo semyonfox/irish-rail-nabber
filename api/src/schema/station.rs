@@ -16,7 +16,7 @@ use crate::models::StationRow;
 macro_rules! stations_sql {
     ($tail:literal) => {
         concat!(
-            "SELECT station_code, station_id, station_desc, station_alias, station_type, is_dart,
+            "SELECT station_code, station_desc, station_type, is_dart,
                 CASE WHEN ",
             irish_coordinates!("latitude", "longitude"),
             " THEN latitude ELSE NULL END AS latitude,

@@ -1,15 +1,7 @@
 import { Link } from "react-router-dom";
 import { busJourneyPath, busStopPath, type BusStopDelay } from "../utils/busHistory";
+import { busDateTime } from "../utils/busRealtime";
 import { DelayPill } from "./ui";
-
-const time = new Intl.DateTimeFormat("en-IE", {
-  timeZone: "Europe/Dublin",
-  month: "short",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
 
 export default function BusStopTable({
   stops,
@@ -53,7 +45,7 @@ export default function BusStopTable({
           {stops.map((stop) => (
             <tr role="row" key={`${stop.tripInstanceKey}:${stop.stopSequence ?? stop.stopId}`}>
               <td role="cell" data-label="Expected" className="whitespace-nowrap">
-                {stop.expectedTime ? time.format(Date.parse(stop.expectedTime)) : "—"}
+                {stop.expectedTime ? busDateTime.format(Date.parse(stop.expectedTime)) : "—"}
               </td>
               {showJourney && (
                 <td role="cell" data-label="Destination / journey">
@@ -85,7 +77,9 @@ export default function BusStopTable({
                 />
               </td>
               <td role="cell" data-label="Observed" className="whitespace-nowrap">
-                <time dateTime={stop.lastUpdated}>{time.format(Date.parse(stop.lastUpdated))}</time>
+                <time dateTime={stop.lastUpdated}>
+                  {busDateTime.format(Date.parse(stop.lastUpdated))}
+                </time>
               </td>
             </tr>
           ))}

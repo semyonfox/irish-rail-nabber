@@ -11,11 +11,6 @@ export function busShapeRouteLabel(shape: BusRouteShape) {
   return shape.routeShortName?.trim() || shape.routeId.trim() || "Bus";
 }
 
-export function gtfsRouteColor(value: string | null, fallback: string) {
-  const hex = value?.trim().replace(/^#/, "") ?? "";
-  return /^[0-9a-f]{6}$/i.test(hex) ? `#${hex}` : fallback;
-}
-
 /** decodes to [longitude, latitude] pairs, stopping at the first malformed value */
 export function decodePolyline(encoded: string): [number, number][] {
   const coordinates: [number, number][] = [];
