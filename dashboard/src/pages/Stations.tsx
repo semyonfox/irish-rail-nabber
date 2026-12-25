@@ -81,6 +81,9 @@ export default function Stations() {
             ))}
           </div>
         </Card>
+        {station ? (
+          <StationDetail key={station.stationCode} station={station} onClose={() => show("")} />
+        ) : null}
         <Card
           index={1}
           title="Delay ranking"
@@ -88,9 +91,6 @@ export default function Stations() {
         >
           <StationTable onStationSelect={({ stationCode }) => show(stationCode)} />
         </Card>
-        {station ? (
-          <StationDetail key={station.stationCode} station={station} onClose={() => show("")} />
-        ) : null}
       </div>
     </div>
   );
