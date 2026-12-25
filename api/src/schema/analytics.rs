@@ -323,7 +323,7 @@ impl AnalyticsQuery {
 
         let rows = sqlx::query_as::<_, FetchHistoryRow>(
             "SELECT DISTINCT ON (endpoint)
-                endpoint, record_count, duration_ms, status, error_msg, fetched_at
+                endpoint, record_count, duration_ms, status, fetched_at
              FROM fetch_history
              ORDER BY endpoint, fetched_at DESC",
         )

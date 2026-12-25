@@ -2,12 +2,9 @@ use bigdecimal::BigDecimal;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 
 #[derive(sqlx::FromRow, Debug)]
-#[allow(dead_code)]
 pub struct StationRow {
     pub station_code: String,
-    pub station_id: Option<String>,
     pub station_desc: String,
-    pub station_alias: Option<String>,
     pub station_type: Option<String>,
     pub is_dart: Option<bool>,
     pub latitude: Option<BigDecimal>,
@@ -203,13 +200,11 @@ pub struct BusRealtimeStatusRow {
 }
 
 #[derive(sqlx::FromRow, Debug)]
-#[allow(dead_code)]
 pub struct FetchHistoryRow {
     pub endpoint: Option<String>,
     pub record_count: Option<i32>,
     pub duration_ms: Option<i32>,
     pub status: Option<String>,
-    pub error_msg: Option<String>,
     pub fetched_at: NaiveDateTime,
 }
 
