@@ -14,9 +14,8 @@ pipeline {
     APP_REPO = 'https://github.com/semyonfox/irish-rail-nabber.git'
     APP_BRANCH = 'main'
     STACK_DIR = '/home/semyon/server-stacks/irish-rail'
-    // the build and the live stack both use server's own daemon
+    // the pulled images and the live stack both use server's own daemon
     DEPLOY_DOCKER_HOST = 'unix:///var/run/docker.sock'
-    CACHE_ROOT = '/home/jenkins/cache/buildkit'
     DAEMON_IMAGE_REPO = 'irish-rail-nabber-daemon'
     API_IMAGE_REPO = 'irish-rail-nabber-api'
     DASHBOARD_IMAGE_REPO = 'irish-rail-nabber-dashboard'
@@ -38,29 +37,20 @@ pipeline {
       steps {
         withCredentials([usernamePassword(credentialsId: 'github-pat', usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) {
           sh '''
-            GITHUB_REPOSITORY=semyonfox/irish-rail-nabber \
-            GITHUB_REQUIRED_CHECKS='Python scripts (3.11),Python scripts (3.15),Repository hygiene,Dashboard,Rust API' \
+            GITHUB_REPOSITORY=semyonfox/irish-rail-nabber GITHUB_CHECK_INTERVAL_SECONDS=5 GITHUB_CHECK_ATTEMPTS=180 \
+            GITHUB_REQUIRED_CHECKS='Python scripts (3.11),Python scripts (3.15),Repository hygiene,Dashboard,Rust API,Daemon image,API image,Dashboard image' \
               /home/semyon/server-stacks/jenkins/scripts/wait-for-github-ci.sh
           '''
         }
       }
     }
 
-    stage('Verify Buildx builder') {
-      steps {
-        sh '''
-          set -eu
-          docker buildx inspect jenkins-cache --bootstrap | grep -Eq '^Driver:[[:space:]]+docker-container$'
-        '''
-      }
-    }
-
-    stage('Build images') {
+    stage('Pull images') {
       parallel {
         stage('Daemon') {
           steps {
             sh '''
-              scripts/build-image.sh daemon "$DAEMON_IMAGE_REPO" . "irish_rail_daemon irish_bus_daemon" \
+              scripts/pull-image.sh daemon "$DAEMON_IMAGE_REPO" "irish_rail_daemon irish_bus_daemon" \
                 . ':!dashboard' ':!mobile' ':!docs' ':!tools' ':!scripts' ':!.github' ':!*.md' \
                 ':!test_*.py' ':!Jenkinsfile' ':!api/src' ':!api/Cargo.toml' ':!api/Cargo.lock' ':!api/Dockerfile'
             '''
@@ -69,14 +59,14 @@ pipeline {
         stage('API') {
           steps {
             sh '''
-              scripts/build-image.sh api "$API_IMAGE_REPO" ./api irish_rail_api api
+              scripts/pull-image.sh api "$API_IMAGE_REPO" irish_rail_api api
             '''
           }
         }
         stage('Dashboard') {
           steps {
             sh '''
-              scripts/build-image.sh dashboard "$DASHBOARD_IMAGE_REPO" ./dashboard irish_rail_dashboard dashboard
+              scripts/pull-image.sh dashboard "$DASHBOARD_IMAGE_REPO" irish_rail_dashboard dashboard
             '''
           }
         }
