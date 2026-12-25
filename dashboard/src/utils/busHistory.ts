@@ -109,10 +109,6 @@ export function busRoutePath(feedVersionId: number, routeId: string) {
   return `/buses/routes/${feedVersionId}/${encodeURIComponent(routeId)}`;
 }
 
-export function busStopPath(feedVersionId: number, stopId: string) {
-  return `/buses/stops/${feedVersionId}/${encodeURIComponent(stopId)}`;
-}
-
 // the route is part of the link because the archive is only searchable by route
 export function busJourneyPath(feedVersionId: number, routeId: string, tripInstanceKey: string) {
   return `${busRoutePath(feedVersionId, routeId)}/journeys/${encodeURIComponent(tripInstanceKey)}`;

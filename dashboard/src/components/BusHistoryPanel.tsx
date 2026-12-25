@@ -21,7 +21,7 @@ import { busDateTime } from "../utils/busRealtime";
 import { CHART, CHART_TOOLTIP_STYLE } from "../utils/format";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import RequestError from "./RequestError";
-import { Card, ChartLegend, Empty, Kpi, Segmented } from "./ui";
+import { Card, ChartLegend, Empty, Segmented } from "./ui";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -111,22 +111,12 @@ export default function BusHistoryPanel({
           }
         />
       )}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi label="Average predicted delay" value={minutes(summary.avgDelaySeconds)} index={0} />
-        <Kpi
-          label="Within target"
-          value={summary.onTimePct === null ? "—" : `${summary.onTimePct.toFixed(1)}%`}
-          detail="1 minute early to 5 minutes late"
-          index={1}
-        />
-        <Kpi label="Largest predicted delay" value={minutes(summary.maxDelaySeconds)} index={2} />
-        <Kpi
-          label="Stop observations"
-          value={summary.sampleCount.toLocaleString()}
-          detail="Each prediction counted once per poll"
-          index={3}
-        />
-      </div>
+      {summary.avgDelaySeconds !== null && summary.onTimePct !== null ? (
+        <p className="data-sentence">
+          {summary.onTimePct.toFixed(0)}% of buses were between 1 minute early and 5 minutes late,
+          and the average was {minutes(summary.avgDelaySeconds)} late.
+        </p>
+      ) : null}
       <Card
         title="Delay history"
         description="Reported predictions weighted by observations. These are not confirmed arrival times. Gaps mean no data was reported."
@@ -140,7 +130,7 @@ export default function BusHistoryPanel({
             <ChartLegend
               items={[
                 { label: "Average delay", color: CHART.series1 },
-                { label: "P95 delay", color: CHART.series2 },
+                { label: "1 in 20 later than this", color: CHART.series2 },
               ]}
             />
             <ResponsiveContainer width="100%" height={280}>
@@ -170,7 +160,7 @@ export default function BusHistoryPanel({
                 />
                 <Line
                   dataKey="p95"
-                  name="P95"
+                  name="1 in 20 later than this"
                   stroke={CHART.series2}
                   dot={false}
                   isAnimationActive={false}
@@ -181,7 +171,8 @@ export default function BusHistoryPanel({
         )}
       </Card>
       {points.length > 0 && (
-        <Card title={daily ? "History by day" : "History by hour"} description="Newest first">
+        <details className="card figures">
+          <summary>See the figures {daily ? "by day" : "by hour"}</summary>
           <div className="responsive-table-frame max-h-96 overflow-auto">
             <table role="table" className="data-table responsive-table min-w-[660px]">
               <thead role="rowgroup">
@@ -248,7 +239,7 @@ export default function BusHistoryPanel({
               </tbody>
             </table>
           </div>
-        </Card>
+        </details>
       )}
     </div>
   );

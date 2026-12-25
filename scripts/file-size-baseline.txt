@@ -9,10 +9,8 @@ build_actual_network.py
 bus_daemon.py
 context_collector.py
 daemon.py
-dashboard/src/components/BusVehicleMap.tsx
 dashboard/src/components/TrainMap.tsx
 dashboard/src/index.css
-dashboard/src/pages/Buses.tsx
 dashboard/src/pages/Insights.tsx
 docs/analysis/rail_math_report/build_report.py
 test_bus_daemon.py

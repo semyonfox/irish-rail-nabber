@@ -703,25 +703,19 @@ function Stretches() {
 export default function Insights() {
   const [view, setView] = useState<"alerts" | "stretches">("alerts");
   return (
-    <div className="page">
-      <div className="page-inner min-w-0 gap-4 sm:gap-6">
-        <header>
-          <h1 className="page-title">Insights</h1>
-          <p className="page-desc">Service notices and where delays build up across the network.</p>
-        </header>
-        <div className="sm:self-start [&>.seg]:w-full">
-          <Segmented
-            label="Insights view"
-            value={view}
-            onChange={setView}
-            options={[
-              { value: "alerts", label: "Service alerts" },
-              { value: "stretches", label: "Delay stretches" },
-            ]}
-          />
-        </div>
-        {view === "alerts" ? <Alerts /> : <Stretches />}
+    <>
+      <div className="sm:self-start [&>.seg]:w-full">
+        <Segmented
+          label="Insights view"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: "alerts", label: "Service alerts" },
+            { value: "stretches", label: "Delay stretches" },
+          ]}
+        />
       </div>
-    </div>
+      {view === "alerts" ? <Alerts /> : <Stretches />}
+    </>
   );
 }

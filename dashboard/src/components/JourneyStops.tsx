@@ -1,35 +1,31 @@
-import { useEffect, useRef } from "react";
 import type { JourneyStop } from "../utils/journeyStops";
-import type { Trip } from "../utils/trip";
 import { delayLabel, delayTone } from "../utils/format";
 import "./journeyStops.css";
 
 export default function JourneyStops({
   stops,
-  trip,
+  mine,
+  to,
   position,
   bus = false,
   stale = false,
 }: {
   stops: JourneyStop[];
-  trip?: Trip;
+  mine?: string;
+  to?: string;
   position?: JourneyStop;
   bus?: boolean;
   stale?: boolean;
 }) {
-  const list = useRef<HTMLOListElement>(null);
-  const from = trip?.from;
-  useEffect(() => {
-    if (!from) return;
-    const target =
-      list.current?.querySelector<HTMLElement>('[data-point="From"]') ??
-      list.current?.querySelector<HTMLElement>('[data-next="true"]')?.parentElement;
-    (target?.previousElementSibling ?? target)?.scrollIntoView({ block: "start" });
-  }, [from]);
   return (
-    <ol className="timeline journey-stops" ref={list} aria-label="Calling points">
+    <ol className="timeline journey-stops" aria-label="Calling points">
       {stops.map((stop) => {
-        const point = stop.code === trip?.from ? "From" : stop.code === trip?.to ? "To" : undefined;
+        const point =
+          mine && stop.code === mine
+            ? "Your stop"
+            : to && stop.code === to
+              ? "Getting off"
+              : undefined;
         const here = stop === position;
         const delay = stop.delay;
         return (

@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
-import { busJourneyPath, busStopPath, type BusStopDelay } from "../utils/busHistory";
+import { stopPath } from "../utils/paths";
+import { busJourneyPath, type BusStopDelay } from "../utils/busHistory";
 import { busDateTime } from "../utils/busRealtime";
 import { DelayPill } from "./ui";
 
@@ -60,7 +61,7 @@ export default function BusStopTable({
               )}
               <td role="cell" data-label="Stop">
                 {stop.stopId ? (
-                  <Link className="underline" to={busStopPath(feedVersionId, stop.stopId)}>
+                  <Link className="underline" to={stopPath("bus", stop.stopId)}>
                     {stop.stopName || stop.stopId}
                   </Link>
                 ) : (

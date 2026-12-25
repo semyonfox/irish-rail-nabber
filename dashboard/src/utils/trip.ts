@@ -23,6 +23,16 @@ export function tripTime(instant: string) {
   return clock.format(Date.parse(instant));
 }
 
+export function dublinDay(at: number) {
+  return dublinCalendar.format(at);
+}
+
+export function minutesUntil(time: string, now: number) {
+  const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+  const gap = minutes(time) - minutes(clock.format(now));
+  return gap < -720 ? gap + 1440 : gap > 720 ? gap - 1440 : gap;
+}
+
 export function validTime(value: unknown): value is string {
   return typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }

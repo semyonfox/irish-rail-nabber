@@ -201,8 +201,8 @@ REINDEX INDEX CONCURRENTLY bus_stop_live_pkey;
 The NTA publishes route statistics for its PSO bus contracts on a
 [public dashboard](https://www.nationaltransport.ie/public-transport-services/public-transport-contracts/operator-performance/pso-bus-performance-dashboard/pso-bus-performance-dashboard/).
 `import_bus_performance.py` copies them into `bus_published_performance`, and
-`/buses/published` shows them with search, contract and year filters and a
-per-route trend. The bus history and route pages link to it.
+`/data?view=nta` shows them with search, contract and year filters and a
+per-route trend. The bus route pages link to it.
 
 These are reporting-period aggregates, not observations. Each record covers one
 route in one contract for one of the NTA's 13 four-week periods. Low-frequency

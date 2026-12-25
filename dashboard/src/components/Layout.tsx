@@ -3,7 +3,6 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useAuth } from "../auth/useAuth";
 import { useTheme } from "../theme";
-import { transportLinks, transportModeForPath, transportModePath } from "./transportNavigation";
 import { BrandMark, Icon } from "./ui";
 import HelpDialog from "./HelpDialog";
 import { telemetry, telemetryRoute } from "../utils/telemetry";
@@ -22,11 +21,17 @@ function initials(name: string) {
   return (parts[0]?.[0] ?? "?").toUpperCase() + (parts[1]?.[0] ?? "").toUpperCase();
 }
 
+const places = [
+  { to: "/", label: "Live", icon: "map", paths: ["/", "/stop/", "/live/"] },
+  { to: "/trip", label: "Trip", icon: "bookmark", paths: ["/trip"] },
+  { to: "/data", label: "Data", icon: "activity", paths: ["/data", "/buses/", "/chat"] },
+] as const;
+
 const popoverSupported =
   typeof HTMLElement !== "undefined" && Object.hasOwn(HTMLElement.prototype, "popover");
 
 export default function Layout() {
-  const { pathname, search } = useLocation();
+  const { pathname } = useLocation();
   const online = useSyncExternalStore(
     subscribeConnection,
     () => navigator.onLine,
@@ -35,24 +40,10 @@ export default function Layout() {
   const { user, signedIn, loading, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const name = user ? user.display_name || user.email : "";
-  const pathMode = transportModeForPath(pathname, search);
-  const [lastTransportMode, setLastTransportMode] = useState(pathMode ?? "rail");
-  const transportMode = pathMode ?? lastTransportMode;
-  const isAdmin = user?.role === "admin";
-  const links = transportLinks[transportMode];
   const layoutRef = useRef<HTMLDivElement>(null);
-  const navRef = useRef<HTMLElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
 
-  useEffect(() => {
-    const nav = navRef.current;
-    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (nav && active) {
-      nav.scrollLeft =
-        active.offsetLeft - nav.offsetLeft - (nav.clientWidth - active.clientWidth) / 2;
-    }
-  }, [isAdmin, pathname, transportMode]);
   useEffect(() => {
     const layout = layoutRef.current;
     const viewport = window.visualViewport;
@@ -77,10 +68,6 @@ export default function Layout() {
     previousPath.current = pathname;
   }, [pathname]);
 
-  if (pathMode && pathMode !== lastTransportMode) {
-    setLastTransportMode(pathMode);
-  }
-
   const [fallbackOpen, setFallbackOpen] = useState(false);
   // the fallback menu has no light dismiss, so close it on any navigation
   const [menuPath, setMenuPath] = useState(pathname);
@@ -92,32 +79,22 @@ export default function Layout() {
     menuRef.current?.hidePopover?.();
     setFallbackOpen(false);
   };
-  const primaryLinks = (
-    <>
-      {links.map((link) => (
-        <NavLink
-          key={link.to}
-          to={link.to}
-          // detail pages keep their section highlighted, the mode roots match exactly
-          end={link.to === "/" || link.to === "/buses"}
-          className={({ isActive }) => `nav-link${isActive ? " is-active" : ""}`}
-        >
-          <Icon name={link.icon} />
-          <span>{link.label}</span>
-          {link.paid ? <span className="paid-label">Paid</span> : null}
-        </NavLink>
-      ))}
-      {isAdmin ? (
-        <NavLink
-          to="/insights"
-          className={({ isActive }) => `nav-link${isActive ? " is-active" : ""}`}
-        >
-          <Icon name="activity" />
-          <span>Insights</span>
-        </NavLink>
-      ) : null}
-    </>
-  );
+  const primaryLinks = places.map((place) => {
+    const active = place.paths.some((path) =>
+      path === "/" ? pathname === "/" : pathname.startsWith(path),
+    );
+    return (
+      <Link
+        key={place.to}
+        to={place.to}
+        aria-current={active ? "page" : undefined}
+        className={`nav-link${active ? " is-active" : ""}`}
+      >
+        <Icon name={place.icon} />
+        <span>{place.label}</span>
+      </Link>
+    );
+  });
   const utilityLinks = (
     <>
       <NavLink
@@ -191,12 +168,8 @@ export default function Layout() {
       >
         Skip to main content
       </a>
-      <header className="app-header" data-mode={transportMode}>
-        <Link
-          to={transportMode === "bus" ? "/buses" : "/"}
-          className="brand"
-          aria-label={`traein ${transportMode} home`}
-        >
+      <header className="app-header">
+        <Link to="/" className="brand" aria-label="traein home">
           <BrandMark />
           <span className="brand-copy">
             <span className="brand-word">traein</span>
@@ -204,26 +177,7 @@ export default function Layout() {
           </span>
         </Link>
 
-        <nav className="transport-modes" aria-label="Transport mode">
-          <Link
-            to={transportModePath(pathname, "rail", search)}
-            className={`transport-mode${transportMode === "rail" ? " is-active" : ""}`}
-            data-transport="rail"
-            aria-current={transportMode === "rail" ? "true" : undefined}
-          >
-            Rail
-          </Link>
-          <Link
-            to={transportModePath(pathname, "bus", search)}
-            className={`transport-mode${transportMode === "bus" ? " is-active" : ""}`}
-            data-transport="bus"
-            aria-current={transportMode === "bus" ? "true" : undefined}
-          >
-            Bus
-          </Link>
-        </nav>
-
-        <nav ref={navRef} className="nav desktop-nav" aria-label="Primary">
+        <nav className="nav desktop-nav" aria-label="Primary">
           {primaryLinks}
         </nav>
 
@@ -284,7 +238,7 @@ export default function Layout() {
       <main id="main-content" tabIndex={-1} className="min-h-0 min-w-0 flex-1">
         <Outlet />
       </main>
-      <nav className="mobile-nav" aria-label="Primary" data-mode={transportMode}>
+      <nav className="mobile-nav" aria-label="Primary">
         {primaryLinks}
       </nav>
       {helpOpen ? <HelpDialog onClose={() => setHelpOpen(false)} /> : null}

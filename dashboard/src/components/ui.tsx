@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useId,
-  useRef,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { delayLabel, delayTone, shortDelay } from "../utils/format";
 
 const icons = {
@@ -30,12 +23,6 @@ const icons = {
     <>
       <path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Z" />
       <circle cx="12" cy="10" r="2.5" />
-    </>
-  ),
-  clock: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 7v5l3 2" />
     </>
   ),
   moon: <path d="M20.2 15.2A8.5 8.5 0 0 1 8.8 3.8 8.5 8.5 0 1 0 20.2 15.2Z" />,
@@ -190,53 +177,6 @@ export function Card({
   );
 }
 
-export function Kpi({
-  label,
-  value,
-  detail,
-  tone,
-  index = 0,
-}: {
-  label: string;
-  value: ReactNode;
-  detail?: ReactNode;
-  tone?: Tone;
-  index?: number;
-}) {
-  return (
-    <div className="card kpi rise" style={{ "--i": index } as CSSProperties}>
-      <div className="kpi-label">
-        {tone ? <span className="tone-dot" data-tone={tone} /> : null}
-        {label}
-      </div>
-      <div className="kpi-value">{value}</div>
-      {detail ? <div className="kpi-detail">{detail}</div> : null}
-    </div>
-  );
-}
-
-export function MiniStat({
-  label,
-  value,
-  tone,
-  title,
-}: {
-  label: string;
-  value: ReactNode;
-  tone?: Tone;
-  title?: string;
-}) {
-  return (
-    <div className="mini" title={title}>
-      <div className="mini-label">
-        {tone ? <span className="tone-dot" data-tone={tone} /> : null}
-        {label}
-      </div>
-      <div className="mini-value">{value}</div>
-    </div>
-  );
-}
-
 export function DelayPill({
   minutes,
   precise = false,
@@ -324,72 +264,5 @@ export function Empty({ children, className = "" }: { children: ReactNode; class
     <div className={`empty ${className}`} role="status">
       {children}
     </div>
-  );
-}
-
-export function Sheet({
-  eyebrow,
-  title,
-  subtitle,
-  label,
-  onClose,
-  children,
-}: {
-  eyebrow: ReactNode;
-  title: ReactNode;
-  subtitle?: ReactNode;
-  label: string;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  const titleId = useId();
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  const panelRef = useRef<HTMLElement>(null);
-  const closeRef = useRef(onClose);
-  useEffect(() => {
-    closeRef.current = onClose;
-  }, [onClose]);
-
-  useLayoutEffect(() => {
-    const panel = panelRef.current;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    headingRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (
-        event.key === "Escape" &&
-        !event.defaultPrevented &&
-        !document.querySelector("dialog:modal") &&
-        panel?.contains(document.activeElement)
-      ) {
-        event.preventDefault();
-        closeRef.current();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      if (panel?.contains(document.activeElement)) {
-        if (opener?.isConnected) opener.focus();
-        else document.getElementById("main-content")?.focus();
-      }
-    };
-  }, []);
-
-  return (
-    <aside className="sheet" aria-labelledby={titleId} ref={panelRef}>
-      <div className="sheet-head">
-        <div className="min-w-0">
-          <p className="eyebrow">{eyebrow}</p>
-          <h2 className="sheet-title" id={titleId} tabIndex={-1} ref={headingRef}>
-            {title}
-          </h2>
-          {subtitle ? <div className="sheet-sub">{subtitle}</div> : null}
-        </div>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label={`Close ${label}`}>
-          <Icon name="x" />
-        </button>
-      </div>
-      <div className="sheet-body">{children}</div>
-    </aside>
   );
 }

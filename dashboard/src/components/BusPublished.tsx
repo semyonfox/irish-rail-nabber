@@ -9,9 +9,9 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import Picker from "../components/Picker";
-import RequestError from "../components/RequestError";
-import { Card, Empty, Kpi, PageHeader, SearchInput, Segmented } from "../components/ui";
+import Picker from "./Picker";
+import RequestError from "./RequestError";
+import { Card, Empty, SearchInput, Segmented } from "./ui";
 import { BUS_PUBLISHED_DATASET, BUS_PUBLISHED_PERFORMANCE } from "../graphql/queries";
 import {
   NTA_PUBLISHED_DASHBOARD_URL,
@@ -357,69 +357,38 @@ export default function BusPublished() {
   const dataset = data?.busPublishedDataset;
 
   return (
-    <div className="page">
-      <div className="page-inner">
-        <Link to="/buses/history" className="text-sm underline">
-          ← Collected bus history
-        </Link>
-        <PageHeader
-          eyebrow="NTA published records"
-          title={
-            <>
-              Published bus <em>performance</em>
-            </>
-          }
-          description="Route statistics for PSO bus contracts, as reported by the National Transport Authority. Separate from the predictions this site collects."
+    <>
+      {error && (
+        <RequestError
+          error={error}
+          onRetry={() => retry({ requestPolicy: "network-only" })}
+          title="Published records unavailable"
         />
-        {error && (
-          <RequestError
-            error={error}
-            onRetry={() => retry({ requestPolicy: "network-only" })}
-            title="Published records unavailable"
-          />
-        )}
-        {dataset ? (
-          <>
-            <div className="grid gap-4 sm:grid-cols-3">
-              <Kpi
-                label="Reporting years"
-                value={`${dataset.firstYear} to ${dataset.lastYear}`}
-                detail="Coverage varies by route and metric"
-                index={0}
-              />
-              <Kpi
-                label="Routes within contracts"
-                value={dataset.routeCount.toLocaleString()}
-                index={1}
-              />
-              <Kpi
-                label="Route-period records"
-                value={dataset.recordCount.toLocaleString()}
-                detail="Published aggregates, not live samples"
-                index={2}
-              />
-            </div>
-            <p className="text-sm text-muted">
-              <a
-                href={NTA_PUBLISHED_DASHBOARD_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="underline"
-              >
-                Original NTA dashboard
-              </a>
-              {dataset.sourceUpdatedAt
-                ? `. Source updated ${dataset.sourceUpdatedAt.slice(0, 10)}`
-                : ""}
-              , imported {dataset.importedAt.slice(0, 10)}. NTA punctuality counts departures from
-              one minute early to five minutes 59 seconds late.
-            </p>
-            <PublishedRecords key={dataset.importId} dataset={dataset} />
-          </>
-        ) : !fetching && !error ? (
-          <Empty>No published records have been imported yet.</Empty>
-        ) : null}
-      </div>
-    </div>
+      )}
+      {dataset ? (
+        <>
+          <p className="text-sm text-muted">
+            What the NTA publishes about its bus contracts, {dataset.firstYear} to{" "}
+            {dataset.lastYear}. It’s separate from the predictions Traein collects.{" "}
+            <a
+              href={NTA_PUBLISHED_DASHBOARD_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="underline"
+            >
+              Original NTA dashboard
+            </a>
+            {dataset.sourceUpdatedAt
+              ? `. Source updated ${dataset.sourceUpdatedAt.slice(0, 10)}`
+              : ""}
+            , imported {dataset.importedAt.slice(0, 10)}. NTA punctuality counts departures from one
+            minute early to five minutes 59 seconds late.
+          </p>
+          <PublishedRecords key={dataset.importId} dataset={dataset} />
+        </>
+      ) : !fetching && !error ? (
+        <Empty>No published records have been imported yet.</Empty>
+      ) : null}
+    </>
   );
 }
