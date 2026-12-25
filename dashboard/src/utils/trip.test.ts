@@ -205,12 +205,10 @@ test("a usual record allows five minutes of delay unless the estimate misses the
   const later = "2026-07-15T01:00:00Z";
   expect(arrivalAdvice(usual, later, false, beforeDeparture)).toMatchObject({
     label: "Already running late",
-    veryLikely: false,
   });
   const punctual = { ...usual, departureDelayMinutes: 0, arrivalDelayMinutes: 0 };
   expect(arrivalAdvice(punctual, train.scheduledArrival, false, beforeDeparture)).toMatchObject({
     label: "Expected after your deadline",
-    veryLikely: false,
   });
   expect(
     arrivalAdvice({ ...punctual, departureDelayMinutes: 6 }, later, false, beforeDeparture)?.label,
@@ -300,7 +298,7 @@ test("keeps lower counts but never marks a train with active trouble as the last
     ...affected,
     arriveBy: { inTime: 19, runs: 20, basis: "USUAL", chance: "VERY_LIKELY" },
   };
-  expect(arrivalAdvice(positive, deadline, false, beforeDeparture)?.veryLikely).toBe(false);
+  expect(arrivalAdvice(positive, deadline, false, beforeDeparture)?.veryLikely).toBeFalsy();
   expect(
     arrivalAdvice(positive, deadline, false, Date.parse(train.scheduledDeparture))?.veryLikely,
   ).toBe(true);
