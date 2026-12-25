@@ -1,0 +1,83 @@
+name: Images
+
+on:
+  push:
+    branches:
+      - main
+  # a pull request that changes how the images are made builds and publishes them
+  # under a pr tag, which nothing deploys
+  pull_request:
+    paths:
+      - Dockerfile
+      - '**/Dockerfile'
+      - '**/.dockerignore'
+      - .github/workflows/images.yml
+      - scripts/check-image-contents.sh
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: images-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  image:
+    name: ${{ matrix.name }} image
+    # a fork's token cannot publish
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          - name: Daemon
+            repository: irish-rail-nabber-daemon
+            context: .
+            files: app
+          - name: API
+            repository: irish-rail-nabber-api
+            context: api
+            files: usr/local/bin
+          - name: Dashboard
+            repository: irish-rail-nabber-dashboard
+            context: dashboard
+            files: usr/share/nginx/html etc/nginx
+    env:
+      COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      IMAGE: ghcr.io/semyonfox/${{ matrix.repository }}:${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: docker/setup-buildx-action@v4
+        with:
+          # the runner is thrown away, and the deploy waits for this job to end
+          cleanup: false
+      - name: Build
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          load: true
+          tags: ${{ env.IMAGE }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            app=${{ matrix.repository }}
+            environment=prod
+            git-commit=${{ env.COMMIT }}
+          cache-from: type=gha,scope=${{ matrix.repository }}
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=max,scope={0}', matrix.repository) || '' }}
+      - name: Check for private files
+        run: |
+          container=$(docker create "$IMAGE")
+          mkdir "$RUNNER_TEMP/image"
+          docker export "$container" | tar -x -C "$RUNNER_TEMP/image" ${{ matrix.files }}
+          scripts/check-image-contents.sh "$RUNNER_TEMP/image"
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push -q "$IMAGE"
