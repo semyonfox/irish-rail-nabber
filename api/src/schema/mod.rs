@@ -3,6 +3,7 @@ pub(crate) mod bounds;
 pub mod bus;
 pub mod bus_history;
 pub mod bus_live;
+pub mod bus_places;
 pub mod bus_published;
 pub(crate) mod bus_stop_search;
 mod bus_trip;
@@ -23,6 +24,7 @@ use analytics::AnalyticsQuery;
 use bus::BusQuery;
 use bus_history::BusHistoryQuery;
 use bus_live::BusLiveQuery;
+use bus_places::BusPlacesQuery;
 use bus_published::BusPublishedQuery;
 pub(crate) use bus_trip::position::PositionCache;
 use bus_trip::BusTripQuery;
@@ -50,6 +52,7 @@ pub struct Query(
     BusQuery,
     BusHistoryQuery,
     BusLiveQuery,
+    BusPlacesQuery,
     BusPublishedQuery,
     BusTripQuery,
     InsightsQuery,

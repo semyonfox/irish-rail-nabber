@@ -9,6 +9,7 @@ export default function LiveNetworkSummary({
   caption,
   detail,
   stats,
+  find,
   children,
 }: {
   status: string;
@@ -18,6 +19,7 @@ export default function LiveNetworkSummary({
   caption: string;
   detail: string;
   stats: { label: string; value: number | string; tone?: "warn" | "bad"; title?: string }[];
+  find?: ReactNode;
   children?: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -40,6 +42,7 @@ export default function LiveNetworkSummary({
         <span className="text-[46px] font-semibold leading-none tracking-[-0.035em]">{count}</span>
         <span className="text-[15px] leading-tight text-ink-2">{caption}</span>
       </div>
+      {find}
       <button
         type="button"
         className="live-summary-toggle"

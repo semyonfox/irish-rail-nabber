@@ -15,6 +15,7 @@ interface Props {
   live?: boolean;
   known?: boolean;
   stationsKnown?: boolean;
+  find?: ReactNode;
   children?: ReactNode;
 }
 
@@ -27,6 +28,7 @@ export default function NetworkStats({
   live = true,
   known = true,
   stationsKnown = true,
+  find,
   children,
 }: Props) {
   const mapped = trains.filter((train) => train.latitude != null && train.longitude != null);
@@ -36,6 +38,7 @@ export default function NetworkStats({
 
   return (
     <LiveNetworkSummary
+      find={find}
       status={status}
       statusTone={statusTone}
       live={live}

@@ -2,6 +2,7 @@ import { startTransition, useEffect, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { useClient } from "urql";
 import BusAttribution from "../components/BusAttribution";
+import Picker from "../components/Picker";
 import RequestError from "../components/RequestError";
 import TripAlerts from "../components/TripAlerts";
 import TripBoard from "../components/TripBoard";
@@ -202,27 +203,28 @@ export default function MyTrip({
           }
           actions={
             saved.length > 0 ? (
-              <select
-                className="control min-h-11"
-                aria-label="Saved trips"
-                value=""
-                onChange={(event) => {
-                  const item = saved[Number(event.target.value)];
+              <Picker
+                label="Saved trips"
+                value={String(current ? saved.indexOf(current) : "")}
+                placeholder="Search saved trips"
+                emptyText="No saved trip matches."
+                options={saved.map((item, index) => ({
+                  value: String(index),
+                  label:
+                    item.mode === "bus"
+                      ? `${item.fromName} to ${item.toName}`
+                      : `${name(item.from)} to ${name(item.to)}`,
+                  meta: item.mode === "bus" ? "Bus" : "Train",
+                }))}
+                onChange={({ value }) => {
+                  const item = saved[Number(value)];
                   if (item.mode !== "bus") setSwapThisVisit(undefined);
                   setParams(savedParams(item, saved));
                 }}
               >
-                <option value="" disabled>
-                  Saved trips ({saved.length})
-                </option>
-                {saved.map((item, index) => (
-                  <option key={index} value={index}>
-                    {item.mode === "bus"
-                      ? `Bus · ${item.fromName} to ${item.toName}`
-                      : `${name(item.from)} to ${name(item.to)}`}
-                  </option>
-                ))}
-              </select>
+                Saved trips ({saved.length})
+                <Icon name="sortDown" />
+              </Picker>
             ) : (
               saveButton
             )
@@ -232,24 +234,30 @@ export default function MyTrip({
           className="card trip-route"
           aria-label={bus ? "Choose bus stops" : "Choose stations"}
         >
-          {(["from", "to"] as const).map((field) => (
-            <button
-              type="button"
-              key={field}
-              className="trip-stop"
-              aria-haspopup="dialog"
-              onClick={() => setField(field)}
-            >
-              <span className="text-xs font-medium text-muted">
-                {field === "from" ? "From" : "To"}
-              </span>
-              <span className="flex items-center justify-between gap-2 font-semibold">
-                {bus
-                  ? stopLabel(field)
-                  : board?.[field].name || name(trip[field]) || "Choose station"}
-                <Icon name="search" className="size-4 shrink-0 text-muted" />
-              </span>
-            </button>
+          {(["from", "to"] as const).map((item) => (
+            <TripPicker
+              key={`${bus}-${item}`}
+              bus={bus}
+              field={item}
+              trip={trip}
+              shown={
+                bus ? stopLabel(item) : board?.[item].name || name(trip[item]) || "Choose station"
+              }
+              saved={saved}
+              stations={stations?.stations}
+              error={stationError}
+              retry={() => retryStations({ requestPolicy: "network-only" })}
+              open={field === item}
+              onOpenChange={(open) => setField(open ? item : null)}
+              choose={({ code, name, meta }) => {
+                if (bus) setStopNames(new Map(stopNames).set(code, `${name} · ${meta}`));
+                const route = { ...trip, [item]: code };
+                startTransition(() => {
+                  setParams(savedParams(bus ? { ...route, mode: "bus" } : route, saved));
+                  setField(!route.from ? "from" : !route.to ? "to" : null);
+                });
+              }}
+            />
           ))}
           {!bus && (
             <button
@@ -306,15 +314,6 @@ export default function MyTrip({
           </div>
         )}
         {saveError && <p role="status">{saveError}</p>}
-        {current && board && (
-          <TripAlerts
-            key={`${trip.from}-${trip.to}`}
-            route={alertRoute}
-            departure={
-              tripBoard("buses" in board ? board.buses : board.trains, now).next?.scheduledDeparture
-            }
-          />
-        )}
         {trip.from && trip.from === trip.to && (
           <p role="status">Choose two different {bus ? "stops" : "stations"}.</p>
         )}
@@ -336,24 +335,13 @@ export default function MyTrip({
           ) : (
             <Empty>Checking departures…</Empty>
           ))}
-        {field && (
-          <TripPicker
-            key={field}
-            bus={bus}
-            field={field}
-            trip={trip}
-            stations={stations?.stations}
-            error={stationError}
-            retry={() => retryStations({ requestPolicy: "network-only" })}
-            close={() => setField(null)}
-            choose={({ code, name, meta }) => {
-              if (bus) setStopNames(new Map(stopNames).set(code, `${name} · ${meta}`));
-              const route = { ...trip, [field]: code };
-              startTransition(() => {
-                setParams(savedParams(bus ? { ...route, mode: "bus" } : route, saved));
-                setField(!route.from ? "from" : !route.to ? "to" : null);
-              });
-            }}
+        {current && board && (
+          <TripAlerts
+            key={`${trip.from}-${trip.to}`}
+            route={alertRoute}
+            departure={
+              tripBoard("buses" in board ? board.buses : board.trains, now).next?.scheduledDeparture
+            }
           />
         )}
         {bus ? (

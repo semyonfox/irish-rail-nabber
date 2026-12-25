@@ -1,0 +1,155 @@
+.picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  max-width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+.picker-trigger svg {
+  flex: none;
+  width: 16px;
+  color: var(--color-muted);
+}
+.picker-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-backdrop {
+  display: none;
+}
+.picker-panel {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--color-card);
+  box-shadow: var(--shadow-float);
+  color: var(--color-ink);
+}
+.picker-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--color-line);
+}
+.picker-search > svg {
+  flex: none;
+  width: 17px;
+  color: var(--color-muted);
+}
+.picker-search input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+}
+.picker-search input::placeholder {
+  color: var(--placeholder);
+}
+.picker-close {
+  display: none;
+}
+.picker-list {
+  max-height: 314px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+}
+.picker-list[hidden] {
+  display: none;
+}
+.picker-group {
+  padding: 8px 10px 4px;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.picker-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 43px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  font-size: 14.5px;
+  cursor: pointer;
+}
+.picker-option[data-active="true"] {
+  background: var(--color-wash);
+}
+.picker-option[aria-selected="true"] {
+  color: var(--color-brand);
+  font-weight: 600;
+}
+.picker-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.picker-label small {
+  display: block;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.picker-meta {
+  flex: none;
+  color: var(--color-muted);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.picker-option > svg {
+  flex: none;
+  width: 17px;
+}
+.picker-empty {
+  margin: 0;
+  padding: 22px 16px;
+  color: var(--color-muted);
+  font-size: 14px;
+  text-align: center;
+}
+@media (max-width: 639px) {
+  .picker-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 59;
+    display: block;
+    background: rgb(0 0 0 / 0.4);
+  }
+  .picker-panel {
+    right: 8px;
+    left: 8px;
+  }
+  .picker-search input {
+    height: 54px;
+    font-size: 16px;
+  }
+  .picker-close {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin-right: -10px;
+  }
+  .picker-option {
+    min-height: 50px;
+    font-size: 16px;
+  }
+  .picker-list {
+    max-height: 362px;
+  }
+}

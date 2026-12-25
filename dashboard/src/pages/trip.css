@@ -7,10 +7,6 @@
 .trip header > div {
   max-width: 100%;
 }
-.trip select {
-  width: 166px;
-  max-width: 100%;
-}
 .trip .btn,
 .trip .control {
   min-height: 44px;
@@ -46,17 +42,6 @@
   background: var(--color-wash);
   cursor: default;
 }
-.trip-picker[open] {
-  display: flex;
-  flex-direction: column;
-  height: min(560px, calc(var(--visual-viewport-height, 100dvh) - 32px));
-}
-.trip-picker .search {
-  flex: none;
-}
-.trip-picker .control {
-  font-size: 16px;
-}
 .trip-service {
   display: grid;
   gap: 5px;
@@ -87,9 +72,6 @@
   font-size: clamp(32px, 8vw, 42px);
 }
 @media (max-width: 639px) {
-  .trip-picker[open] {
-    margin-top: max(16px, env(safe-area-inset-top));
-  }
   .trip header {
     gap: 8px;
   }

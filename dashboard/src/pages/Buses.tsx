@@ -3,7 +3,9 @@ import { Link } from "react-router-dom";
 import LiveMapShell from "../components/LiveMapShell";
 import LiveNetworkSummary from "../components/LiveNetworkSummary";
 import BusAttribution from "../components/BusAttribution";
+import BusPicker from "../components/BusPicker";
 import BusVehicleMap from "../components/BusVehicleMap";
+import Picker from "../components/Picker";
 import RequestError from "../components/RequestError";
 import { Card, DelayPill, Empty, Icon, PageHeader, SearchInput, Segmented } from "../components/ui";
 import {
@@ -20,7 +22,7 @@ import {
 } from "../utils/busRealtime";
 import { busRoutePath } from "../utils/busHistory";
 import type { BusRouteShape } from "../utils/busShapes";
-import { busVehicleKey, busVehicleRoute, type BusVehicle } from "../utils/busVehicles";
+import { busVehicleKey, type BusVehicle } from "../utils/busVehicles";
 import { stopMeta, stopName, useBusStops, type BusStop } from "../utils/useBusStops";
 import { usePollingQuery } from "../utils/usePollingQuery";
 
@@ -130,7 +132,6 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
     return () => clearInterval(timer);
   }, []);
   const [routeSearch, setRouteSearch] = useState("");
-  const [vehicleSearch, setVehicleSearch] = useState("");
   const [selectedVehicleKey, setSelectedVehicleKey] = useState<string | null>(null);
   // the page component is shared by every bus view, so drop the selection when
   // the view changes rather than reopening it on return
@@ -232,16 +233,18 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
 
   if (view === "live") {
     const liveVehicles = feedState.isLive ? vehicles : [];
-    const needle = vehicleSearch.trim().toLowerCase();
-    const matchingVehicles = liveVehicles.filter((vehicle) =>
-      [
-        busVehicleRoute(vehicle),
-        vehicle.headsign,
-        vehicle.routeLongName,
-        // the details sheet falls back to the id, so search must too
-        vehicle.vehicleLabel || vehicle.vehicleId,
-      ].some((value) => value?.toLowerCase().includes(needle)),
-    );
+    const bunchOptions = bunches.flatMap((bunch) => {
+      const lead = liveVehicles.find(
+        (vehicle) => vehicle.tripId != null && bunch.tripIds.includes(vehicle.tripId),
+      );
+      return lead
+        ? {
+            value: busVehicleKey(lead),
+            label: `${routeLabel(bunch.routeShortName, bunch.routeId)} · ${bunch.headsign || "Destination not reported"}`,
+            meta: `${bunch.tripIds.length} within ${bunch.spreadMetres} m`,
+          }
+        : [];
+    });
     return (
       <LiveMapShell
         title="Live bus services"
@@ -266,6 +269,15 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
             live={feedState.isLive && !liveError}
             count={feedState.isLive ? vehicles.length : "--"}
             caption={vehicles.length === 1 ? "bus running" : "buses running"}
+            find={
+              liveVehicles.length > 0 && (
+                <BusPicker
+                  vehicles={liveVehicles}
+                  value={selectedVehicleKey}
+                  onChange={setSelectedVehicleKey}
+                />
+              )
+            }
             detail={`${feedState.isLive ? vehicles.length : 0} on the map`}
             stats={[
               {
@@ -285,84 +297,16 @@ export default function Buses({ view = "live" }: { view?: "live" | "stops" | "ne
               { label: "Notices", value: notices.length, title: "NTA bus notices in effect now" },
             ]}
           >
-            {liveVehicles.length > 0 && (
-              <details className="map-selector">
-                <summary>Find a live bus</summary>
-                <SearchInput
-                  value={vehicleSearch}
-                  onChange={setVehicleSearch}
-                  label="Find a live bus"
-                  placeholder="Route, destination or fleet"
-                />
-                {/* only announce counts the rider asked for, not every poll */}
-                <p className="text-xs text-muted" role={needle ? "status" : undefined}>
-                  {matchingVehicles.length > 20
-                    ? `Showing 20 of ${matchingVehicles.length} buses. Search to narrow the list.`
-                    : `${matchingVehicles.length} ${matchingVehicles.length === 1 ? "bus" : "buses"} found`}
-                </p>
-                {matchingVehicles.length > 0 ? (
-                  <div className="map-selector-list">
-                    {matchingVehicles.slice(0, 20).map((vehicle) => {
-                      const key = busVehicleKey(vehicle);
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          className="map-option"
-                          aria-pressed={selectedVehicleKey === key}
-                          onClick={() => setSelectedVehicleKey(key)}
-                        >
-                          <strong>
-                            {busVehicleRoute(vehicle)} ·{" "}
-                            {vehicle.headsign ||
-                              vehicle.routeLongName ||
-                              "Destination not reported"}
-                          </strong>
-                          {vehicle.vehicleLabel || vehicle.vehicleId ? (
-                            <span>{vehicle.vehicleLabel || vehicle.vehicleId}</span>
-                          ) : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-              </details>
-            )}
-            {feedState.isLive && bunches.length > 0 && (
-              <details className="map-selector">
-                <summary>Bunched now</summary>
-                <p className="text-xs text-muted">
-                  Buses on the same route within a few hundred metres, although timetabled at least
-                  six minutes apart.
-                </p>
-                <div className="map-selector-list">
-                  {bunches.map((bunch) => {
-                    const lead = liveVehicles.find(
-                      (vehicle) => vehicle.tripId != null && bunch.tripIds.includes(vehicle.tripId),
-                    );
-                    const key = lead ? busVehicleKey(lead) : null;
-                    return (
-                      <button
-                        key={bunch.tripIds.join(",")}
-                        type="button"
-                        className="map-option"
-                        disabled={key == null}
-                        aria-pressed={key != null && selectedVehicleKey === key}
-                        onClick={() => key && setSelectedVehicleKey(key)}
-                      >
-                        <strong>
-                          {routeLabel(bunch.routeShortName, bunch.routeId)} ·{" "}
-                          {bunch.headsign || "Destination not reported"}
-                        </strong>
-                        <span>
-                          {bunch.tripIds.length} buses within {bunch.spreadMetres} m, timetabled{" "}
-                          {bunch.scheduledGapMinutes} min apart
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </details>
+            {feedState.isLive && bunchOptions.length > 0 && (
+              <Picker
+                label="Bunched buses"
+                className="control picker-trigger mt-2 w-full"
+                value={selectedVehicleKey ?? ""}
+                options={bunchOptions}
+                placeholder="Bunched buses"
+                emptyText="No bunched buses match."
+                onChange={({ value }) => setSelectedVehicleKey(value)}
+              />
             )}
             {notices.length > 0 && (
               <details className="map-selector">

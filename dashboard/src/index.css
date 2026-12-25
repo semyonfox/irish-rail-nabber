@@ -456,9 +456,13 @@
     }
   }
   .btn-quiet[aria-pressed="true"] {
-    border-color: var(--warn-border);
-    background: var(--color-warn-soft);
-    color: var(--color-warn);
+    border-color: currentColor;
+    background: var(--color-brand-soft);
+    color: var(--color-brand);
+  }
+  .bus-page .btn-quiet[aria-pressed="true"] {
+    background: var(--color-bus-soft);
+    color: var(--color-bus-deep);
   }
   .btn-danger {
     border-color: var(--danger-border);

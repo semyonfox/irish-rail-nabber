@@ -69,7 +69,7 @@
   "dashboard/src/graphql/client.ts": 2,
   "dashboard/src/index.css": 9,
   "dashboard/src/pages/BusPublished.tsx": 6,
-  "dashboard/src/pages/Buses.tsx": 8,
+  "dashboard/src/pages/Buses.tsx": 6,
   "dashboard/src/pages/History.tsx": 1,
   "dashboard/src/pages/Trip.tsx": 1,
   "dashboard/src/theme.ts": 2,
