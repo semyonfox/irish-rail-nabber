@@ -34,6 +34,7 @@ export const RAIL_TRIP = gql`
           inTime
           runs
           basis
+          chance
         }
         trouble {
           fromName
@@ -66,7 +67,12 @@ export interface TripTrain {
   expectedArrival: string | null;
   arrivalDelayMinutes: number | null;
   arrivalRange: { earliest: string; latest: string; runs: number } | null;
-  arriveBy: { inTime: number; runs: number; basis: "USUAL" | "LIVE" } | null;
+  arriveBy: {
+    inTime: number;
+    runs: number;
+    basis: "USUAL" | "LIVE";
+    chance: "VERY_LIKELY" | "PROBABLE" | "EITHER_WAY" | "UNLIKELY";
+  } | null;
   trouble: {
     fromName: string;
     toName: string;
