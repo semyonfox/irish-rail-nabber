@@ -15,6 +15,7 @@
   "api/src/live_rail.rs": 8,
   "api/src/rate_limit.rs": 4,
   "api/src/schema/analytics.rs": 2,
+  "api/src/schema/arrival_range.rs": 2,
   "api/src/schema/bounds.rs": 4,
   "api/src/schema/bus.rs": 1,
   "api/src/schema/bus_history.rs": 25,

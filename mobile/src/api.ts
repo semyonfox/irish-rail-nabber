@@ -76,6 +76,7 @@ const arriveByResult = z
     inTime: z.int().nonnegative(),
     runs: z.int().positive(),
     basis: z.enum(["USUAL", "LIVE"]),
+    chance: z.enum(["VERY_LIKELY", "PROBABLE", "EITHER_WAY", "UNLIKELY"]),
   })
   .refine(({ inTime, runs }) => inTime <= runs);
 

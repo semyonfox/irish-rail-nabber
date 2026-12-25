@@ -73,6 +73,7 @@ const railTrip = (trouble: string) => `
           inTime
           runs
           basis
+          chance
         }
         usual {
           runs

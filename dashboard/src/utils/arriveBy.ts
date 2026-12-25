@@ -3,6 +3,13 @@ import { dayLabel, tripTime } from "./trip";
 
 export const days = { WEEKDAY: "weekdays", SATURDAY: "Saturdays", SUNDAY: "Sundays" };
 
+const chances = {
+  VERY_LIKELY: { label: "Very likely in time", tone: "ok" },
+  PROBABLE: { label: "Probably in time", tone: "ok" },
+  EITHER_WAY: { label: "Could go either way", tone: "warn" },
+  UNLIKELY: { label: "Probably late", tone: "bad" },
+} as const;
+
 export function arrivalAdvice(
   train: TripTrain,
   deadline: string | undefined,
@@ -31,7 +38,7 @@ export function arrivalAdvice(
       ? "Already running late"
       : null;
 
-  if (warning && (!arriveBy?.runs || arriveBy.inTime / arriveBy.runs >= 0.75)) {
+  if (warning && (!arriveBy?.runs || chances[arriveBy.chance].tone === "ok")) {
     const message = `${warning} We can't say if you'll make it.`;
     return {
       label: priority ?? message,
@@ -46,8 +53,7 @@ export function arrivalAdvice(
       : { label: "Not enough data to judge.", tone: "neutral" };
   }
 
-  const { inTime, runs, basis } = arriveBy;
-  const share = inTime / runs;
+  const { inTime, runs, basis, chance } = arriveBy;
   const count =
     basis === "LIVE"
       ? `In time on ${inTime} of ${runs} similar runs`
@@ -64,20 +70,11 @@ export function arrivalAdvice(
     };
   }
 
-  const label =
-    share >= 0.95
-      ? "Very likely in time"
-      : share >= 0.75
-        ? "Probably in time"
-        : share >= 0.4
-          ? "Could go either way"
-          : "Probably late";
   return {
-    label,
+    ...chances[chance],
     count,
     warning,
-    tone: share >= 0.75 ? "ok" : share >= 0.4 ? "warn" : "bad",
-    veryLikely: share >= 0.95,
+    veryLikely: chance === "VERY_LIKELY",
     historicalOnly: false,
   };
 }
