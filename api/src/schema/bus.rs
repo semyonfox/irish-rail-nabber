@@ -2,13 +2,14 @@ use async_graphql::{Context, Error, Object, Result};
 use sqlx::PgPool;
 use std::sync::Arc;
 
+use super::bus_stop_search::{active_stops, search_stops};
 use super::types::{
     BusDeparture, BusRealtimeStatus, BusRouteDelay, BusRouteShape, BusShapePoint, BusStop,
     BusVehicle,
 };
 use crate::models::{
     AuthUser, BusDepartureRow, BusRealtimeStatusRow, BusRouteDelayRow, BusShapePointRow,
-    BusStopRow, BusVehicleRow,
+    BusVehicleRow,
 };
 use crate::state::QueryCache;
 
@@ -39,7 +40,7 @@ pub(super) fn validate_identifier(value: String, name: &str) -> Result<String> {
     Ok(value.to_owned())
 }
 
-pub(super) fn search_pattern(search: Option<String>) -> Result<Option<String>> {
+fn search_text(search: Option<String>) -> Result<Option<String>> {
     let Some(search) = search else {
         return Ok(None);
     };
@@ -52,7 +53,13 @@ pub(super) fn search_pattern(search: Option<String>) -> Result<Option<String>> {
             "search must be at most {MAX_SEARCH_LENGTH} characters"
         )));
     }
+    Ok(Some(search.to_owned()))
+}
 
+pub(super) fn search_pattern(search: Option<String>) -> Result<Option<String>> {
+    let Some(search) = search_text(search)? else {
+        return Ok(None);
+    };
     let escaped = search
         .replace('\\', "\\\\")
         .replace('%', "\\%")
@@ -176,44 +183,12 @@ impl BusQuery {
     ) -> Result<Vec<BusStop>> {
         let pool = ctx.data::<PgPool>()?;
         let cache = ctx.data::<QueryCache>()?;
-        let pattern = search_pattern(search)?;
+        let search = search_text(search)?.unwrap_or_default();
         let limit = limit.clamp(BUS_STOPS_LIMIT.0, BUS_STOPS_LIMIT.1);
-        let cache_key = format!("{}:{limit}", pattern.as_deref().unwrap_or("*"));
-        let pool = pool.clone();
-
-        let result = cache
-            .bus_stops
-            .try_get_with(cache_key, async move {
-                let rows = sqlx::query_as::<_, BusStopRow>(
-                    "SELECT
-                stop.stop_id,
-                NULLIF(BTRIM(stop.stop_code), '') AS stop_code,
-                NULLIF(BTRIM(stop.stop_name), '') AS stop_name,
-                stop.stop_lat AS latitude,
-                stop.stop_lon AS longitude
-             FROM bus_stops stop
-             JOIN transit_feed_versions feed ON feed.id = stop.feed_version_id
-             WHERE feed.is_active
-               AND (
-                    $1::text IS NULL
-                    OR stop.stop_name ILIKE $1 ESCAPE E'\\\\'
-                    OR stop.stop_code ILIKE $1 ESCAPE E'\\\\'
-                    OR stop.stop_id ILIKE $1 ESCAPE E'\\\\'
-               )
-             ORDER BY stop.stop_name NULLS LAST, stop.stop_code NULLS LAST, stop.stop_id
-             LIMIT $2",
-                )
-                .bind(pattern)
-                .bind(i64::from(limit))
-                .fetch_all(&pool)
-                .await?;
-
-                Ok::<_, sqlx::Error>(Arc::new(rows.into_iter().map(BusStop::from).collect()))
-            })
+        let stops = active_stops(pool, cache)
             .await
             .map_err(|error| Error::new(error.to_string()))?;
-
-        Ok((*result).clone())
+        Ok(search_stops(&stops, &search, limit as usize))
     }
 
     #[graphql(complexity = 100)]
