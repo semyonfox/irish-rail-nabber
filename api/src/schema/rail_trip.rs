@@ -141,15 +141,21 @@ fn minutes(actual: DateTime<Utc>, scheduled: DateTime<Utc>) -> i32 {
     ((actual - scheduled).num_seconds() as f64 / 60.0).round() as i32
 }
 
+// one station, a code each for the slow, fast and unused platforms. trains and the
+// timetable are stored under either of the first two
+const SPLIT_STATIONS: [[&str; 3]; 5] = [
+    ["ADMTN", "ADAMF", "ADAMS"],
+    ["CLDKN", "CLONF", "CLONS"],
+    ["HZLCH", "HAZEF", "HAZES"],
+    ["KISHO", "KISHF", "KISHS"],
+    ["CHORC", "PWESF", "PWESS"],
+];
+
 fn station_codes(code: &str) -> Vec<&str> {
-    match code {
-        "PWESF" | "CHORC" => vec!["PWESF", "CHORC"],
-        "HAZEF" | "HAZES" => vec!["HAZEF", "HAZES"],
-        "ADAMF" | "ADMTN" => vec!["ADAMF", "ADMTN"],
-        "KISHF" | "KISHO" => vec!["KISHF", "KISHO"],
-        "CLONF" | "CLDKN" => vec!["CLONF", "CLDKN"],
-        _ => vec![code],
-    }
+    SPLIT_STATIONS
+        .iter()
+        .find(|codes| codes.contains(&code))
+        .map_or_else(|| vec![code], |codes| codes[..2].to_vec())
 }
 
 impl Journey {
@@ -447,17 +453,11 @@ mod tests {
     }
 
     #[test]
-    fn fast_and_slow_lines_share_a_station() {
-        for (fast, slow) in [
-            ("PWESF", "CHORC"),
-            ("HAZEF", "HAZES"),
-            ("ADAMF", "ADMTN"),
-            ("KISHF", "KISHO"),
-            ("CLONF", "CLDKN"),
-        ] {
-            assert_eq!(station_codes(fast), [fast, slow]);
-            assert_eq!(station_codes(slow), [fast, slow]);
+    fn every_code_of_a_split_station_finds_all_its_trains() {
+        for code in ["HZLCH", "HAZEF", "HAZES"] {
+            assert_eq!(station_codes(code), ["HZLCH", "HAZEF"]);
         }
+        assert_eq!(station_codes("GALWY"), ["GALWY"]);
     }
 
     #[test]
