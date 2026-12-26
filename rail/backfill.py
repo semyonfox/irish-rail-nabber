@@ -46,6 +46,10 @@ class Conflict(ValueError):
     """One journey is unusable. The rest of the run can continue."""
 
 
+class CutShort(Conflict):
+    """Cancelled before its destination, so a good answer with no final arrival."""
+
+
 class Unsettled(RuntimeError):
     """The live collector is struggling, so leave it alone for a while."""
 
@@ -86,7 +90,10 @@ def parse_response(xml, code, day):
         for value in row[8:14]:
             timestamp(value)
         rows[row[4]] = row
-    active = [rows[i][5] for i in sorted(rows) if rows[i][5] != "C"]
+    kinds = [rows[i][5] for i in sorted(rows)]
+    active = [kind for kind in kinds if kind != "C"]
+    if kinds and kinds[-1] == "C" and "D" not in active:
+        raise CutShort(f"cancelled journey {day} {code}")
     if rows and (not active or active[0] != "O" or active[-1] != "D" or active.count("D") != 1):
         raise Conflict(f"incomplete journey {day} {code}")
     return rows
@@ -223,7 +230,7 @@ async def run(conn, client, plan, batch, disk, limit, apply, state, all_gaps=Fal
                 print(f"skipped: {error}", flush=True)
                 rows, extra = {}, []
                 totals["conflicts"] += 1
-                conflicts += 1
+                conflicts = 0 if isinstance(error, CutShort) else conflicts + 1
                 if conflicts == CONFLICTS:
                     raise RuntimeError("too many unusable journeys in a row") from error
             fetched_at = datetime.now(UTC)
