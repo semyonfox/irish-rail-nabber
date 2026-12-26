@@ -12,17 +12,16 @@ export function delayTone(minutes: number | null | undefined): DelayTone {
 
 export function delayLabel(minutes: number | null | undefined): string {
   if (minutes == null || !Number.isFinite(minutes)) return "Delay unknown";
-  if (minutes < 0) return `${Math.abs(minutes)} min early`;
-  if (minutes === 0) return "On time";
-  return `${minutes} min late`;
+  const rounded = Number(minutes.toFixed(0));
+  if (rounded === 0) return "On time";
+  return `${Math.abs(rounded)} min ${rounded < 0 ? "early" : "late"}`;
 }
 
 export function shortDelay(minutes: number | null | undefined, precise = false): string {
   if (minutes == null || !Number.isFinite(minutes)) return "Unknown";
-  if (minutes < 0)
-    return `${precise ? Math.abs(minutes).toFixed(1) : Math.round(Math.abs(minutes))} min early`;
-  if (minutes === 0) return "On time";
-  return `+${precise ? minutes.toFixed(1) : Math.round(minutes)} min`;
+  const rounded = minutes.toFixed(precise ? 1 : 0);
+  if (Number(rounded) === 0) return "On time";
+  return minutes < 0 ? `${rounded.slice(1)} min early` : `+${rounded} min`;
 }
 
 export function formatTime(time: string | null | undefined): string {
