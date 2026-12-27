@@ -56,8 +56,17 @@ function typoRank(query: string, label: string) {
   const words = label.split(" ");
   let total = 0;
   for (const typed of query.split(" ")) {
-    const distance = Math.min(...words.map((word) => prefixDistance(typed, word)));
-    if (distance > allowedTypos(typed)) return undefined;
+    const limit = allowedTypos(typed);
+    if (words.some((word) => word.startsWith(typed))) continue;
+    if (limit === 0) return undefined;
+    let distance = limit + 1;
+    for (const word of words) {
+      if (word.length + limit < typed.length) continue;
+      // longer prefixes already need more insertions than the typo limit
+      distance = Math.min(distance, prefixDistance(typed, word.slice(0, typed.length + limit)));
+      if (distance === 1) break;
+    }
+    if (distance > limit) return undefined;
     total += distance;
   }
   return total;

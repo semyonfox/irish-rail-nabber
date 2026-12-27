@@ -51,7 +51,12 @@ export function tripKey(trip: Trip) {
 export async function loadSavedTrips(): Promise<Trip[]> {
   try {
     const value = await AsyncStorage.getItem(key);
-    return value ? schema.parse(JSON.parse(value)) : [];
+    const saved: unknown = value ? JSON.parse(value) : [];
+    if (!Array.isArray(saved)) return [];
+    return saved.flatMap((entry: unknown) => {
+      const trip = schema.element.safeParse(entry);
+      return trip.success ? [trip.data] : [];
+    });
   } catch {
     return [];
   }

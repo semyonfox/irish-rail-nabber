@@ -11,6 +11,7 @@ import zlib
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date
+from functools import lru_cache
 from typing import BinaryIO
 
 from bus.common import BUS_ROUTE_TYPES, DatabaseRow, FeedFormatError
@@ -20,14 +21,6 @@ from rail.timetable import service_days
 logger = logging.getLogger(__name__)
 
 DEFAULT_AGENCY_ID = "__default_agency__"
-
-
-def _clean_csv_row(row: Mapping[str | None, str | None]) -> dict[str, str]:
-    return {
-        str(key).strip().lower(): (value or "").strip()
-        for key, value in row.items()
-        if key is not None
-    }
 
 
 def _find_zip_member(archive: zipfile.ZipFile, filename: str) -> str:
@@ -49,11 +42,17 @@ def _gtfs_rows(
     member = _find_zip_member(archive, filename)
     with archive.open(member) as raw_file:
         with io.TextIOWrapper(raw_file, encoding="utf-8-sig", newline="") as text_file:
-            reader = csv.DictReader(text_file)
-            if reader.fieldnames is None:
+            reader = csv.reader(text_file)
+            header = next(reader, None)
+            if header is None:
                 raise FeedFormatError(f"{filename} has no header")
-            for line_number, row in enumerate(reader, start=2):
-                yield line_number, _clean_csv_row(row)
+            # keep DictReader's last value for duplicate columns before normalising names
+            positions = {key: i for i, key in enumerate(header)}
+            columns = [(key.strip().lower(), i) for key, i in positions.items()]
+            for line_number, row in enumerate(filter(bool, reader), start=2):
+                if len(row) < len(header):
+                    row.extend([""] * (len(header) - len(row)))
+                yield line_number, {key: row[i].strip() for key, i in columns}
 
 
 def _required_field(
@@ -261,6 +260,7 @@ def _select_static_feed(archive: zipfile.ZipFile) -> StaticFeedSelection:
 
     used_stop_ids: set[str] = set()
     stop_time_count = 0
+    parse_time = lru_cache(maxsize=512)(parse_gtfs_time)
     for line_number, row in _gtfs_rows(archive, "stop_times.txt"):
         if row.get("trip_id") not in trip_ids:
             continue
@@ -273,8 +273,8 @@ def _select_static_feed(archive: zipfile.ZipFile) -> StaticFeedSelection:
             required=True,
         )
         try:
-            parse_gtfs_time(row.get("arrival_time"))
-            parse_gtfs_time(row.get("departure_time"))
+            parse_time(row.get("arrival_time"))
+            parse_time(row.get("departure_time"))
         except ValueError as error:
             raise FeedFormatError(f"stop_times.txt:{line_number}: {error}") from error
         used_stop_ids.add(stop_id)
@@ -361,6 +361,7 @@ def _select_static_feed(archive: zipfile.ZipFile) -> StaticFeedSelection:
 def iter_bus_stop_times(
     archive: zipfile.ZipFile, trip_ids: frozenset[str]
 ) -> Iterator[DatabaseRow]:
+    parse_time = lru_cache(maxsize=512)(parse_gtfs_time)
     for line_number, row in _gtfs_rows(archive, "stop_times.txt"):
         trip_id = row.get("trip_id", "")
         if trip_id not in trip_ids:
@@ -374,8 +375,8 @@ def iter_bus_stop_times(
             required=True,
         )
         try:
-            arrival_seconds = parse_gtfs_time(row.get("arrival_time"))
-            departure_seconds = parse_gtfs_time(row.get("departure_time"))
+            arrival_seconds = parse_time(row.get("arrival_time"))
+            departure_seconds = parse_time(row.get("departure_time"))
         except ValueError as error:
             raise FeedFormatError(f"stop_times.txt:{line_number}: {error}") from error
         yield (

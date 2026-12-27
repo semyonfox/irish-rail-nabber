@@ -32,7 +32,9 @@ function spread(points: MapPoint[], latitudeDelta: number) {
   const byPosition = new Map<string, MapPoint[]>();
   for (const point of points) {
     const key = `${point.latitude.toFixed(5)}:${point.longitude.toFixed(5)}`;
-    byPosition.set(key, [...(byPosition.get(key) ?? []), point]);
+    const group = byPosition.get(key);
+    if (group) group.push(point);
+    else byPosition.set(key, [point]);
   }
   return Array.from(byPosition.values()).flatMap((same) => {
     if (same.length === 1) return same;
