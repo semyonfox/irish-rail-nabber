@@ -33,6 +33,7 @@ from rail.feed_health import (
     parse_feed_thresholds,
     stale_feeds,
 )
+from rail.filed_times import drop_impossible_times
 from rail.notices import RAIL_NOTICES_ENABLED, RailNotices
 from rail.parsing import (
     children_text,
@@ -56,7 +57,7 @@ from rail.rows import (
     station_row,
 )
 from rail.stations import load_canonical_station_coords
-from rail.timetable import RailTimetable
+from rail.timetable import DUBLIN, RailTimetable
 from rail.trip_alerts import check_trip_alerts, expire_trip_alerts
 
 logging.basicConfig(
@@ -732,17 +733,19 @@ class IrishRailDaemon:
             pending_hashes: Dict[tuple[str, str, str, int], str] = {}
             count = 0
             final_arrived = False
+            rows = []
+            for movement in root:
+                try:
+                    values = movement_row(movement, train_date)
+                except (ValueError, TypeError) as error:
+                    logger.warning("invalid movement for %s: %s", train_code, error)
+                    continue
+                if values is not None:
+                    rows.append(values)
+
+            now = datetime.now(DUBLIN).replace(tzinfo=None)
             async with self.pool.connection() as conn:
-                for movement in root:
-                    try:
-                        values = movement_row(movement, train_date)
-                    except (ValueError, TypeError) as error:
-                        logger.warning("invalid movement for %s: %s", train_code, error)
-                        continue
-
-                    if values is None:
-                        continue
-
+                for values in drop_impossible_times(rows, now):
                     final_arrived |= values[5] == "D" and values[12] is not None
                     fingerprint = stable_hash(
                         *values[:8],

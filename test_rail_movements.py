@@ -4,7 +4,7 @@ import unittest
 import zipfile
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from unittest.mock import AsyncMock
 
 from daemon import TYPE_MAP_REFRESH_INTERVAL, TYPE_MAP_RETRY_SECONDS, IrishRailDaemon
@@ -247,6 +247,14 @@ class MovementDedupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.pool.rows, [])
         self.pool.fail_after = None
         self.assertEqual(await self.fetch(), 2)
+
+    async def test_a_time_still_to_come_is_not_stored_as_the_arrival(self):
+        day = datetime.now(UTC).date() + timedelta(days=1)
+        self.daemon.fetch_api.return_value = feed(movement(
+            "bray", 1, date=f"{day:%d %b %Y}"
+        ).replace("<Arrival>", "<ScheduledArrival>12:00</ScheduledArrival><Arrival>"))
+        self.assertEqual(await self.fetch(), 1)
+        self.assertIsNone(self.pool.rows[0][12])
 
     async def test_repeated_station_visits_have_separate_hashes(self):
         self.daemon.fetch_api.return_value = feed(
