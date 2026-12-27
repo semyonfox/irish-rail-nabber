@@ -540,4 +540,59 @@ mod tests {
         let runs = merge_trains(vec![cancelled], reports(), at(-5), 6);
         assert_eq!(runs[0].train.state, TripTrainState::Cancelled);
     }
+
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
+    async fn live_times_take_their_date_from_the_train_not_the_fetch() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&std::env::var("TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("rail_trip/live_test.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut rows = sqlx::query_as::<_, Report>(include_str!("rail_trip/live.sql"))
+            .bind(["FROM", "TO"])
+            .bind(["FROM"])
+            .bind("2026-12-26T19:00:00".parse::<NaiveDateTime>().unwrap())
+            .bind("2026-12-28T01:00:00".parse::<NaiveDateTime>().unwrap())
+            .bind("2026-12-27".parse::<NaiveDate>().unwrap())
+            .persistent(false)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        rows.sort_by_key(|r| (r.train_code.clone(), !r.departing));
+        let got: Vec<_> = rows
+            .into_iter()
+            .map(|r| {
+                (
+                    r.train_code,
+                    r.scheduled.map(instant).unwrap(),
+                    r.expected.map(instant).unwrap(),
+                    r.actual.map(instant),
+                )
+            })
+            .collect();
+        let row = |code: &str, scheduled: &str, expected: &str, actual: Option<&str>| {
+            let on = |at: &str| format!("2026-12-{at}:00Z");
+            (
+                code.to_string(),
+                on(scheduled),
+                on(expected),
+                actual.map(on),
+            )
+        };
+        assert_eq!(
+            got,
+            [
+                row("AFTER", "27T00:35", "27T00:36", Some("27T00:36")),
+                row("BOARD", "28T00:02", "28T00:05", None),
+                row("CROSS", "27T23:58", "28T00:03", Some("28T00:03")),
+                row("CROSS", "28T00:14", "28T00:19", None),
+                row("EARLY", "27T17:25", "27T17:25", None),
+            ]
+        );
+    }
 }
