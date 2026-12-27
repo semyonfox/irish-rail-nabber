@@ -13,6 +13,31 @@ docker exec irish_rail_db psql -U irish_data -d ireland_public \
 
 If `stations` is 0 the daemon failed its startup `getAllStationsXML` fetch. Most common cause: nftables blocking the docker bridge — see [scraper.md](scraper.md#nftables-blocks-docker-bridge).
 
+## A second copy on the same machine
+
+The local compose file is always the project `irish-rail-local`, with fixed container names and port 8001. Beside the live stack a plain `docker compose up` stops on a name clash and changes nothing there. Two plain checkouts on one machine count as the same stack and share its database, so only run one that way. To run another checkout beside it, add `docker-compose.copy.yml` and pick a name and a port:
+
+```bash
+export COMPOSE_FILE=docker-compose.yml:docker-compose.copy.yml
+export STACK_NAME=mybranch API_PORT=8101
+docker compose up -d --build db migrate api
+cd dashboard && vp dev   # proxies to API_PORT, and picks a free port itself
+```
+
+`STACK_NAME` becomes the compose project name, so the copy gets its own containers, images and database volume. The copy refuses to start when `DATABASE_URL` points anywhere but its own `db` service, and leaves the tunnel out, so a copied `.env` can't reach production. Don't set `COMPOSE_PROJECT_NAME` as well, because it wins over `STACK_NAME`. Leave the daemons out unless you need them, because each one polls the live feeds.
+
+### Local data from before the project name changed
+
+The project used to be named after the checkout's folder, so older local data sits in `<folder>_postgres_data`. Reload it, or copy it over with the commands below. Never run them on the server or any machine that has the live stack, because `irish-rail-nabber` is the live project there.
+
+```bash
+OLD=irish-rail-nabber   # the folder name
+docker compose -p "$OLD" down   # no -v, that deletes the data
+docker compose create db
+docker run --rm -v "${OLD}_postgres_data:/from:ro" -v irish-rail-local_postgres_data:/to alpine cp -a /from/. /to/
+docker compose up -d
+```
+
 ## Data collection check
 
 ```sql

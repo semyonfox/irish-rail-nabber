@@ -637,6 +637,15 @@ export default function TrainMap({
     setSourceData(mapRef.current, SELECTED_STOP_SOURCE_ID, featureCollection(stopFeatures));
   }, [journeyData, mapReady, selectedRouteCoordinates, selectedTrainCode, stationsByCode]);
 
+  const selectedStation =
+    selectedStationCode && !selectedTrainCode ? stationsByCode.get(selectedStationCode) : undefined;
+  const stationLatitude = selectedStation?.latitude;
+  const stationLongitude = selectedStation?.longitude;
+  useEffect(() => {
+    if (!mapReady || stationLatitude == null || stationLongitude == null) return;
+    mapRef.current?.jumpTo({ center: [stationLongitude, stationLatitude], zoom: 13 });
+  }, [mapReady, stationLatitude, stationLongitude]);
+
   useEffect(() => {
     if (!mapReady || !mapRef.current || !selectedTrainCode) {
       fittedTrainRef.current = null;
@@ -654,15 +663,11 @@ export default function TrainMap({
       bounds.extend(coordinate);
     }
 
-    // keep the route clear of the stats card (left) and detail sheet (right)
-    const wide = mapRef.current.getContainer().clientWidth > 900;
     fittedTrainRef.current = selectedTrainCode;
     mapRef.current.fitBounds(bounds, {
       duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 250,
       maxZoom: 10,
-      padding: wide
-        ? { top: 72, right: 460, bottom: 56, left: 340 }
-        : { top: 48, right: 32, bottom: 48, left: 32 },
+      padding: 48,
     });
   }, [mapReady, selectedRouteCoordinates, selectedTrainCode]);
 

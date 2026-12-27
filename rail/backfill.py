@@ -274,9 +274,7 @@ def undo(conn, batch, apply):
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
-    action = parser.add_mutually_exclusive_group()
-    action.add_argument("--undo", type=UUID)
-    action.add_argument("--init", action="store_true")
+    parser.add_argument("--undo", type=UUID)
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--start", type=date.fromisoformat)
     parser.add_argument("--end", type=date.fromisoformat)
@@ -288,7 +286,7 @@ async def main():
     args = parser.parse_args()
     if args.limit < 1:
         parser.error("limit must be positive")
-    if not args.undo and not args.init:
+    if not args.undo:
         if not all((args.plan, args.start, args.end, args.batch, args.state)):
             parser.error("supply --plan --start --end --batch --state")
         if not args.state.is_dir():
@@ -302,12 +300,6 @@ async def main():
             conn.execute("SET default_transaction_read_only = on")
         if not conn.execute("SELECT pg_try_advisory_lock(81391265)").fetchone()[0]:
             raise RuntimeError("another rail backfill is running")
-        if args.init:
-            migration = Path(__file__).resolve().parents[1] / "migrations/031_rail_backfill.sql"
-            if args.apply:
-                conn.execute(migration.read_text())
-            print(f"{migration.name} apply={args.apply}")
-            return
         if args.undo:
             undo(conn, args.undo, args.apply)
             return

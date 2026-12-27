@@ -90,9 +90,6 @@ COMMENT ON TABLE bus_stop_times IS
 CREATE INDEX IF NOT EXISTS idx_bus_stops_version_name
     ON bus_stops (feed_version_id, stop_name, stop_id);
 
-CREATE INDEX IF NOT EXISTS idx_bus_stop_times_stop
-    ON bus_stop_times (feed_version_id, stop_id, trip_id, stop_sequence);
-
 CREATE INDEX IF NOT EXISTS idx_bus_trips_route
     ON bus_trips (feed_version_id, route_id, trip_id);
 

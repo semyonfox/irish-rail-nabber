@@ -31,7 +31,7 @@ test("charts the metric the NTA actually published for a route", () => {
 
 test("encodes contract names in published links", () => {
   expect(publishedContractPath("Bus Éireann DAC", "409")).toBe(
-    "/buses/published?operator=Bus+%C3%89ireann+DAC&route=409",
+    "/data?view=nta&operator=Bus+%C3%89ireann+DAC&route=409",
   );
-  expect(publishedRouteSearchPath("4&5")).toBe("/buses/published?q=4%265");
+  expect(publishedRouteSearchPath("4&5")).toBe("/data?view=nta&q=4%265");
 });

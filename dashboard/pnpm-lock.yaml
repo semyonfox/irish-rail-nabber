@@ -204,9 +204,6 @@ importers:
       '@fontsource/instrument-serif':
         specifier: ^5.3.1
         version: 5.3.1
-      '@tanstack/react-table':
-        specifier: ^9.3.6
-        version: 9.3.6(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@urql/core':
         specifier: ^6.0.4
         version: 6.0.4(graphql@17.1.0)
@@ -922,29 +919,6 @@ packages:
 
   '@tanstack/query-core@5.108.4':
     resolution: {integrity: sha512-2Ks5dlLWz4eXJrthOyG0qW3SLt3xx0RrQmAmN0rnmogiaaOYuWiAe6HAm9KE2b2v8nig+vraNz8fsfZ6fF6zFg==}
-
-  '@tanstack/react-store@0.11.4':
-    resolution: {integrity: sha512-JAQz7LcABVRbxZ6qCd4u/KqDaqBc1qmcOWz7XBTdav1Ib363HQdihCQF1A755nDhoi9VEd6UqZ5thWVKTwIIXw==}
-    peerDependencies:
-      '@types/react': '*'
-      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
-      react-dom: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
-    peerDependenciesMeta:
-      '@types/react':
-        optional: true
-
-  '@tanstack/react-table@9.3.6':
-    resolution: {integrity: sha512-sUtQqbMKp1/Fo4/nKR53z1MFJJsivT6Y8ELyOZEBaZP6PlDIRWvbenQYx3c+7M3YsEnklSIyZXP07DATjA5PcA==}
-    engines: {node: '>=20'}
-    peerDependencies:
-      react: '>=18'
-
-  '@tanstack/store@0.11.3':
-    resolution: {integrity: sha512-/Mt3h2Qe67HmRMc5SJ+8jM2Fp7O4fBbwOlS0ujUvx34KgAvkvdLSHrJatv0PJG5fbvlDsACTawMMY4ptCpVI8w==}
-
-  '@tanstack/table-core@9.3.6':
-    resolution: {integrity: sha512-s9KpU6okFquRMq/c6J3shXaESyTzInKRESP6OZA3Kka6ywEOGk0rSa1NFyEikLidouSZ8FWGLcCO4cbPfC7k9A==}
-    engines: {node: '>=20'}
 
   '@testing-library/dom@10.4.2':
     resolution: {integrity: sha512-yzr2S9HyAIdhz2/6qHgbs665Q7PKVcDF05vsOlHPxG1mo36gKVesdYVeDLnXgfjJ03CrKRk08knc6+E/9m8v2Q==}
@@ -2922,30 +2896,6 @@ snapshots:
       vite: '@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(jiti@2.7.0)'
 
   '@tanstack/query-core@5.108.4': {}
-
-  '@tanstack/react-store@0.11.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
-    dependencies:
-      '@tanstack/store': 0.11.3
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
-      use-sync-external-store: 1.7.0(react@19.3.1)
-    optionalDependencies:
-      '@types/react': 19.3.4
-
-  '@tanstack/react-table@9.3.6(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
-    dependencies:
-      '@tanstack/react-store': 0.11.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@tanstack/table-core': 9.3.6
-      react: 19.3.1
-    transitivePeerDependencies:
-      - '@types/react'
-      - react-dom
-
-  '@tanstack/store@0.11.3': {}
-
-  '@tanstack/table-core@9.3.6':
-    dependencies:
-      '@tanstack/store': 0.11.3
 
   '@testing-library/dom@10.4.2':
     dependencies:

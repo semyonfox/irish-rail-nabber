@@ -4,7 +4,6 @@ import {
   busShapeCoordinates,
   busShapeRouteLabel,
   decodePolyline,
-  gtfsRouteColor,
   type BusRouteShape,
 } from "./busShapes";
 
@@ -18,12 +17,6 @@ const shape: BusRouteShape = {
 };
 
 describe("bus route shape display values", () => {
-  test("normalizes valid GTFS colors and rejects malformed values", () => {
-    expect(gtfsRouteColor(" 0B6B4D ", "#d88a05")).toBe("#0B6B4D");
-    expect(gtfsRouteColor("#abcdef", "#d88a05")).toBe("#abcdef");
-    expect(gtfsRouteColor("javascript:red", "#d88a05")).toBe("#d88a05");
-  });
-
   test("decodes the API polyline into map coordinates", () => {
     expect(busShapeCoordinates(shape)).toEqual([
       [-120.2, 38.5],

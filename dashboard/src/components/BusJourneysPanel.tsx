@@ -8,18 +8,10 @@ import {
   busJourneyPath,
   type BusJourney,
 } from "../utils/busHistory";
+import { busDateTime } from "../utils/busRealtime";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import RequestError from "./RequestError";
 import { Card, Empty, SearchInput, Segmented } from "./ui";
-
-const time = new Intl.DateTimeFormat("en-IE", {
-  timeZone: "Europe/Dublin",
-  month: "short",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
 
 export default function BusJourneysPanel({
   routeId,
@@ -104,10 +96,10 @@ export default function BusJourneysPanel({
                     <small className="block text-muted">{journey.tripId}</small>
                   </td>
                   <td role="cell" data-label="First observed" className="whitespace-nowrap">
-                    {time.format(Date.parse(journey.firstObserved))}
+                    {busDateTime.format(Date.parse(journey.firstObserved))}
                   </td>
                   <td role="cell" data-label="Last observed" className="whitespace-nowrap">
-                    {time.format(Date.parse(journey.lastObserved))}
+                    {busDateTime.format(Date.parse(journey.lastObserved))}
                   </td>
                   <td role="cell" data-label="Stops" className="num">
                     {journey.stopCount}

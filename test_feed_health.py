@@ -366,7 +366,7 @@ class ArchiveDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 ('2026-09-14','A2',2,'COBH','D',NULL,NULL,NULL,NULL,'2026-09-14 09:03'),
                 ('2026-09-14','A3',2,'HSTON','D',NULL,NULL,'12:02',NULL,'2026-09-14 12:03')
         """)
-        self.conn.execute(Path("migrations/031_rail_backfill.sql").read_text())
+        self.conn.execute(Path("migrations/033_rail_backfill.sql").read_text())
         self.conn.execute("""
             INSERT INTO fetch_history SELECT feed, 'success',
                 (now() AT TIME ZONE 'UTC') - n * interval '1 second', 100

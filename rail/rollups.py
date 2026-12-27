@@ -20,7 +20,7 @@ _RUN = "((EXTRACT(EPOCH FROM {b} - {a})::int + 86400) %% 86400)"
 # last known state of every station call for one service date. 00:00 is the
 # feed's placeholder for an origin arrival or destination departure
 RAIL_CALLS_SQL = """
-CREATE TEMP TABLE rail_calls ON COMMIT DROP AS
+CREATE TEMP TABLE segment_calls ON COMMIT DROP AS
 SELECT train_code, location_order, location_code, location_type,
        CASE WHEN location_type <> 'O' THEN scheduled_arrival END AS sa,
        CASE WHEN location_type <> 'D' THEN scheduled_departure END AS sd,
@@ -56,7 +56,7 @@ FROM (
                lead(location_code) OVER w AS to_code,
                lead(sa) OVER w AS nsa,
                lead(aa) OVER w AS naa
-        FROM rail_calls
+        FROM segment_calls
         WINDOW w AS (PARTITION BY train_code ORDER BY location_order)
     ) legs
     WHERE to_code IS NOT NULL
@@ -81,7 +81,7 @@ FROM (
            {_RUN.format(a="sa", b="sd")} AS sched_dwell
     FROM (
         SELECT *, lag(ad) OVER (PARTITION BY train_code ORDER BY location_order) AS prev_ad
-        FROM rail_calls
+        FROM segment_calls
     ) with_previous
     WHERE location_type = 'S'
       AND sa IS NOT NULL AND sd IS NOT NULL AND aa IS NOT NULL AND ad IS NOT NULL

@@ -2,7 +2,7 @@
 
 Use this for gaps in retrospective history. The archive can return times long after the journey and can change an automatic flag to false. A false flag means the source no longer confirms an automatic observation. It does not establish who entered a time.
 
-Migration 031 creates one table, `rail_backfill_calls`. It can run before the release containing 028 to 030 because it has no dependencies on them. Use the command below to run just that file. The normal migration runner can repeat it later. Deploy the branch through the release with the preceding migrations.
+Migration 033 created its table, `rail_backfill_calls`, which is already live. The run that covered 25 October to 23 December 2026 finished on 27 December.
 
 The collector and API never read this table. Keep it out of punctuality counts, usual delays, arrival ranges, recent disruption checks, replays and training. A future history view should prefer live data, check the last automatic movement, hide impossible times and label the remaining non-automatic times as unverified. Keep `fetched_at` as the UTC instant of recovery. No historical expected times or stop status are saved.
 
@@ -21,7 +21,6 @@ Each line is a date, train code and reason. Use the last report by 04:00 Dublin 
 Use the collector environment with `DATABASE_URL` set. Set `work` to a persistent private directory containing the plan. Set `disk` to the PostgreSQL data directory or a directory with just its real `PG_VERSION` file bind-mounted read-only. Free space is measured on the file's filesystem. Without `--disk`, the server's data directory must be mounted at its original path.
 
 ```bash
-python -m rail.backfill --init --apply
 mkdir -p "$work/state"
 test -s "$work/state/id" || cat /proc/sys/kernel/random/uuid > "$work/state/id"
 batch=$(cat "$work/state/id")

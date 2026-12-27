@@ -7,7 +7,7 @@ Single source of truth for irish-rail-nabber. Each doc owns one concern; cross-r
 1. [architecture.md](architecture.md). Services, data model, compression and retention, and where to add a feature.
 2. [scraper.md](scraper.md) — the Python daemon that collects data
 3. [buses.md](buses.md) — the NTA GTFS and realtime bus collector
-4. [api.md](api.md) — the Rust GraphQL + REST API
+4. [api.md](api.md) — the Rust GraphQL + REST API, with My trip in [my-trip.md](my-trip.md)
 5. [dashboard.md](dashboard.md) — the React UI
 6. [chatbot.md](chatbot.md) — the AI assistant with database tools
 7. [auth-billing.md](auth-billing.md) — accounts, Polar.sh, paid tiers

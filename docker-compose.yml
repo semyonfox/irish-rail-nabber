@@ -1,3 +1,6 @@
+# without its own name, up or down here would act on the live containers and database
+name: irish-rail-local
+
 services:
   db:
     image: timescale/timescaledb:2.25.2-pg18
@@ -15,7 +18,7 @@ services:
       retries: 5
 
   migrate:
-    image: irish-rail-nabber-daemon:latest
+    image: irish-rail-local-daemon:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -29,7 +32,7 @@ services:
     restart: "no"
 
   daemon:
-    image: irish-rail-nabber-daemon:latest
+    image: irish-rail-local-daemon:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -38,10 +41,19 @@ services:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
       SKIP_DB_MIGRATIONS: "1"
       CONTEXT_COLLECTION: ${CONTEXT_COLLECTION:-1}
+      TRIP_ALERTS: ${TRIP_ALERTS:-off}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      TRIP_ALERTS_ALLOW: ${TRIP_ALERTS_ALLOW:-}
+      FCM_KEY_FILE: /run/secrets/fcm.json
       RAIL_NOTICES: ${RAIL_NOTICES:-1}
       FEED_ALERT_WEBHOOK_URL: ${FEED_ALERT_WEBHOOK_URL:-}
       FEED_STALE_SECONDS: ${FEED_STALE_SECONDS:-}
       WEATHER_ARCHIVE_FROM: ${WEATHER_ARCHIVE_FROM:-2013-06-01}
+    volumes:
+      # an empty path mounts nothing useful, and phone alerts stay off
+      - ${FCM_KEY_FILE:-/dev/null}:/run/secrets/fcm.json:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -65,7 +77,7 @@ services:
         max-file: "3"
 
   bus-daemon:
-    image: irish-rail-nabber-daemon:latest
+    image: irish-rail-local-daemon:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -102,13 +114,19 @@ services:
         max-file: "3"
 
   api:
-    image: irish-rail-nabber-api:latest
+    image: irish-rail-local-api:latest
     build:
       context: ./api
       dockerfile: Dockerfile
     container_name: irish_rail_api
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+      TRIP_ALERTS: ${TRIP_ALERTS:-off}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      TRIP_ALERTS_MAX_DEVICES: ${TRIP_ALERTS_MAX_DEVICES:-5000}
+      ANDROID_PUSH: ${FCM_KEY_FILE:+on}
       CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY:-}
       CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
       CORS_ORIGINS: "https://traein.semyon.ie"
@@ -155,7 +173,7 @@ services:
       start_period: 30s
 
   dashboard:
-    image: irish-rail-nabber-dashboard:latest
+    image: irish-rail-local-dashboard:latest
     build:
       context: ./dashboard
       dockerfile: Dockerfile

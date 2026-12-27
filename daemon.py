@@ -22,6 +22,8 @@ from psycopg_pool import AsyncConnectionPool
 
 from context_collector import ContextCollector
 from rail.alert_impacts import compute_alert_impacts
+from rail.arrival_ranges import refresh_arrival_ranges
+from rail.calls import rollup_rail_calls
 from rail.feed_health import (
     FEED_HEALTH_INTERVAL,
     FEED_STALE_SECONDS,
@@ -54,6 +56,8 @@ from rail.rows import (
     station_row,
 )
 from rail.stations import load_canonical_station_coords
+from rail.timetable import RailTimetable
+from rail.trip_alerts import check_trip_alerts, expire_trip_alerts
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
@@ -901,18 +905,22 @@ class IrishRailDaemon:
         if deleted:
             logger.info(f"pruned {deleted} fetch_history rows")
 
-    async def schedule_task(self, name: str, func, interval_seconds: int):
+    async def schedule_task(self, name: str, func, interval_seconds: int, *, fixed_rate=False):
         """run a function, wait the interval, repeat. an error only skips that run"""
         logger.info(f"starting task '{name}' every {interval_seconds}s")
 
         while not self._shutdown.is_set():
+            started = time.monotonic()
             try:
                 await func()
             except Exception as e:
                 logger.error(f"task {name} error: {e}")
 
             try:
-                await asyncio.wait_for(self._shutdown.wait(), timeout=interval_seconds)
+                delay = interval_seconds
+                if fixed_rate:
+                    delay = max(1, delay - (time.monotonic() - started))
+                await asyncio.wait_for(self._shutdown.wait(), timeout=delay)
                 break
             except asyncio.TimeoutError:
                 pass
@@ -971,6 +979,28 @@ class IrishRailDaemon:
                 asyncio.create_task(
                     self.schedule_task(
                         "rail-segments", partial(rollup_rail_segments, self.pool), 3600
+                    )
+                ),
+                asyncio.create_task(
+                    self.schedule_task(
+                        "arrival-ranges", partial(refresh_arrival_ranges, self.pool), 3600
+                    )
+                ),
+                asyncio.create_task(
+                    self.schedule_task("rail-calls", partial(rollup_rail_calls, self.pool), 3600)
+                ),
+                asyncio.create_task(
+                    self.schedule_task(
+                        "trip-alerts", partial(check_trip_alerts, self.pool, self.feed_thresholds),
+                        60, fixed_rate=True
+                    )
+                ),
+                asyncio.create_task(
+                    self.schedule_task("trip-alert-retention", partial(expire_trip_alerts, self.pool), 3600)
+                ),
+                asyncio.create_task(
+                    self.schedule_task(
+                        "rail-timetable", RailTimetable(self.pool, self.session).refresh, 21600
                     )
                 ),
             ]

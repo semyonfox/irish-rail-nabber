@@ -5,18 +5,24 @@ React 19 SPA. Built and served with [Vite+](https://viteplus.dev/) under `dashbo
 ## Routes
 
 ```
-/                  LiveMap         public
-/stations          Stations        public
-/buses             Buses           public
-/login             LoginPage       public
-/register          RegisterPage    public
-/pricing           PricingPage     public
-/history           History         protected (coffee/pro)
-/account           AccountPage     protected (any signed-in user)
-/analytics         Analytics       protected + paid (coffee/pro)
-/insights          Insights        admin only
-/chat              Chat Assistant   protected + paid (uses live tools)
+/                              Live             public
+/trip                          MyTrip           public
+/data                          Data             public, longer histories need coffee/pro
+/stop/:mode/:id                Stop             public, mode is rail or bus
+/live/:mode/:id                Service          public, one running train or bus
+/buses/routes/:feed/:route     BusRouteDetail   public
+/buses/routes/:feed/:route/journeys/:journey
+                               BusJourneyDetail public
+/login                         LoginPage        public
+/register                      RegisterPage     public
+/pricing                       PricingPage      public
+/account                       AccountPage      protected (any signed-in user)
+/chat                          ChatAssistant    protected + paid (uses live tools)
 ```
+
+The menu is Live, Trip and Data. Live finds any stop, station, route, train or bus and lists saved trips. Stop and Service are shared by rail and bus. Data holds route rankings, histories, notices and the published NTA figures.
+
+Older addresses such as `/stations?station=GALWY`, `/buses/stops/:feed/:stop` and `/analytics` redirect through `Moved` using the table in `utils/paths.ts`. nginx matches `/live/rail` exactly for the train stream, so `/live/rail/:id` still reaches the app.
 
 `ProtectedRoute` redirects signed-out visitors to `/login`. Routes marked `requirePaid` accept only `coffee`, `pro`, and `admin` roles and send other signed-in users to `/pricing`. The API repeats the entitlement check on every paid resolver and chat request.
 
@@ -57,10 +63,12 @@ dashboard/src/
 │   ├── PricingPage.tsx      plan cards, calls /billing/checkout
 │   └── AccountPage.tsx      current plan, link to portal
 ├── pages/
-│   ├── LiveMap.tsx          map + live rail stream
-│   ├── Stations.tsx         station list + per-station board
-│   ├── Buses.tsx            stop finder, live board + route delays
-│   └── Analytics.tsx        paid: delay history, percentiles
+│   ├── Live.tsx             search, saved trips, running trains, map
+│   ├── Trip.tsx             two saved stops and the next departures
+│   ├── Stop.tsx             one stop or station board
+│   ├── Service.tsx          one running train or bus
+│   ├── Data.tsx             rankings, histories, notices, NTA figures
+│   └── Moved.tsx            redirects from older addresses
 ├── components/              shared UI primitives
 ├── graphql/
 │   ├── client.ts            URQL client (credentials: 'include')
@@ -100,11 +108,13 @@ The live rail map opens a same-origin `EventSource` to `/live/rail`. If the conn
 
 “Stale rail data” appears in the rail map summary when any public rail feed passes its freshness limit. The summary details list the affected feeds and how long ago each last succeeded. The map keeps showing the data it has. Both the stream and its public GraphQL fallback include freshness in the overview, so visitors see the warning without an account. Successful empty polls keep a quiet overnight feed fresh.
 
-The public bus page searches the active static GTFS snapshot and polls one GraphQL request each minute for the selected stop board, current vehicle positions, and route delay history over 6-, 24-, or 72-hour windows. The API serves cached database state while the collector alternates the upstream NTA TripUpdates and Vehicles operations within one shared request-per-minute budget. Vehicle dots use the latest accepted Vehicles snapshot; when that operation has no current positions, the stop search and static schedule remain available.
+My trip polls direct trains every 30 seconds. Saved trips stay in this browser and appear at the top of Live. On `/trip` the first saved trip reverses from 13:00 Irish time.
+
+The public bus pages search the active static GTFS snapshot and poll each minute for the selected stop board and current vehicle positions. Data reads route delay history over 6-, 24-, or 72-hour windows. The API serves cached database state while the collector alternates the upstream NTA TripUpdates and Vehicles operations within one shared request-per-minute budget. Vehicle dots use the latest accepted Vehicles snapshot; when that operation has no current positions, the stop search and static schedule remain available.
 
 ## Auth flow
 
-On boot, `AuthProvider` loads the public Clerk key from `GET /auth/config`. Once Clerk resolves the browser session, it calls `GET /auth/session` to load the local plan role. Account provisioning or network failures appear as retryable errors with a sign-out escape instead of silently logging the user out. A keyed identity boundary clears the local user and URQL cache when the active Clerk user changes. Protected routes carry their path through the Clerk flow so a successful login returns to the requested page.
+On boot, `AuthProvider` loads the public Clerk key from `GET /auth/config`. Once Clerk resolves the browser session, it calls `GET /auth/session` to load the local plan role. Account provisioning or network failures appear as retryable errors with a sign-out escape instead of silently logging the user out. The page sits beside `ClerkProvider`, not inside it, so it stays mounted while Clerk loads. When someone signs in, signs out or switches account, the page remounts and the local user and URQL cache are cleared. Protected routes carry their path through the Clerk flow so a successful login returns to the requested page.
 
 Clerk rotates its own short-lived session token. Explicit account refreshes request a fresh bearer token before reloading the local role. See [auth-billing.md](auth-billing.md#clerk-sessions).
 
@@ -123,8 +133,6 @@ vp build             # production bundle
 
 `vp build` fails when the first load, the MapLibre chunk or the other pages go over their size budget in `dashboard/vite.config.ts`. The budgets are minified kB, about 5% above the build of 24 December 2026. They replace Vite's single chunk limit, which had to be large enough for MapLibre. Raise a budget only when the extra JavaScript is intended.
 
-The full Vite+ cheat sheet is checked in at `dashboard/AGENTS.md`.
-
 ### Vite dev proxy
 
 `dashboard/vite.config.ts` proxies the API paths so local development remains same-origin:
@@ -133,7 +141,7 @@ The full Vite+ cheat sheet is checked in at `dashboard/AGENTS.md`.
 server: {
   proxy: {
     "/graphql": "http://localhost:8001",
-    "/live/rail": "http://localhost:8001",
+    "^/live/rail$": "http://localhost:8001",
     "/auth":    "http://localhost:8001",
     "/billing": "http://localhost:8001",
   },

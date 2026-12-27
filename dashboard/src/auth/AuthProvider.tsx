@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ClerkProvider, useAuth as useClerkAuth, useClerk } from "@clerk/react";
 import { useNavigate } from "react-router-dom";
 
@@ -10,41 +19,29 @@ import { setTokenGetter } from "./token";
 
 const noop = async () => {};
 
-function AnonymousAuth({
-  loading,
-  error = null,
-  refreshUser = noop,
-  children,
-}: {
-  loading: boolean;
-  error?: string | null;
-  refreshUser?: () => Promise<void>;
-  children: ReactNode;
-}) {
-  const value = useMemo<AuthContextValue>(
-    () => ({
-      user: null,
-      signedIn: false,
-      loading,
-      enabled: false,
-      billingEnabled: false,
-      error,
-      logout: noop,
-      refreshUser,
-      manageAccount: () => {},
-    }),
-    [error, loading, refreshUser],
-  );
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
+const checkingSession: AuthContextValue = {
+  user: null,
+  signedIn: false,
+  loading: true,
+  clerk: null,
+  billingEnabled: false,
+  error: null,
+  logout: noop,
+  refreshUser: noop,
+  manageAccount: () => {},
+};
+
+type Publish = (identity: string, value: AuthContextValue) => void;
 
 // link the Clerk session to the app account that holds the plan role and billing state
 function ClerkIdentityBridge({
+  identity,
   billingEnabled,
-  children,
+  publish,
 }: {
+  identity: string;
   billingEnabled: boolean;
-  children: ReactNode;
+  publish: Publish;
 }) {
   const { isLoaded, isSignedIn, userId, getToken, signOut } = useClerkAuth();
   const clerk = useClerk();
@@ -101,7 +98,7 @@ function ClerkIdentityBridge({
       user: isSignedIn ? user : null,
       signedIn: isSignedIn === true,
       loading: !isLoaded || (isSignedIn === true && loading),
-      enabled: true,
+      clerk,
       billingEnabled,
       error: isSignedIn ? error : null,
       logout: async () => {
@@ -118,25 +115,22 @@ function ClerkIdentityBridge({
     [billingEnabled, clerk, error, isLoaded, isSignedIn, loading, refreshUser, signOut, user],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  useLayoutEffect(() => publish(identity, value), [identity, publish, value]);
+  return null;
 }
 
-function ClerkBridge({
-  billingEnabled,
-  children,
-}: {
-  billingEnabled: boolean;
-  children: ReactNode;
-}) {
+function ClerkBridge({ billingEnabled, publish }: { billingEnabled: boolean; publish: Publish }) {
   const { isLoaded, userId } = useClerkAuth();
-  const identityKey = isLoaded ? (userId ?? "signed-out") : "loading";
+  const identity = isLoaded ? (userId ?? "signed-out") : "loading";
 
-  // A keyed boundary drops local account state and the URQL client before a
-  // different Clerk identity can render with the previous user's role or cache.
+  // the key drops the account state held for one Clerk identity before the next one loads
   return (
-    <ClerkIdentityBridge key={identityKey} billingEnabled={billingEnabled}>
-      {children}
-    </ClerkIdentityBridge>
+    <ClerkIdentityBridge
+      key={identity}
+      identity={identity}
+      billingEnabled={billingEnabled}
+      publish={publish}
+    />
   );
 }
 
@@ -152,6 +146,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [billingEnabled, setBillingEnabled] = useState(
     import.meta.env.VITE_POLAR_CHECKOUT_ENABLED === "true",
   );
+
+  const [session, setSession] = useState({ identity: "loading", value: checkingSession, page: 0 });
+
+  // the page stays mounted while Clerk loads, but leaving a known identity remounts
+  // it, so nobody sees the previous user's role or cache
+  const publish = useCallback<Publish>((identity, value) => {
+    setSession((last) => ({
+      identity,
+      value,
+      page: last.identity === "loading" || last.identity === identity ? last.page : last.page + 1,
+    }));
+  }, []);
 
   const loadConfig = useCallback((): Promise<void> => {
     if (envKey) return Promise.resolve();
@@ -173,62 +179,63 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void loadConfig();
   }, [loadConfig]);
 
-  if (publishableKey === undefined) {
-    return <AnonymousAuth loading>{children}</AnonymousAuth>;
-  }
-
-  if (!publishableKey) {
-    return (
-      <AnonymousAuth loading={false} error={configError} refreshUser={loadConfig}>
-        {children}
-      </AnonymousAuth>
-    );
-  }
+  const withoutClerk = useMemo<AuthContextValue>(
+    () => ({ ...checkingSession, loading: false, error: configError, refreshUser: loadConfig }),
+    [configError, loadConfig],
+  );
 
   return (
-    <ClerkProvider
-      publishableKey={publishableKey}
-      routerPush={(to) => navigate(to)}
-      routerReplace={(to) => navigate(to, { replace: true })}
-      signInUrl="/login"
-      signUpUrl="/register"
-      signInFallbackRedirectUrl="/"
-      signUpFallbackRedirectUrl="/"
-      afterSignOutUrl="/"
-      appearance={clerkAppearance(theme)}
-      localization={{
-        signIn: {
-          start: {
-            title: "Welcome back",
-            titleCombined: "Welcome back",
-            subtitle: "Log in for delay statistics, history and the rail assistant.",
-            subtitleCombined: "Log in for delay statistics, history and the rail assistant.",
-          },
-          emailCode: {
-            title: "Check your email",
-            subtitle: "Enter the verification code we sent to your email.",
-            formTitle: "Verification code",
-            resendButton: "Resend code",
-          },
-        },
-        signUp: {
-          start: {
-            title: "Create an account",
-            titleCombined: "Create an account",
-            subtitle: "Free accounts include live rail, bus departures and station boards.",
-            subtitleCombined: "Free accounts include live rail, bus departures and station boards.",
-          },
-          emailCode: {
-            title: "Check your email",
-            subtitle: "Enter the verification code we sent to your email.",
-            formTitle: "Verification code",
-            formSubtitle: "Use the code in the email to finish creating your account.",
-            resendButton: "Resend code",
-          },
-        },
-      }}
-    >
-      <ClerkBridge billingEnabled={billingEnabled}>{children}</ClerkBridge>
-    </ClerkProvider>
+    <>
+      <AuthContext.Provider value={publishableKey === null ? withoutClerk : session.value}>
+        <Fragment key={session.page}>{children}</Fragment>
+      </AuthContext.Provider>
+      {publishableKey ? (
+        <ClerkProvider
+          publishableKey={publishableKey}
+          routerPush={(to) => navigate(to)}
+          routerReplace={(to) => navigate(to, { replace: true })}
+          signInUrl="/login"
+          signUpUrl="/register"
+          signInFallbackRedirectUrl="/"
+          signUpFallbackRedirectUrl="/"
+          afterSignOutUrl="/"
+          appearance={clerkAppearance(theme)}
+          localization={{
+            signIn: {
+              start: {
+                title: "Welcome back",
+                titleCombined: "Welcome back",
+                subtitle: "Log in for delay statistics, history and the rail assistant.",
+                subtitleCombined: "Log in for delay statistics, history and the rail assistant.",
+              },
+              emailCode: {
+                title: "Check your email",
+                subtitle: "Enter the verification code we sent to your email.",
+                formTitle: "Verification code",
+                resendButton: "Resend code",
+              },
+            },
+            signUp: {
+              start: {
+                title: "Create an account",
+                titleCombined: "Create an account",
+                subtitle: "Free accounts include live rail, bus departures and station boards.",
+                subtitleCombined:
+                  "Free accounts include live rail, bus departures and station boards.",
+              },
+              emailCode: {
+                title: "Check your email",
+                subtitle: "Enter the verification code we sent to your email.",
+                formTitle: "Verification code",
+                formSubtitle: "Use the code in the email to finish creating your account.",
+                resendButton: "Resend code",
+              },
+            },
+          }}
+        >
+          <ClerkBridge billingEnabled={billingEnabled} publish={publish} />
+        </ClerkProvider>
+      ) : null}
+    </>
   );
 }

@@ -2,12 +2,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { BUS_STOP_STATS } from "../graphql/queries";
-import {
-  busHistoryMaxHours,
-  busHistoryRanges,
-  busStopPath,
-  type BusStopStats,
-} from "../utils/busHistory";
+import { busHistoryMaxHours, busHistoryRanges, type BusStopStats } from "../utils/busHistory";
+import { stopPath } from "../utils/paths";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import RequestError from "./RequestError";
 import { Card, Empty, SearchInput, Segmented } from "./ui";
@@ -34,8 +30,8 @@ export default function BusStopRankings() {
 
   return (
     <Card
-      title="Stop delay rankings"
-      description="Up to 200 stops, ordered by average predicted delay. P95 is the delay that 95% of reported predictions fall at or below."
+      title="Stops running latest"
+      description="Up to 200 stops by average delay. These are the NTA’s predictions, not measured arrivals."
     >
       <div className="card-body flex flex-wrap items-center gap-3">
         <SearchInput
@@ -63,7 +59,7 @@ export default function BusStopRankings() {
       )}
       {stops.length > 0 ? (
         <div className="responsive-table-frame max-h-[36rem] overflow-auto">
-          <table role="table" className="data-table responsive-table min-w-[680px]">
+          <table role="table" className="data-table responsive-table min-w-[460px]">
             <thead role="rowgroup">
               <tr role="row">
                 <th role="columnheader" scope="col">
@@ -73,16 +69,7 @@ export default function BusStopRankings() {
                   Average
                 </th>
                 <th role="columnheader" scope="col" className="num">
-                  P95
-                </th>
-                <th role="columnheader" scope="col" className="num">
-                  Maximum
-                </th>
-                <th role="columnheader" scope="col" className="num">
                   Within target
-                </th>
-                <th role="columnheader" scope="col" className="num">
-                  Observations
                 </th>
               </tr>
             </thead>
@@ -90,10 +77,7 @@ export default function BusStopRankings() {
               {stops.map((stop) => (
                 <tr role="row" key={`${stop.feedVersionId}:${stop.stopId}`}>
                   <td role="cell">
-                    <Link
-                      className="cell-main block underline"
-                      to={busStopPath(stop.feedVersionId, stop.stopId)}
-                    >
+                    <Link className="cell-main block underline" to={stopPath("bus", stop.stopId)}>
                       {stop.stopName}
                     </Link>
                     <small className="block text-muted">{stop.stopId}</small>
@@ -101,17 +85,8 @@ export default function BusStopRankings() {
                   <td role="cell" data-label="Average" className="num">
                     {(stop.avgDelaySeconds / 60).toFixed(1)}m
                   </td>
-                  <td role="cell" data-label="P95" className="num">
-                    {(stop.p95DelaySeconds / 60).toFixed(1)}m
-                  </td>
-                  <td role="cell" data-label="Maximum" className="num">
-                    {(stop.maxDelaySeconds / 60).toFixed(1)}m
-                  </td>
                   <td role="cell" data-label="Within target" className="num">
                     {stop.onTimePct.toFixed(1)}%
-                  </td>
-                  <td role="cell" data-label="Observations" className="num">
-                    {stop.sampleCount.toLocaleString()}
                   </td>
                 </tr>
               ))}

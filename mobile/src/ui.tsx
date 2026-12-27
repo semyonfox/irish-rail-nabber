@@ -21,6 +21,7 @@ import {
 import { useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { delayStatus, type DelayStatus } from "./delay";
 import { Icon } from "./icons";
 import { fonts, usePalette } from "./theme";
 
@@ -122,7 +123,7 @@ type ButtonProps = {
   primary?: boolean;
   busy?: boolean;
   disabled?: boolean;
-  icon?: "refresh" | "close";
+  icon?: "refresh" | "close" | "swap";
 };
 
 export function Button({
@@ -282,10 +283,12 @@ export function Row({
   children,
   onPress,
   first = false,
+  label,
 }: {
   children: ReactNode;
   onPress?: () => void;
   first?: boolean;
+  label?: string;
 }) {
   const colours = usePalette();
   const [focused, setFocused] = useState(false);
@@ -298,6 +301,7 @@ export function Row({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       onPress={onPress}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
@@ -540,36 +544,21 @@ export function Delay({
   scheduled?: boolean;
   gone?: "Departed" | "Arrived";
 }) {
-  const label = cancelled
-    ? "Cancelled"
+  const { label, tone }: DelayStatus = cancelled
+    ? { label: "Cancelled", tone: "bad" }
     : gone
-      ? gone
+      ? { label: gone, tone: "secondary" }
       : minutes == null
-        ? scheduled
-          ? "No live delay"
-          : "No estimate"
-        : minutes > 0
-          ? `+${minutes} min`
-          : minutes < 0
-            ? `${Math.abs(minutes)} min early`
-            : "On time";
+        ? {
+            label: scheduled ? "No live delay" : "No estimate",
+            tone: "secondary",
+          }
+        : delayStatus(minutes);
 
   return (
     <Figures
       variant="small"
-      tone={
-        cancelled
-          ? "bad"
-          : gone
-            ? "secondary"
-            : (minutes ?? 0) >= 15
-              ? "bad"
-              : (minutes ?? 0) > 0
-                ? "warn"
-                : minutes === 0
-                  ? "ok"
-                  : "secondary"
-      }
+      tone={tone}
       style={{ textAlign: "right", maxWidth: "30%" }}
     >
       {label}

@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { COUNTRY_BOARD } from "../graphql/queries";
 import { usePollingQuery } from "../utils/usePollingQuery";
-import { delayTone, formatTime, parseRailTimestamp, shortDelay } from "../utils/format";
-import { Card, DelayPill, Empty, Icon, MiniStat, SearchInput, Segmented } from "./ui";
+import { formatTime, parseRailTimestamp } from "../utils/format";
+import Picker from "./Picker";
+import { Card, DelayPill, Empty, Icon, SearchInput, Segmented } from "./ui";
 
 interface BoardEvent {
   trainCode: string;
@@ -44,7 +45,10 @@ const modes: { value: Mode; label: string }[] = [
   { value: "all", label: "Everything" },
 ];
 
-const windowOptions = [15, 30, 60, 90, 180];
+const windowOptions = [15, 30, 60, 90, 180].map((minutes) => ({
+  value: String(minutes),
+  label: `Next ${minutes} min`,
+}));
 
 const updatedFormat = new Intl.DateTimeFormat("en-IE", {
   timeZone: "Europe/Dublin",
@@ -92,19 +96,9 @@ function kindLabel(row: BoardEvent) {
   return "—";
 }
 
-function pressureScore(row: BoardEvent) {
-  const delay = row.lateMinutes ?? 0;
-  const due = row.dueIn ?? 999;
-  if (delay >= 15) return 8;
-  if (delay >= 5) return 5;
-  if (due >= 0 && due <= 5) return 3;
-  if (due >= 0 && due <= 10) return 2;
-  return 0;
-}
-
 function rowTone(row: BoardEvent) {
   if ((row.lateMinutes ?? 0) >= 15) return "bad";
-  if ((row.lateMinutes ?? 0) >= 5) return "warn";
+  if ((row.lateMinutes ?? 0) > 5) return "warn";
   return undefined;
 }
 
@@ -131,54 +125,9 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
     return Number.isNaN(parsed.getTime()) ? null : parsed;
   }, [rows]);
   const trains = data?.trains ?? [];
-  const delayed = trains.filter((train) => (train.lateMinutes ?? 0) >= 5).length;
+  const delayed = trains.filter((train) => (train.lateMinutes ?? 0) > 5).length;
   const severe = trains.filter((train) => (train.lateMinutes ?? 0) >= 15).length;
   const dueSoon = trains.filter((train) => train.dueIn != null && train.dueIn <= 10).length;
-  const topDelay =
-    rows.reduce<BoardEvent | null>((top, row) => {
-      if (!top) return row;
-      return (row.lateMinutes ?? 0) > (top.lateMinutes ?? 0) ? row : top;
-    }, null) ?? null;
-  const worstDelay = topDelay?.lateMinutes ?? 0;
-  const hasDelaySpotlight = topDelay != null && worstDelay > 0;
-  const busiestStation = useMemo(() => {
-    const stations = new Map<
-      string,
-      {
-        stationCode: string;
-        stationDesc: string;
-        due: number;
-        late: number;
-        severe: number;
-        score: number;
-        worstDelay: number;
-      }
-    >();
-
-    for (const row of rows) {
-      const current = stations.get(row.stationCode) ?? {
-        stationCode: row.stationCode,
-        stationDesc: row.stationDesc,
-        due: 0,
-        late: 0,
-        severe: 0,
-        score: 0,
-        worstDelay: 0,
-      };
-      const delay = row.lateMinutes ?? 0;
-      if (row.dueIn != null && row.dueIn >= 0 && row.dueIn <= 10) current.due += 1;
-      if (delay >= 5) current.late += 1;
-      if (delay >= 15) current.severe += 1;
-      current.score += pressureScore(row);
-      current.worstDelay = Math.max(current.worstDelay, delay);
-      stations.set(row.stationCode, current);
-    }
-
-    return [...stations.values()]
-      .filter((station) => station.score > 0)
-      .sort((a, b) => b.score - a.score || b.worstDelay - a.worstDelay)
-      .slice(0, compact ? 2 : 4);
-  }, [compact, rows]);
   const boardState =
     severe > 0
       ? `${severe} severe ${severe === 1 ? "delay needs" : "delays need"} attention`
@@ -192,9 +141,7 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
   const visibleRows = useMemo(() => {
     const byMode =
       mode === "critical"
-        ? rows.filter(
-            (row) => (row.lateMinutes ?? 0) >= 5 || (row.dueIn != null && row.dueIn <= 10),
-          )
+        ? rows.filter((row) => (row.lateMinutes ?? 0) > 5 || (row.dueIn != null && row.dueIn <= 10))
         : mode === "soon"
           ? rows
               .filter((row) => row.dueIn != null && row.dueIn >= -2)
@@ -256,18 +203,14 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
     >
       <div className="flex flex-wrap items-center gap-2 px-5 pb-4">
         <Segmented label="Board filter" options={modes} value={mode} onChange={setMode} />
-        <select
-          value={windowMinutes}
-          onChange={(event) => setWindowMinutes(Number(event.target.value))}
-          className="control"
-          aria-label="Board time window"
-        >
-          {windowOptions.map((option) => (
-            <option key={option} value={option}>
-              Next {option} min
-            </option>
-          ))}
-        </select>
+        <Picker
+          label="Board time window"
+          value={String(windowMinutes)}
+          options={windowOptions}
+          placeholder="Choose a time"
+          emptyText="No matching time."
+          onChange={({ value }) => setWindowMinutes(Number(value))}
+        />
         <SearchInput
           value={filter}
           onChange={setFilter}
@@ -276,69 +219,6 @@ export default function CountryBoard({ limit = 90, minutes = 45, compact = false
           className="w-full sm:ml-auto sm:w-64"
         />
       </div>
-
-      <div className="grid grid-cols-2 gap-2 px-5 pb-4 md:grid-cols-4">
-        <MiniStat label="Due in 10 min" value={dueSoon} />
-        <MiniStat label="Late 5 min+" value={delayed} tone={delayed > 0 ? "warn" : undefined} />
-        <MiniStat label="Severe 15 min+" value={severe} tone={severe > 0 ? "bad" : undefined} />
-        <MiniStat label="Worst delay" value={shortDelay(worstDelay)} />
-      </div>
-
-      {hasDelaySpotlight || busiestStation.length > 0 ? (
-        <div
-          className={`grid items-start gap-3 px-5 pb-5 ${compact ? "grid-cols-1" : "lg:grid-cols-[minmax(0,1fr)_380px]"}`}
-        >
-          {hasDelaySpotlight ? (
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-line p-4">
-              <div className="min-w-0">
-                <div className="text-[12.5px] font-semibold text-muted">
-                  Biggest delay right now
-                </div>
-                <div className="mt-1 break-words text-[17px] font-semibold tracking-[-0.01em]">
-                  {routeLabel(topDelay)}
-                </div>
-                <div className="mt-1 break-words text-[13px] text-muted">
-                  <span className="code">{topDelay.trainCode}</span> at {topDelay.stationDesc} ·{" "}
-                  {eventTime(topDelay)} ·{" "}
-                  {topDelay.lastLocation || topDelay.status || "location pending"}
-                </div>
-              </div>
-              <div
-                className="tone-block shrink-0 px-4 py-2.5 text-right"
-                data-tone={delayTone(topDelay.lateMinutes)}
-              >
-                <div className="text-[26px] font-semibold leading-none tracking-[-0.03em]">
-                  +{topDelay.lateMinutes}
-                </div>
-                <div className="mt-1 text-[11.5px] font-semibold">min late</div>
-              </div>
-            </div>
-          ) : null}
-          {!compact && busiestStation.length > 0 ? (
-            <div className="rounded-2xl border border-line p-4">
-              <div className="mb-2 text-[12.5px] font-semibold text-muted">
-                Stations under pressure
-              </div>
-              <ul className="space-y-2">
-                {busiestStation.map((station) => (
-                  <li
-                    key={station.stationCode}
-                    className="flex items-center justify-between gap-3 text-[14px]"
-                  >
-                    <div className="min-w-0">
-                      <div className="break-words font-semibold">{station.stationDesc}</div>
-                      <div className="text-[12.5px] text-muted">
-                        {station.due} due · {station.late} late · {station.severe} severe
-                      </div>
-                    </div>
-                    <DelayPill minutes={station.worstDelay} />
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
 
       {fetching && rows.length === 0 ? (
         <Empty className="border-t border-line">Loading the live board…</Empty>

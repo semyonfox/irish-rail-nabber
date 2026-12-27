@@ -36,6 +36,8 @@ fn required_utc_datetime_to_string(dt: &DateTime<Utc>) -> String {
 #[derive(SimpleObject)]
 pub struct Station {
     pub station_code: String,
+    /// The code to offer passengers. Stations with separate fast and slow line codes share one.
+    pub main_code: String,
     pub station_desc: String,
     pub station_type: Option<String>,
     pub is_dart: Option<bool>,
@@ -46,6 +48,7 @@ pub struct Station {
 impl From<StationRow> for Station {
     fn from(r: StationRow) -> Self {
         Self {
+            main_code: super::rail_trip::station_codes(&r.station_code)[0].to_owned(),
             station_code: r.station_code,
             station_desc: r.station_desc,
             station_type: r.station_type,

@@ -46,6 +46,7 @@ def _normalized_incrementality(value: object) -> str:
 
 @dataclass(frozen=True, slots=True)
 class ParsedTripFreshness:
+    service_date: date | None
     trip_instance_key: str
     trip_id: str | None
     route_id: str | None
@@ -212,6 +213,7 @@ def _parse_trip_update_entity(
         vehicle_id,
     )
     freshness = ParsedTripFreshness(
+        service_date=service_date,
         trip_instance_key=instance_key,
         trip_id=trip_id,
         route_id=route_id,

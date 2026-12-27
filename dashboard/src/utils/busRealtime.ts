@@ -1,3 +1,12 @@
+export const busDateTime = new Intl.DateTimeFormat("en-IE", {
+  timeZone: "Europe/Dublin",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
 export interface BusRealtimeStatus {
   lastSuccessAt: string | null;
   vehiclesLastSuccessAt?: string | null;

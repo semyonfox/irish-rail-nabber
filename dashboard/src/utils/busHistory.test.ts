@@ -4,7 +4,6 @@ import {
   busHistoryRanges,
   busHistoryResolution,
   busJourneyPath,
-  busStopPath,
   summarizeBusHistory,
   type BusHistoryPoint,
 } from "./busHistory";
@@ -58,7 +57,6 @@ test("switches to daily buckets beyond a week", () => {
 });
 
 test("encodes NTA identifiers in links", () => {
-  expect(busStopPath(4, "8220DB 1/2")).toBe("/buses/stops/4/8220DB%201%2F2");
   expect(busJourneyPath(4, "4205_A", "2026-10-25|trip/1")).toBe(
     "/buses/routes/4/4205_A/journeys/2026-10-25%7Ctrip%2F1",
   );

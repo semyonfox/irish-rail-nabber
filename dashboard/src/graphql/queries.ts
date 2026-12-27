@@ -27,6 +27,7 @@ export const STATIONS = gql`
   query Stations($stationType: String, $isDart: Boolean) {
     stations(stationType: $stationType, isDart: $isDart) {
       stationCode
+      mainCode
       stationDesc
       stationType
       isDart
@@ -171,7 +172,6 @@ export const TRAIN_JOURNEY = gql`
       expectedDeparture
       actualArrival
       actualDeparture
-      stopType
     }
   }
 `;

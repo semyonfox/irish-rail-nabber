@@ -14,9 +14,8 @@ pipeline {
     APP_REPO = 'https://github.com/semyonfox/irish-rail-nabber.git'
     APP_BRANCH = 'main'
     STACK_DIR = '/home/semyon/server-stacks/irish-rail'
-    // the build and the live stack both use server's own daemon
+    // the pulled images and the live stack both use server's own daemon
     DEPLOY_DOCKER_HOST = 'unix:///var/run/docker.sock'
-    CACHE_ROOT = '/home/jenkins/cache/buildkit'
     DAEMON_IMAGE_REPO = 'irish-rail-nabber-daemon'
     API_IMAGE_REPO = 'irish-rail-nabber-api'
     DASHBOARD_IMAGE_REPO = 'irish-rail-nabber-dashboard'
@@ -31,6 +30,15 @@ pipeline {
           branches: [[name: "*/${env.APP_BRANCH}"]],
           userRemoteConfigs: [[url: env.APP_REPO, credentialsId: 'github-pat']]
         ])
+        script {
+          def byHand = currentBuild.getBuildCauses('hudson.model.Cause$UserIdCause').size() > 0
+          if (!byHand && sh(returnStatus: true, script: 'scripts/already-live.sh') == 0) {
+            def commit = sh(returnStdout: true, script: 'git rev-parse --short=7 HEAD').trim()
+            currentBuild.description = "${commit} is already live"
+            currentBuild.result = 'NOT_BUILT'
+            error("${commit} is already live and healthy, nothing to deploy")
+          }
+        }
       }
     }
 
@@ -38,94 +46,36 @@ pipeline {
       steps {
         withCredentials([usernamePassword(credentialsId: 'github-pat', usernameVariable: 'GITHUB_USERNAME', passwordVariable: 'GITHUB_TOKEN')]) {
           sh '''
-            GITHUB_REPOSITORY=semyonfox/irish-rail-nabber \
-            GITHUB_REQUIRED_CHECKS='Python scripts (3.11),Python scripts (3.15),Repository hygiene,Dashboard,Rust API' \
+            GITHUB_REPOSITORY=semyonfox/irish-rail-nabber GITHUB_CHECK_INTERVAL_SECONDS=5 GITHUB_CHECK_ATTEMPTS=180 \
+            GITHUB_REQUIRED_CHECKS='Python scripts (3.11),Python scripts (3.15),Repository hygiene,Dashboard,Rust API,Daemon image,API image,Dashboard image' \
               /home/semyon/server-stacks/jenkins/scripts/wait-for-github-ci.sh
           '''
         }
       }
     }
 
-    stage('Verify Buildx builder') {
-      steps {
-        sh '''
-          set -eu
-          docker buildx inspect jenkins-cache --bootstrap | grep -Eq '^Driver:[[:space:]]+docker-container$'
-        '''
-      }
-    }
-
-    stage('Build images') {
+    stage('Pull images') {
       parallel {
         stage('Daemon') {
           steps {
             sh '''
-              set -eu
-              SHORT_COMMIT=$(git rev-parse --short=7 HEAD)
-              IMAGE="${DAEMON_IMAGE_REPO}:${SHORT_COMMIT}"
-              CACHE_DIR="${CACHE_ROOT}/irish-rail-prod-daemon"
-
-              rm -rf "${CACHE_DIR}-new"
-              mkdir -p "$CACHE_DIR"
-              docker buildx build --builder jenkins-cache --load \
-                --cache-from type=local,src="$CACHE_DIR" \
-                --cache-to type=local,dest="${CACHE_DIR}-new",mode=max \
-                --label app=irish-rail-nabber-daemon \
-                --label environment=prod \
-                --label git-commit="$(git rev-parse HEAD)" \
-                --label jenkins-build="$BUILD_TAG" \
-                -t "$IMAGE" .
-              rm -rf "$CACHE_DIR"
-              mv "${CACHE_DIR}-new" "$CACHE_DIR"
-              docker tag "$IMAGE" "${DAEMON_IMAGE_REPO}:latest"
+              scripts/pull-image.sh daemon "$DAEMON_IMAGE_REPO" "irish_rail_daemon irish_bus_daemon" \
+                . ':!dashboard' ':!mobile' ':!docs' ':!tools' ':!scripts' ':!.github' ':!*.md' \
+                ':!test_*.py' ':!Jenkinsfile' ':!api/src' ':!api/Cargo.toml' ':!api/Cargo.lock' ':!api/Dockerfile'
             '''
           }
         }
         stage('API') {
           steps {
             sh '''
-              set -eu
-              SHORT_COMMIT=$(git rev-parse --short=7 HEAD)
-              IMAGE="${API_IMAGE_REPO}:${SHORT_COMMIT}"
-              CACHE_DIR="${CACHE_ROOT}/irish-rail-prod-api"
-
-              rm -rf "${CACHE_DIR}-new"
-              mkdir -p "$CACHE_DIR"
-              docker buildx build --builder jenkins-cache --load \
-                --cache-from type=local,src="$CACHE_DIR" \
-                --cache-to type=local,dest="${CACHE_DIR}-new",mode=max \
-                --label app=irish-rail-nabber-api \
-                --label environment=prod \
-                --label git-commit="$(git rev-parse HEAD)" \
-                --label jenkins-build="$BUILD_TAG" \
-                -t "$IMAGE" ./api
-              rm -rf "$CACHE_DIR"
-              mv "${CACHE_DIR}-new" "$CACHE_DIR"
-              docker tag "$IMAGE" "${API_IMAGE_REPO}:latest"
+              scripts/pull-image.sh api "$API_IMAGE_REPO" irish_rail_api api
             '''
           }
         }
         stage('Dashboard') {
           steps {
             sh '''
-              set -eu
-              SHORT_COMMIT=$(git rev-parse --short=7 HEAD)
-              IMAGE="${DASHBOARD_IMAGE_REPO}:${SHORT_COMMIT}"
-              CACHE_DIR="${CACHE_ROOT}/irish-rail-prod-dashboard"
-
-              rm -rf "${CACHE_DIR}-new"
-              mkdir -p "$CACHE_DIR"
-              docker buildx build --builder jenkins-cache --load \
-                --cache-from type=local,src="$CACHE_DIR" \
-                --cache-to type=local,dest="${CACHE_DIR}-new",mode=max \
-                --label app=irish-rail-nabber-dashboard \
-                --label environment=prod \
-                --label git-commit="$(git rev-parse HEAD)" \
-                --label jenkins-build="$BUILD_TAG" \
-                -t "$IMAGE" ./dashboard
-              rm -rf "$CACHE_DIR"
-              mv "${CACHE_DIR}-new" "$CACHE_DIR"
-              docker tag "$IMAGE" "${DASHBOARD_IMAGE_REPO}:latest"
+              scripts/pull-image.sh dashboard "$DASHBOARD_IMAGE_REPO" irish_rail_dashboard dashboard
             '''
           }
         }
@@ -133,6 +83,9 @@ pipeline {
     }
 
     stage('Candidate smoke') {
+      when {
+        expression { sh(returnStatus: true, script: 'ls .changed-*') == 0 }
+      }
       steps {
         sh '''
           set -eu
@@ -253,6 +206,9 @@ pipeline {
     }
 
     stage('Deploy with rollback') {
+      when {
+        expression { sh(returnStatus: true, script: 'ls .changed-*') == 0 }
+      }
       environment {
         DOCKER_HOST = "${env.DEPLOY_DOCKER_HOST}"
       }
@@ -357,7 +313,7 @@ pipeline {
             exit 1
           fi
 
-          if ! compose up -d --no-build --no-deps --force-recreate daemon bus-daemon api dashboard; then
+          if ! compose up -d --no-build --no-deps daemon bus-daemon api dashboard; then
             rollback
             exit 1
           fi

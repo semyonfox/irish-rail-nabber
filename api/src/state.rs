@@ -1,5 +1,6 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
+use chrono::NaiveDate;
 use moka::future::Cache;
 use sqlx::PgPool;
 
@@ -8,13 +9,19 @@ use crate::schema::bus_history::{
     BusHistoryPoint, BusJourney, BusRoute, BusRouteStopDelay, BusStopStats,
 };
 use crate::schema::bus_live::{BusBunch, BusServiceNotice, ShapeKey};
+use crate::schema::bus_places::BusPlace;
 use crate::schema::bus_published::{BusPublishedDataset, BusPublishedPage};
+use crate::schema::bus_stop_search::SearchableStop;
 use crate::schema::rail_freshness::RailFeedStatus;
-use crate::schema::types::{
-    BusDeparture, BusRealtimeStatus, BusRouteDelay, BusRouteShape, BusStop, BusVehicle,
-    DelayHistoryPoint, NetworkSummary, RouteReliability, StationDelayStats,
+use crate::schema::rail_trip::{
+    trouble::{Normal, Passing},
+    RailTrip, TripKey,
 };
-use crate::schema::AppSchema;
+use crate::schema::types::{
+    BusDeparture, BusRealtimeStatus, BusRouteDelay, BusRouteShape, BusVehicle, DelayHistoryPoint,
+    NetworkSummary, RouteReliability, StationDelayStats,
+};
+use crate::schema::{AppSchema, PositionCache};
 
 #[derive(Clone)]
 pub struct QueryCache {
@@ -30,16 +37,22 @@ pub struct QueryCache {
     pub station_delay_stats: Cache<String, Arc<Vec<StationDelayStats>>>,
     pub network_summary: Cache<(), Arc<NetworkSummary>>,
     pub route_reliability: Cache<String, Arc<Vec<RouteReliability>>>,
-    pub bus_stops: Cache<String, Arc<Vec<BusStop>>>,
+    pub live_bus_operators: Cache<(), Arc<HashSet<String>>>,
+    pub(crate) bus_stops: Cache<(), Arc<Vec<SearchableStop>>>,
     pub bus_stop_boards: Cache<String, Arc<Vec<BusDeparture>>>,
     pub bus_route_delays: Cache<String, Arc<Vec<BusRouteDelay>>>,
     pub bus_vehicles: Cache<String, Arc<Vec<BusVehicle>>>,
+    pub bus_places: Cache<(), Arc<Vec<BusPlace>>>,
     pub bus_live_route_shapes: Cache<i32, Arc<Vec<BusRouteShape>>>,
     pub bus_scheduled_route_shapes: Cache<String, Arc<Vec<BusRouteShape>>>,
     pub bus_shape_geometry: Cache<ShapeKey, Arc<Vec<LatLon>>>,
+    pub(crate) bus_positions: PositionCache,
     pub bus_bunching: Cache<(), Arc<Vec<BusBunch>>>,
     pub bus_service_notices: Cache<(), Arc<Vec<BusServiceNotice>>>,
     pub bus_realtime_status: Cache<(), Arc<BusRealtimeStatus>>,
+    pub rail_passings: Cache<(), Arc<Vec<Passing>>>,
+    pub rail_normals: Cache<NaiveDate, Arc<Vec<Normal>>>,
+    pub rail_trips: Cache<TripKey, Arc<RailTrip>>,
     pub rail_feed_status: Cache<(), Arc<Vec<RailFeedStatus>>>,
 }
 
@@ -59,18 +72,24 @@ impl QueryCache {
             station_delay_stats: cache(Duration::from_secs(60), 32),
             network_summary: cache(Duration::from_secs(10), 1),
             route_reliability: cache(Duration::from_secs(60), 32),
-            bus_stops: cache(Duration::from_secs(900), 256),
+            live_bus_operators: cache(Duration::from_secs(21_600), 1),
+            bus_stops: cache(Duration::from_secs(900), 1),
             bus_stop_boards: cache(Duration::from_secs(20), 1_024),
             bus_route_delays: cache(Duration::from_secs(60), 128),
             bus_vehicles: cache(Duration::from_secs(30), 128),
+            bus_places: cache(Duration::from_secs(30), 1),
             bus_live_route_shapes: cache(Duration::from_secs(30), 8),
             bus_scheduled_route_shapes: cache(Duration::from_secs(900), 256),
             // shapes are fixed per feed version, so this only bounds memory
             // across a feed change. a day covers every shape a day's buses use
             bus_shape_geometry: cache(Duration::from_secs(86_400), 20_000),
+            bus_positions: PositionCache::new(),
             bus_bunching: cache(Duration::from_secs(30), 1),
             bus_service_notices: cache(Duration::from_secs(60), 1),
             bus_realtime_status: cache(Duration::from_secs(15), 1),
+            rail_passings: cache(Duration::from_secs(30), 1),
+            rail_normals: cache(Duration::from_secs(10_800), 2),
+            rail_trips: cache(Duration::from_secs(8), 512),
             rail_feed_status: cache(Duration::from_secs(15), 1),
         }
     }

@@ -1,24 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import * as maplibregl from "maplibre-gl";
 
 import { busMotionPath, busMotionPosition } from "../utils/busMotion";
 import { useTheme } from "../theme";
-import { busFeedState, type BusRealtimeStatus } from "../utils/busRealtime";
 import { busShapeCoordinates, busShapeRouteLabel, type BusRouteShape } from "../utils/busShapes";
-import {
-  busVehicleKey,
-  busVehicleRoute,
-  humanizeGtfsValue,
-  speedKmh,
-  type BusVehicle,
-} from "../utils/busVehicles";
-import {
-  noticeCategoryLabel,
-  noticesForRoute,
-  type BusBunch,
-  type BusServiceNotice,
-} from "../utils/busConditions";
-import { Icon, Sheet } from "./ui";
+import { busVehicleKey, busVehicleRoute, type BusVehicle } from "../utils/busVehicles";
+import type { BusStop } from "../utils/useBusStops";
+import { Icon } from "./ui";
 import {
   applyIrelandMapTheme,
   createIrelandMap,
@@ -44,20 +33,6 @@ const VEHICLE_HIT_LAYER_ID = "live-buses-hit";
 const VEHICLE_LABEL_LAYER_ID = "live-buses-label";
 const LABEL_FONT = ["Noto Sans Medium"];
 
-const timeFormat = new Intl.DateTimeFormat("en-IE", {
-  timeZone: "Europe/Dublin",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hour12: false,
-});
-
-function updateTime(value: string | null) {
-  if (!value) return "Time unavailable";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Time unavailable" : timeFormat.format(date);
-}
-
 function lineFeature(
   coordinates: [number, number][],
   properties: FeatureProperties,
@@ -73,7 +48,6 @@ const motionMs = () => (window.matchMedia("(prefers-reduced-motion: reduce)").ma
 
 const isSelected: maplibregl.ExpressionSpecification = ["==", ["get", "selected"], true];
 const isDimmed: maplibregl.ExpressionSpecification = ["==", ["get", "dimmed"], true];
-const isBunched: maplibregl.ExpressionSpecification = ["==", ["get", "bunched"], true];
 
 // every live route at once is several hundred lines, so they stay a faint
 // network sketch and only the selected route is drawn strongly
@@ -99,13 +73,6 @@ const vehicleColor = (palette: TransitMapPalette): maplibregl.ExpressionSpecific
   palette.ink,
   palette.bus,
 ];
-const vehicleStroke = (palette: TransitMapPalette): maplibregl.ExpressionSpecification => [
-  "case",
-  isBunched,
-  palette.alert,
-  palette.casing,
-];
-
 function vehiclePaint(palette: TransitMapPalette): maplibregl.CircleLayerSpecification["paint"] {
   return {
     "circle-radius": [
@@ -123,45 +90,27 @@ function vehiclePaint(palette: TransitMapPalette): maplibregl.CircleLayerSpecifi
     ],
     "circle-color": vehicleColor(palette),
     "circle-opacity": ["case", isDimmed, 0.25, 0.95],
-    "circle-stroke-color": vehicleStroke(palette),
+    "circle-stroke-color": palette.casing,
     "circle-stroke-opacity": ["case", isDimmed, 0.25, 1],
-    "circle-stroke-width": [
-      "interpolate",
-      ["linear"],
-      ["zoom"],
-      8,
-      ["case", isBunched, 1, 0],
-      11,
-      ["case", isBunched, 2.5, 1],
-    ],
+    "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 8, 0, 11, 1],
   };
 }
 
 export default function BusVehicleMap({
   vehicles,
   routeShapes,
-  realtimeStatus,
-  fetching,
-  shapesFetching,
-  shapeMode,
-  shapeFocusKey,
-  selectedKey,
-  onSelect,
-  bunches,
-  notices,
+  stop,
+  selected,
+  linkTo,
 }: {
   vehicles: BusVehicle[];
   routeShapes: BusRouteShape[];
-  realtimeStatus: BusRealtimeStatus | null;
-  fetching: boolean;
-  shapesFetching: boolean;
-  shapeMode: "live" | "scheduled";
-  shapeFocusKey: string;
-  selectedKey: string | null;
-  onSelect: (key: string | null) => void;
-  bunches: BusBunch[];
-  notices: BusServiceNotice[];
+  stop?: BusStop;
+  selected?: BusVehicle;
+  linkTo?: (vehicle: BusVehicle) => string;
 }) {
+  const navigate = useNavigate();
+  const selectedKey = selected ? busVehicleKey(selected) : null;
   const { theme } = useTheme();
   const palette = transitMapPalette(theme);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -169,35 +118,13 @@ export default function BusVehicleMap({
   const lastFitKeyRef = useRef<string | null>(null);
   const followedKeyRef = useRef<string | null>(null);
   const [mapReady, setMapReady] = useState(false);
-  const [mapError, setMapError] = useState<string | null>(null);
+  const [mapError, setMapError] = useState(false);
 
-  const selectedVehicle = useMemo(
-    () => vehicles.find((vehicle) => busVehicleKey(vehicle) === selectedKey) ?? null,
-    [selectedKey, vehicles],
-  );
-
-  const feedState = busFeedState(realtimeStatus, fetching && realtimeStatus == null);
   const shapeCoordinates = useMemo(
     () => new Map(routeShapes.map((shape) => [shape.shapeId, busShapeCoordinates(shape)])),
     [routeShapes],
   );
-  const selectedRouteId = selectedVehicle?.routeId ?? null;
-  const bunchedTripIds = useMemo(
-    () => new Set(bunches.flatMap((bunch) => bunch.tripIds)),
-    [bunches],
-  );
-  const selectedTripId = selectedVehicle?.tripId ?? null;
-  const selectedBunch = useMemo(
-    () =>
-      selectedTripId
-        ? (bunches.find((bunch) => bunch.tripIds.includes(selectedTripId)) ?? null)
-        : null,
-    [bunches, selectedTripId],
-  );
-  const selectedNotices = useMemo(
-    () => noticesForRoute(notices, selectedRouteId),
-    [notices, selectedRouteId],
-  );
+  const selectedRouteId = selected?.routeId ?? null;
 
   const containerRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -210,8 +137,8 @@ export default function BusVehicleMap({
           theme,
           'Bus data: <a href="https://www.nationaltransport.ie/" target="_blank" rel="noreferrer">NTA</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>',
         );
-      } catch (error) {
-        setMapError(error instanceof Error ? error.message : "Map unavailable");
+      } catch {
+        setMapError(true);
         return;
       }
 
@@ -294,9 +221,9 @@ export default function BusVehicleMap({
             },
           });
           setMapReady(true);
-        } catch (error) {
+        } catch {
           setMapReady(false);
-          setMapError(error instanceof Error ? error.message : "Map unavailable");
+          setMapError(true);
           map.remove();
           mapRef.current = null;
         }
@@ -326,7 +253,7 @@ export default function BusVehicleMap({
     map.setPaintProperty(ROUTE_LABEL_LAYER_ID, "text-color", next.label);
     map.setPaintProperty(ROUTE_LABEL_LAYER_ID, "text-halo-color", next.labelHalo);
     map.setPaintProperty(VEHICLE_LAYER_ID, "circle-color", vehicleColor(next));
-    map.setPaintProperty(VEHICLE_LAYER_ID, "circle-stroke-color", vehicleStroke(next));
+    map.setPaintProperty(VEHICLE_LAYER_ID, "circle-stroke-color", next.casing);
     map.setPaintProperty(VEHICLE_LABEL_LAYER_ID, "text-color", next.label);
     map.setPaintProperty(VEHICLE_LABEL_LAYER_ID, "text-halo-color", next.labelHalo);
   }, [mapReady, theme]);
@@ -352,14 +279,13 @@ export default function BusVehicleMap({
     setSourceData(mapRef.current, ROUTE_SOURCE_ID, featureCollection(features));
 
     // a selected bus owns the camera, so feed dropouts don't refit around it
-    if (vehicles.length > 0 || features.length === 0 || selectedKey) return;
+    if (vehicles.length > 0 || features.length === 0 || selectedKey || stop) return;
     const shapeSignature = routeShapes.map((shape) => shape.shapeId).join(",");
-    const fitKey = `${shapeMode}:${shapeFocusKey}:${shapeSignature}`;
-    if (lastFitKeyRef.current === fitKey) return;
+    if (lastFitKeyRef.current === shapeSignature) return;
 
     const coordinates = [...shapeCoordinates.values()].flat();
     if (coordinates.length === 0) return;
-    lastFitKeyRef.current = fitKey;
+    lastFitKeyRef.current = shapeSignature;
     const bounds = new maplibregl.LngLatBounds(coordinates[0], coordinates[0]);
     for (const coordinate of coordinates.slice(1)) bounds.extend(coordinate);
     mapRef.current.fitBounds(bounds, { padding: 48, maxZoom: 11, duration: motionMs() });
@@ -369,8 +295,7 @@ export default function BusVehicleMap({
     selectedKey,
     selectedRouteId,
     shapeCoordinates,
-    shapeFocusKey,
-    shapeMode,
+    stop,
     vehicles.length,
   ]);
 
@@ -380,7 +305,8 @@ export default function BusVehicleMap({
 
     const selectVehicle = (event: maplibregl.MapLayerMouseEvent) => {
       const key = event.features?.[0]?.properties?.vehicleKey;
-      if (typeof key === "string") onSelect(key);
+      const vehicle = vehicles.find((item) => busVehicleKey(item) === key);
+      if (vehicle && linkTo) navigate(linkTo(vehicle));
     };
     const enter = () => {
       map.getCanvas().style.cursor = "pointer";
@@ -397,7 +323,7 @@ export default function BusVehicleMap({
       map.off("mouseenter", VEHICLE_HIT_LAYER_ID, enter);
       map.off("mouseleave", VEHICLE_HIT_LAYER_ID, leave);
     };
-  }, [mapReady, onSelect]);
+  }, [mapReady, linkTo, navigate, vehicles]);
 
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
@@ -431,12 +357,6 @@ export default function BusVehicleMap({
           routeLabel: busVehicleRoute(vehicle),
           selected: busVehicleKey(vehicle) === selectedKey,
           dimmed: selectedRouteId != null && vehicle.routeId !== selectedRouteId,
-          // only on the selected route, or every busy corridor glows
-          bunched:
-            selectedRouteId != null &&
-            vehicle.routeId === selectedRouteId &&
-            vehicle.tripId != null &&
-            bunchedTripIds.has(vehicle.tripId),
         });
       });
       setSourceData(mapRef.current, VEHICLE_SOURCE_ID, featureCollection(features));
@@ -444,12 +364,13 @@ export default function BusVehicleMap({
     };
     draw(started);
     return () => cancelAnimationFrame(frame);
-  }, [bunchedTripIds, mapReady, selectedKey, selectedRouteId, shapeCoordinates, vehicles]);
+  }, [mapReady, selectedKey, selectedRouteId, shapeCoordinates, vehicles]);
 
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
 
-    if (vehicles.length === 0 || lastFitKeyRef.current === "vehicles" || selectedKey) return;
+    if (vehicles.length === 0 || lastFitKeyRef.current === "vehicles" || selectedKey || stop)
+      return;
     lastFitKeyRef.current = "vehicles";
     if (vehicles.length === 1) {
       mapRef.current.easeTo({
@@ -468,7 +389,23 @@ export default function BusVehicleMap({
       bounds.extend([vehicle.longitude, vehicle.latitude]);
     }
     mapRef.current.fitBounds(bounds, { padding: 48, maxZoom: 10, duration: motionMs() });
-  }, [mapReady, selectedKey, vehicles]);
+  }, [mapReady, selectedKey, stop, vehicles]);
+
+  const stopLatitude = stop?.latitude;
+  const stopLongitude = stop?.longitude;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapReady || !map || stopLatitude == null || stopLongitude == null) return;
+    const pin = document.createElement("span");
+    pin.className = "stop-marker";
+    const marker = new maplibregl.Marker({ element: pin })
+      .setLngLat([stopLongitude, stopLatitude])
+      .addTo(map);
+    if (!selectedKey) map.jumpTo({ center: [stopLongitude, stopLatitude], zoom: 13 });
+    return () => {
+      marker.remove();
+    };
+  }, [mapReady, selectedKey, stopLatitude, stopLongitude]);
 
   // a bus picked from the list can be off screen, so bring it into view once
   // per selection. polls move it later but shouldn't drag the camera along
@@ -478,75 +415,15 @@ export default function BusVehicleMap({
       followedKeyRef.current = null;
       return;
     }
-    if (!mapReady || !map || !selectedVehicle || followedKeyRef.current === selectedKey) return;
+    if (!mapReady || !map || !selected || followedKeyRef.current === selectedKey) return;
     followedKeyRef.current = selectedKey;
-    // above 900px the summary card overlays the left of the map and the
-    // details sheet the right, so only the strip between them counts
-    const wide = window.matchMedia("(min-width: 901px)").matches;
-    const left = wide ? 340 : 0;
-    const right = wide ? 440 : 0;
-
-    // a bunch only reads as one on screen together, so frame every bus in it
-    const group = selectedBunch
-      ? vehicles.filter(
-          (vehicle) => vehicle.tripId != null && selectedBunch.tripIds.includes(vehicle.tripId),
-        )
-      : [];
-    if (group.length > 1) {
-      const bounds = new maplibregl.LngLatBounds(
-        [group[0].longitude, group[0].latitude],
-        [group[0].longitude, group[0].latitude],
-      );
-      for (const vehicle of group.slice(1)) bounds.extend([vehicle.longitude, vehicle.latitude]);
-      map.fitBounds(bounds, {
-        padding: { top: 80, bottom: 80, left: left + 60, right: right + 60 },
-        maxZoom: 16,
-        duration: motionMs(),
-      });
-      return;
-    }
-
-    const position: [number, number] = [selectedVehicle.longitude, selectedVehicle.latitude];
-    const container = map.getContainer();
-    const point = map.project(position);
-    const visible =
-      point.x >= left &&
-      point.y >= 0 &&
-      point.x <= container.clientWidth - right &&
-      point.y <= container.clientHeight;
-    if (visible) return;
-    map.easeTo({
-      center: position,
-      offset: [(left - right) / 2, 0],
-      zoom: Math.max(map.getZoom(), 11),
-      duration: motionMs(),
-    });
-  }, [mapReady, selectedBunch, selectedKey, selectedVehicle, vehicles]);
-
-  const speed = selectedVehicle ? speedKmh(selectedVehicle.speedMetersPerSecond) : null;
-  const status = selectedVehicle ? humanizeGtfsValue(selectedVehicle.currentStatus) : null;
-  const occupancy = selectedVehicle ? humanizeGtfsValue(selectedVehicle.occupancyStatus) : null;
-  const facts: [string, string][] = selectedVehicle
-    ? (
-        [
-          ["Status", status],
-          ["Speed", speed == null ? null : `${speed} km/h`],
-          ["Occupancy", occupancy],
-          [
-            "Stop",
-            selectedVehicle.stopId ||
-              (selectedVehicle.currentStopSequence == null
-                ? null
-                : `Sequence ${selectedVehicle.currentStopSequence}`),
-          ],
-          [
-            "Bearing",
-            selectedVehicle.bearing == null ? null : `${Math.round(selectedVehicle.bearing)}°`,
-          ],
-          ["Updated", updateTime(selectedVehicle.sourceTimestamp || selectedVehicle.fetchedAt)],
-        ] satisfies [string, string | null][]
-      ).filter((fact): fact is [string, string] => Boolean(fact[1]))
-    : [];
+    const bounds = new maplibregl.LngLatBounds(
+      [selected.longitude, selected.latitude],
+      [selected.longitude, selected.latitude],
+    );
+    if (stopLatitude != null && stopLongitude != null) bounds.extend([stopLongitude, stopLatitude]);
+    map.fitBounds(bounds, { padding: 80, maxZoom: 14, duration: motionMs() });
+  }, [mapReady, selected, selectedKey, stopLatitude, stopLongitude]);
 
   return (
     <div className="bus-map-frame">
@@ -556,77 +433,6 @@ export default function BusVehicleMap({
         role="region"
         aria-label="Bus routes and live positions map"
       />
-
-      {vehicles.length === 0 && routeShapes.length === 0 ? (
-        <div className="bus-map-empty">
-          <Icon name="bus" />
-          <strong>
-            {shapesFetching
-              ? "Loading bus routes"
-              : feedState.isLive && fetching
-                ? "Loading live vehicle positions"
-                : "Bus routes unavailable"}
-          </strong>
-          <span>
-            {shapesFetching
-              ? "Routes will appear when they finish loading."
-              : "No bus positions or routes are available right now. Please try again shortly."}
-          </span>
-        </div>
-      ) : null}
-
-      {selectedVehicle ? (
-        <Sheet
-          label="bus details"
-          onClose={() => onSelect(null)}
-          eyebrow={
-            <>
-              <span className="bus-route-chip">{busVehicleRoute(selectedVehicle)}</span>Bus
-            </>
-          }
-          title={
-            selectedVehicle.headsign || selectedVehicle.routeLongName || "Destination not reported"
-          }
-          subtitle={[
-            selectedVehicle.operatorName || "Operator unavailable",
-            selectedVehicle.vehicleLabel || selectedVehicle.vehicleId,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        >
-          <dl className="bus-vehicle-facts">
-            {facts.map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-          {selectedBunch ? (
-            <p className="bus-bunched-note">
-              Bunched: {selectedBunch.tripIds.length} {busVehicleRoute(selectedVehicle)} buses
-              within {selectedBunch.spreadMetres} m, timetabled {selectedBunch.scheduledGapMinutes}{" "}
-              min apart.
-            </p>
-          ) : null}
-          {selectedNotices.length > 0 ? (
-            <section aria-label="Service notices for this route">
-              <div className="section-label">Service notices</div>
-              <ul className="bus-notice-list">
-                {selectedNotices.map((notice) => (
-                  <li key={notice.noticeId}>
-                    <span className="eyebrow">{noticeCategoryLabel(notice.category)}</span>
-                    <strong>{notice.header}</strong>
-                    {notice.description && notice.description !== notice.header ? (
-                      <p>{notice.description}</p>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-        </Sheet>
-      ) : null}
 
       {mapError ? (
         <div className="bus-map-empty">

@@ -11,9 +11,9 @@ type Snapshot<T> =
 
 export function useResource<T>(
   load: Load<T>,
-  options: { interval?: number; maxAge?: number } = {},
+  options: { enabled?: boolean; interval?: number; maxAge?: number } = {},
 ) {
-  const { interval = 0, maxAge = interval } = options;
+  const { enabled = true, interval = 0, maxAge = interval } = options;
   const [result, setResult] = useState<{
     load: Load<T>;
     snapshot: Snapshot<T>;
@@ -26,6 +26,7 @@ export function useResource<T>(
 
   useFocusEffect(
     useCallback(() => {
+      if (!enabled) return;
       let disposed = false;
       let job: { controller: AbortController; done: Promise<void> } | undefined;
       const currentCache = () =>
@@ -95,7 +96,7 @@ export function useResource<T>(
         clearInterval(timer);
         subscription.remove();
       };
-    }, [load, interval, maxAge]),
+    }, [enabled, load, interval, maxAge]),
   );
 
   const refresh = useCallback(async () => {

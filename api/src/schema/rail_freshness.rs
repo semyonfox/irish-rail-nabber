@@ -32,9 +32,9 @@ static THRESHOLDS: LazyLock<BTreeMap<String, i32>> = LazyLock::new(|| {
 #[derive(Clone, SimpleObject, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RailFeedStatus {
-    endpoint: String,
-    last_success_at: Option<String>,
-    stale: bool,
+    pub(super) endpoint: String,
+    pub(super) last_success_at: Option<String>,
+    pub(super) stale: bool,
 }
 
 pub async fn rail_feed_status(pool: &PgPool, cache: &QueryCache) -> Option<Vec<RailFeedStatus>> {

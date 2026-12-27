@@ -24,7 +24,19 @@
         "android.permission.ACCESS_FINE_LOCATION"
       ]
     },
-    "plugins": ["expo-router", "expo-secure-store", "expo-status-bar"],
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-status-bar",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon-monochrome.png",
+          "color": "#0b6b4d",
+          "defaultChannel": "trip-alerts"
+        }
+      ]
+    ],
     "web": {
       "bundler": "metro",
       "output": "single"

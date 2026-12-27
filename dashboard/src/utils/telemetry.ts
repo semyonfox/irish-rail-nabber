@@ -35,9 +35,9 @@ function validEndpoint(endpoint: string | undefined): endpoint is string {
 }
 
 export function telemetryRoute(path: string): TelemetryRoute {
-  if (path === "/" || path === "/buses") return "home";
-  if (path === "/stations" || path === "/buses/stops") return "search";
-  if (["/analytics", "/history", "/buses/network"].includes(path)) return "analysis";
+  if (path === "/") return "home";
+  if (path.startsWith("/stop/")) return "search";
+  if (path === "/data") return "analysis";
   if (path === "/account") return "settings";
   if (
     path === "/login" ||

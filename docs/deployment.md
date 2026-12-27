@@ -174,7 +174,6 @@ The private operator runbook holds emergency procedures. The production layout b
 - `/etc/cron.d/server-stacks-backups` runs the Irish Rail backup at `02:00` daily.
 - It writes a custom-format PostgreSQL archive and matching cluster-globals SQL file under `/mnt/media/backups/irish-rail/postgres/daily/`, checks the archive catalog, then imports both into the encrypted NAS restic repository.
 - The repository keeps its snapshots indefinitely; there is no automatic hourly backup or expiration policy.
-- The repository's `backup-db.sh` uses a different legacy gzip/plain-SQL layout. It is not the production backup job or a recovery source of truth.
 
 ### Targets
 
@@ -232,6 +231,8 @@ Migrations are SQL files under `migrations/`, applied in numeric order. Apply on
 docker exec -i irish_rail_db psql -v ON_ERROR_STOP=1 -U irish_data -d ireland_public \
   < migrations/<NNN>_<name>.sql
 ```
+
+GitHub builds the three images on every push to `main` and publishes them to GHCR (`.github/workflows/images.yml`). Jenkins pulls an image only when its files changed since the commit the running container was built from (`scripts/pull-image.sh`), so a failed deploy never hides a change. If none changed, for example after a docs or app change, it skips the smoke test and the deploy, and nothing restarts. If the same commit is queued twice, the second build stops after the checkout and shows as not built, with "already live" as its description. A build started by hand always runs in full. To apply a changed `stack.env`, run `docker compose up -d` in the operator stack.
 
 Run migrations before switching the API image. New API code may query a column added by the same release, so starting API and daemon together can create a temporary 500-error window. The Jenkins deployment runs the candidate daemon once with `/bin/true`, waits for every SQL file to succeed, and only then recreates the services.
 
