@@ -3,12 +3,14 @@
 # is committing. stubs instead of core.hooksPath so local hooks like pre-push keep running
 set -e
 
-hooks_dir="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
-root="$(git rev-parse --show-toplevel)"
+cd "$(dirname "$0")/.."
+[ -e .git ] || exit 0
+hooks_dir="$(git --git-dir=.git rev-parse --path-format=absolute --git-common-dir)/hooks"
 marker="# installed by scripts/install-hooks.sh"
 
 mkdir -p "$hooks_dir"
-for hook in "$root"/.githooks/*; do
+for hook in .githooks/*; do
+  [ -f "$hook" ] || continue
   name="$(basename "$hook")"
   target="$hooks_dir/$name"
   if [ -e "$target" ] && ! grep -qF "$marker" "$target"; then
