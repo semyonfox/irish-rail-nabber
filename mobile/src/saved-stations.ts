@@ -13,6 +13,7 @@ const schema = z.array(
 
 let saved: SavedStation[] = [];
 let loading: Promise<SavedStation[]> | undefined;
+let lastToggle = Promise.resolve();
 const listeners = new Set<() => void>();
 
 function set(next: SavedStation[]) {
@@ -31,10 +32,13 @@ export function loadSavedStations() {
   return loading;
 }
 
-export async function toggleSavedStation({
-  stationCode,
-  stationDesc,
-}: SavedStation) {
+// one at a time, so a failed save can't undo a later one or be stored by it
+export function toggleSavedStation(station: SavedStation) {
+  lastToggle = lastToggle.then(() => toggle(station));
+  return lastToggle;
+}
+
+async function toggle({ stationCode, stationDesc }: SavedStation) {
   await loadSavedStations();
   const before = saved;
   const others = before.filter((item) => item.stationCode !== stationCode);

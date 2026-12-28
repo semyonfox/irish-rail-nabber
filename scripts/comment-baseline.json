@@ -107,7 +107,7 @@
   "mobile/src/journey.ts": 4,
   "mobile/src/map-data.ts": 3,
   "mobile/src/notifications.ts": 4,
-  "mobile/src/saved-stations.ts": 1,
+  "mobile/src/saved-stations.ts": 2,
   "mobile/src/session.tsx": 3,
   "mobile/src/theme.ts": 2,
   "mobile/src/train-journey.tsx": 1,
