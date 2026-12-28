@@ -16,6 +16,7 @@ import {
   pointFeature,
   setSourceData,
   transitMapPalette,
+  useMapFocus,
   type FeatureProperties,
   type TransitMapPalette,
   type TransitFeature,
@@ -43,8 +44,6 @@ function lineFeature(
     properties,
   };
 }
-
-const motionMs = () => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 250);
 
 const isSelected: maplibregl.ExpressionSpecification = ["==", ["get", "selected"], true];
 const isDimmed: maplibregl.ExpressionSpecification = ["==", ["get", "dimmed"], true];
@@ -101,12 +100,14 @@ export default function BusVehicleMap({
   routeShapes,
   stop,
   selected,
+  closer = false,
   linkTo,
 }: {
   vehicles: BusVehicle[];
   routeShapes: BusRouteShape[];
   stop?: BusStop;
   selected?: BusVehicle;
+  closer?: boolean;
   linkTo?: (vehicle: BusVehicle) => string;
 }) {
   const navigate = useNavigate();
@@ -115,8 +116,6 @@ export default function BusVehicleMap({
   const palette = transitMapPalette(theme);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const previousVehiclesRef = useRef(new Map<string, BusVehicle>());
-  const lastFitKeyRef = useRef<string | null>(null);
-  const followedKeyRef = useRef<string | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState(false);
 
@@ -193,6 +192,7 @@ export default function BusVehicleMap({
             id: VEHICLE_LAYER_ID,
             type: "circle",
             source: VEHICLE_SOURCE_ID,
+            layout: { "circle-sort-key": ["case", isSelected, 1, 0] },
             paint: vehiclePaint(palette),
           });
           map.addLayer({
@@ -277,27 +277,7 @@ export default function BusVehicleMap({
     });
 
     setSourceData(mapRef.current, ROUTE_SOURCE_ID, featureCollection(features));
-
-    // a selected bus owns the camera, so feed dropouts don't refit around it
-    if (vehicles.length > 0 || features.length === 0 || selectedKey || stop) return;
-    const shapeSignature = routeShapes.map((shape) => shape.shapeId).join(",");
-    if (lastFitKeyRef.current === shapeSignature) return;
-
-    const coordinates = [...shapeCoordinates.values()].flat();
-    if (coordinates.length === 0) return;
-    lastFitKeyRef.current = shapeSignature;
-    const bounds = new maplibregl.LngLatBounds(coordinates[0], coordinates[0]);
-    for (const coordinate of coordinates.slice(1)) bounds.extend(coordinate);
-    mapRef.current.fitBounds(bounds, { padding: 48, maxZoom: 11, duration: motionMs() });
-  }, [
-    mapReady,
-    routeShapes,
-    selectedKey,
-    selectedRouteId,
-    shapeCoordinates,
-    stop,
-    vehicles.length,
-  ]);
+  }, [mapReady, routeShapes, selectedRouteId, shapeCoordinates]);
 
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
@@ -366,31 +346,6 @@ export default function BusVehicleMap({
     return () => cancelAnimationFrame(frame);
   }, [mapReady, selectedKey, selectedRouteId, shapeCoordinates, vehicles]);
 
-  useEffect(() => {
-    if (!mapReady || !mapRef.current) return;
-
-    if (vehicles.length === 0 || lastFitKeyRef.current === "vehicles" || selectedKey || stop)
-      return;
-    lastFitKeyRef.current = "vehicles";
-    if (vehicles.length === 1) {
-      mapRef.current.easeTo({
-        center: [vehicles[0].longitude, vehicles[0].latitude],
-        zoom: 10,
-        duration: motionMs(),
-      });
-      return;
-    }
-
-    const bounds = new maplibregl.LngLatBounds(
-      [vehicles[0].longitude, vehicles[0].latitude],
-      [vehicles[0].longitude, vehicles[0].latitude],
-    );
-    for (const vehicle of vehicles.slice(1)) {
-      bounds.extend([vehicle.longitude, vehicle.latitude]);
-    }
-    mapRef.current.fitBounds(bounds, { padding: 48, maxZoom: 10, duration: motionMs() });
-  }, [mapReady, selectedKey, stop, vehicles]);
-
   const stopLatitude = stop?.latitude;
   const stopLongitude = stop?.longitude;
   useEffect(() => {
@@ -401,29 +356,21 @@ export default function BusVehicleMap({
     const marker = new maplibregl.Marker({ element: pin })
       .setLngLat([stopLongitude, stopLatitude])
       .addTo(map);
-    if (!selectedKey) map.jumpTo({ center: [stopLongitude, stopLatitude], zoom: 13 });
     return () => {
       marker.remove();
     };
-  }, [mapReady, selectedKey, stopLatitude, stopLongitude]);
+  }, [mapReady, stopLatitude, stopLongitude]);
 
-  // a bus picked from the list can be off screen, so bring it into view once
-  // per selection. polls move it later but shouldn't drag the camera along
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!selectedKey) {
-      followedKeyRef.current = null;
-      return;
-    }
-    if (!mapReady || !map || !selected || followedKeyRef.current === selectedKey) return;
-    followedKeyRef.current = selectedKey;
-    const bounds = new maplibregl.LngLatBounds(
-      [selected.longitude, selected.latitude],
-      [selected.longitude, selected.latitude],
-    );
-    if (stopLatitude != null && stopLongitude != null) bounds.extend([stopLongitude, stopLatitude]);
-    map.fitBounds(bounds, { padding: 80, maxZoom: 14, duration: motionMs() });
-  }, [mapReady, selected, selectedKey, stopLatitude, stopLongitude]);
+  // stops aren't drawn on the map, so one is always reached by name
+  useMapFocus(
+    mapRef,
+    mapReady,
+    selectedKey ?? stop?.stopId ?? null,
+    [selected, stop].flatMap((place): [number, number][] =>
+      place?.latitude == null || place.longitude == null ? [] : [[place.longitude, place.latitude]],
+    ),
+    { closer: closer || !selected, zoom: 13 },
+  );
 
   return (
     <div className="bus-map-frame">

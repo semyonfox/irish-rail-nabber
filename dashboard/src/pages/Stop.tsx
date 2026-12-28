@@ -1,12 +1,10 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import BusAttribution from "../components/BusAttribution";
 import RequestError from "../components/RequestError";
-import SplitPage from "../components/SplitPage";
 import { Card, DelayPill, Empty, Icon, Segmented } from "../components/ui";
 import {
   BUS_LIVE_OVERVIEW,
-  BUS_SCHEDULED_ROUTE_SHAPES,
   BUS_STOPS,
   STATION_BOARD,
   STATIONS,
@@ -14,8 +12,6 @@ import {
   type StationEvent,
 } from "../graphql/queries";
 import type { RailStation } from "../components/TrainMap";
-import type { BusRouteShape } from "../utils/busShapes";
-import type { BusVehicle } from "../utils/busVehicles";
 import { formatTime } from "../utils/format";
 import { servicePath, type Mode } from "../utils/paths";
 import { readStations, toggleStation } from "../utils/savedStations";
@@ -23,9 +19,10 @@ import { nextDepartureLabel, tripTime } from "../utils/trip";
 import { stopMeta, stopName, type BusStop } from "../utils/useBusStops";
 import { usePollingQuery } from "../utils/usePollingQuery";
 
-const TrainMap = lazy(() => import("../components/TrainMap"));
-const BusVehicleMap = lazy(() => import("../components/BusVehicleMap"));
 const BusHistoryPanel = lazy(() => import("../components/BusHistoryPanel"));
+
+// enough for the next while, the rest is one tap away
+const shortBoard = 5;
 
 interface BusDeparture {
   tripId: string | null;
@@ -46,11 +43,13 @@ function StopHeader({
   id,
   name,
   meta,
+  children,
 }: {
   mode: Mode;
   id: string;
   name: string;
   meta: string;
+  children?: ReactNode;
 }) {
   const [saved, setSaved] = useState(() =>
     readStations(mode).some((item) => item.stationCode === id),
@@ -63,15 +62,16 @@ function StopHeader({
     };
   }, [name]);
   return (
-    <header>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="eyebrow">{meta}</p>
-          <h1 className="split-title">{name}</h1>
-        </div>
+    <>
+      <header>
+        <p className="eyebrow">{meta}</p>
+        <h1 className="pocket-title">{name}</h1>
+      </header>
+      <div className="pocket-actions">
+        {children}
         <button
           type="button"
-          className="btn btn-quiet min-h-11 shrink-0"
+          className="btn btn-quiet"
           aria-pressed={saved}
           onClick={() => {
             const stored = toggleStation({ stationCode: id, stationDesc: name }, mode);
@@ -84,7 +84,16 @@ function StopHeader({
         </button>
       </div>
       {failed ? <p role="status">This browser blocked saving, so the stop wasn’t kept.</p> : null}
-    </header>
+    </>
+  );
+}
+
+function MoreRows({ all, count, onToggle }: { all: boolean; count: string; onToggle: () => void }) {
+  return (
+    <button type="button" className="pocket-more" aria-expanded={all} onClick={onToggle}>
+      {all ? "Show fewer" : `Show all ${count}`}
+      <Icon name={all ? "sortUp" : "sortDown"} />
+    </button>
   );
 }
 
@@ -96,6 +105,7 @@ function railTime(event: StationEvent, arrivals: boolean) {
 
 function RailStop({ code }: { code: string }) {
   const [board, setBoard] = useState<"departures" | "arrivals">("departures");
+  const [all, setAll] = useState(false);
   const [{ data: stationData }] = usePollingQuery<{
     stations: (RailStation & { mainCode: string })[];
   }>({ query: STATIONS });
@@ -116,29 +126,24 @@ function RailStop({ code }: { code: string }) {
 
   if (stationData && !known) return <Empty>No station has the code {code}.</Empty>;
   return (
-    <SplitPage
-      map={
-        <Suspense fallback={null}>
-          <TrainMap trains={[]} stations={stationData?.stations ?? []} selectedStationCode={main} />
-        </Suspense>
-      }
-    >
+    <>
       <StopHeader
         key={known?.stationDesc}
         mode="rail"
         id={main}
         name={known?.stationDesc ?? code}
         meta="Station"
-      />
-      <Segmented
-        label="Station board"
-        options={[
-          { value: "departures", label: "Departures" },
-          { value: "arrivals", label: "Arrivals" },
-        ]}
-        value={board}
-        onChange={setBoard}
-      />
+      >
+        <Segmented
+          label="Station board"
+          options={[
+            { value: "departures", label: "Departures" },
+            { value: "arrivals", label: "Arrivals" },
+          ]}
+          value={board}
+          onChange={setBoard}
+        />
+      </StopHeader>
       {error ? (
         <RequestError
           error={error}
@@ -147,7 +152,7 @@ function RailStop({ code }: { code: string }) {
         />
       ) : null}
       <Card>
-        {events.map((event) => {
+        {(all ? events : events.slice(0, shortBoard)).map((event) => {
           const { expected, scheduled } = railTime(event, arrivals);
           return (
             <Link
@@ -185,8 +190,11 @@ function RailStop({ code }: { code: string }) {
             {data ? `No ${board} listed right now.` : error ? "No board to show." : "Loading…"}
           </Empty>
         ) : null}
+        {events.length > shortBoard ? (
+          <MoreRows all={all} count={`${events.length} ${board}`} onToggle={() => setAll(!all)} />
+        ) : null}
       </Card>
-    </SplitPage>
+    </>
   );
 }
 
@@ -196,6 +204,7 @@ function BusStopPage({ stopId }: { stopId: string }) {
     const timer = setInterval(() => setNow(Date.now()), 10_000);
     return () => clearInterval(timer);
   }, []);
+  const [all, setAll] = useState(false);
   const [usual, setUsual] = useState(false);
   const [{ data: stopData }] = usePollingQuery<{ busStops: BusStop[] }>({
     query: BUS_STOPS,
@@ -204,47 +213,23 @@ function BusStopPage({ stopId }: { stopId: string }) {
   const stop = stopData?.busStops.find((item) => item.stopId === stopId);
   const [{ data, error }, retry] = usePollingQuery<{
     busStopBoard: BusDeparture[];
-    busVehicles: BusVehicle[];
   }>({
     query: BUS_LIVE_OVERVIEW,
     variables: {
       stopId,
       includeBoard: true,
-      includeVehicles: true,
+      includeVehicles: false,
       includeShapes: false,
       includeDelays: false,
       boardLimit: 30,
-      vehicleLimit: 2_000,
     },
     pollInterval: 15_000,
   });
-  const [{ data: shapes }] = usePollingQuery<{ busScheduledRouteShapes: BusRouteShape[] }>({
-    query: BUS_SCHEDULED_ROUTE_SHAPES,
-    variables: { stopId, limit: 24 },
-  });
   const departures = data?.busStopBoard ?? [];
-  const coming = new Set(departures.map((departure) => departure.tripId));
-  const vehicles = (data?.busVehicles ?? []).filter(
-    (vehicle) => vehicle.tripId && coming.has(vehicle.tripId),
-  );
   const name = stop ? stopName(stop) : stopId;
 
   return (
-    <SplitPage
-      bus
-      map={
-        <Suspense fallback={null}>
-          <BusVehicleMap
-            vehicles={vehicles}
-            routeShapes={shapes?.busScheduledRouteShapes ?? []}
-            stop={stop}
-            linkTo={(vehicle) =>
-              servicePath("bus", vehicle.tripId ?? "", { stop: stopId, route: vehicle.routeId })
-            }
-          />
-        </Suspense>
-      }
-    >
+    <>
       <StopHeader
         key={name}
         mode="bus"
@@ -260,7 +245,7 @@ function BusStopPage({ stopId }: { stopId: string }) {
         />
       ) : null}
       <Card title="Departures">
-        {departures.map((departure, index) => {
+        {(all ? departures : departures.slice(0, shortBoard)).map((departure, index) => {
           const time = departure.expectedTime ?? departure.scheduledTime;
           const row = (
             <>
@@ -312,6 +297,13 @@ function BusStopPage({ stopId }: { stopId: string }) {
                 : "Loading…"}
           </Empty>
         ) : null}
+        {departures.length > shortBoard ? (
+          <MoreRows
+            all={all}
+            count={`${departures.length} departures`}
+            onToggle={() => setAll(!all)}
+          />
+        ) : null}
       </Card>
       <button
         type="button"
@@ -327,7 +319,7 @@ function BusStopPage({ stopId }: { stopId: string }) {
         </Suspense>
       ) : null}
       <BusAttribution />
-    </SplitPage>
+    </>
   );
 }
 

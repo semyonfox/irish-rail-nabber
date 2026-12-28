@@ -12,6 +12,7 @@ import {
   pointFeature,
   setSourceData,
   transitMapPalette,
+  useMapFocus,
   type FeatureProperties,
   type TransitFeature,
 } from "./transitMap";
@@ -70,6 +71,8 @@ interface Props {
   selectedTrainCode?: string | null;
   selectedTrainDate?: string | null;
   selectedStationCode?: string | null;
+  /** zoom in on the selection, for places picked by name rather than tapped */
+  closer?: boolean;
   onTrainClick?: (trainCode: string) => void;
   onStationClick?: (station: MapStationSelection) => void;
   onRouteClick?: (route: MapRouteSelection) => void;
@@ -140,6 +143,7 @@ export default function TrainMap({
   selectedTrainCode,
   selectedTrainDate,
   selectedStationCode,
+  closer = false,
   onTrainClick,
   onStationClick,
   onRouteClick,
@@ -150,7 +154,6 @@ export default function TrainMap({
   const onTrainClickRef = useRef(onTrainClick);
   const onStationClickRef = useRef(onStationClick);
   const onRouteClickRef = useRef(onRouteClick);
-  const fittedTrainRef = useRef<string | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const [railLines, setRailLines] = useState<RailCoordinate[][]>([]);
@@ -336,6 +339,7 @@ export default function TrainMap({
             id: TRAIN_HALO_LAYER_ID,
             type: "circle",
             source: TRAIN_SOURCE_ID,
+            layout: { "circle-sort-key": ["case", ["get", "selected"], 1, 0] },
             paint: {
               "circle-radius": ["case", ["get", "selected"], 16, 11],
               "circle-color": ["case", ["get", "selected"], palette.ink, palette.brand],
@@ -347,6 +351,7 @@ export default function TrainMap({
             id: TRAIN_LAYER_ID,
             type: "circle",
             source: TRAIN_SOURCE_ID,
+            layout: { "circle-sort-key": ["case", ["get", "selected"], 1, 0] },
             paint: {
               "circle-radius": ["case", ["get", "selected"], 8, 5.5],
               "circle-color": ["case", ["get", "selected"], palette.ink, palette.brand],
@@ -361,6 +366,7 @@ export default function TrainMap({
             source: TRAIN_SOURCE_ID,
             minzoom: 8,
             layout: {
+              "symbol-sort-key": ["case", ["get", "selected"], 0, 1],
               "text-field": ["get", "trainCode"],
               "text-font": LABEL_FONT,
               "text-size": 11,
@@ -446,20 +452,41 @@ export default function TrainMap({
     if (!mapReady || !mapRef.current) return;
     const map = mapRef.current;
 
-    const handleTrainClick = (event: maplibregl.MapLayerMouseEvent) => {
-      const feature = event.features?.[0];
-      const code = feature?.properties?.trainCode;
-      if (typeof code === "string") {
-        onTrainClickRef.current?.(code);
+    // the dots are a few pixels wide, so take the closest one within reach
+    const reach = window.matchMedia("(pointer: coarse)").matches ? 22 : 10;
+    const closest = ({ point }: maplibregl.MapMouseEvent) => {
+      const features = map.queryRenderedFeatures(
+        [
+          [point.x - reach, point.y - reach],
+          [point.x + reach, point.y + reach],
+        ],
+        { layers: [TRAIN_LAYER_ID, STATION_LAYER_ID] },
+      );
+      let best: maplibregl.MapGeoJSONFeature | undefined;
+      let bestDistance = Infinity;
+      for (const feature of features) {
+        if (feature.geometry.type !== "Point") continue;
+        const [longitude, latitude] = feature.geometry.coordinates;
+        const at = map.project([longitude, latitude]);
+        // a train standing at a station wins, since it moves on and the station stays
+        const head = feature.layer.id === TRAIN_LAYER_ID ? reach / 2 : 0;
+        const distance = Math.hypot(at.x - point.x, at.y - point.y) - head;
+        if (distance < bestDistance) {
+          best = feature;
+          bestDistance = distance;
+        }
       }
+      return best;
     };
 
-    const handleStationClick = (event: maplibregl.MapLayerMouseEvent) => {
-      const feature = event.features?.[0];
-      const props = feature?.properties;
-      if (!props || typeof props.stationCode !== "string" || typeof props.name !== "string") {
+    const handleClick = (event: maplibregl.MapMouseEvent) => {
+      const props = closest(event)?.properties;
+      if (!props) return;
+      if (typeof props.trainCode === "string") {
+        onTrainClickRef.current?.(props.trainCode);
         return;
       }
+      if (typeof props.stationCode !== "string" || typeof props.name !== "string") return;
       const latitude = Number(props.latitude);
       const longitude = Number(props.longitude);
       if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
@@ -497,33 +524,18 @@ export default function TrainMap({
       });
     };
 
-    const enter = () => {
-      map.getCanvas().style.cursor = "pointer";
-    };
-    const leave = () => {
-      map.getCanvas().style.cursor = "";
+    const hover = (event: maplibregl.MapMouseEvent) => {
+      map.getCanvas().style.cursor = closest(event) ? "pointer" : "";
     };
 
-    map.on("click", TRAIN_LAYER_ID, handleTrainClick);
-    map.on("click", STATION_LAYER_ID, handleStationClick);
+    map.on("click", handleClick);
     map.on("click", ROUTE_HIT_LAYER_ID, handleRouteClick);
-    map.on("mouseenter", TRAIN_LAYER_ID, enter);
-    map.on("mouseenter", STATION_LAYER_ID, enter);
-    map.on("mouseenter", ROUTE_HIT_LAYER_ID, enter);
-    map.on("mouseleave", TRAIN_LAYER_ID, leave);
-    map.on("mouseleave", STATION_LAYER_ID, leave);
-    map.on("mouseleave", ROUTE_HIT_LAYER_ID, leave);
+    map.on("mousemove", hover);
 
     return () => {
-      map.off("click", TRAIN_LAYER_ID, handleTrainClick);
-      map.off("click", STATION_LAYER_ID, handleStationClick);
+      map.off("click", handleClick);
       map.off("click", ROUTE_HIT_LAYER_ID, handleRouteClick);
-      map.off("mouseenter", TRAIN_LAYER_ID, enter);
-      map.off("mouseenter", STATION_LAYER_ID, enter);
-      map.off("mouseenter", ROUTE_HIT_LAYER_ID, enter);
-      map.off("mouseleave", TRAIN_LAYER_ID, leave);
-      map.off("mouseleave", STATION_LAYER_ID, leave);
-      map.off("mouseleave", ROUTE_HIT_LAYER_ID, leave);
+      map.off("mousemove", hover);
     };
   }, [mapReady]);
 
@@ -637,39 +649,24 @@ export default function TrainMap({
     setSourceData(mapRef.current, SELECTED_STOP_SOURCE_ID, featureCollection(stopFeatures));
   }, [journeyData, mapReady, selectedRouteCoordinates, selectedTrainCode, stationsByCode]);
 
-  const selectedStation =
-    selectedStationCode && !selectedTrainCode ? stationsByCode.get(selectedStationCode) : undefined;
-  const stationLatitude = selectedStation?.latitude;
-  const stationLongitude = selectedStation?.longitude;
-  useEffect(() => {
-    if (!mapReady || stationLatitude == null || stationLongitude == null) return;
-    mapRef.current?.jumpTo({ center: [stationLongitude, stationLatitude], zoom: 13 });
-  }, [mapReady, stationLatitude, stationLongitude]);
-
-  useEffect(() => {
-    if (!mapReady || !mapRef.current || !selectedTrainCode) {
-      fittedTrainRef.current = null;
-      return;
-    }
-    if (selectedRouteCoordinates.length < 2 || fittedTrainRef.current === selectedTrainCode) {
-      return;
-    }
-
-    const bounds = new maplibregl.LngLatBounds(
-      selectedRouteCoordinates[0],
-      selectedRouteCoordinates[0],
-    );
-    for (const coordinate of selectedRouteCoordinates.slice(1)) {
-      bounds.extend(coordinate);
-    }
-
-    fittedTrainRef.current = selectedTrainCode;
-    mapRef.current.fitBounds(bounds, {
-      duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 250,
-      maxZoom: 10,
-      padding: 48,
-    });
-  }, [mapReady, selectedRouteCoordinates, selectedTrainCode]);
+  const selectedTrain = trains.find((train) => train.trainCode === selectedTrainCode);
+  const selectedStation = selectedStationCode ? stationsByCode.get(selectedStationCode) : undefined;
+  const places = [selectedTrain, selectedStation].flatMap((place): [number, number][] =>
+    place?.latitude == null || place.longitude == null ? [] : [[place.longitude, place.latitude]],
+  );
+  // a train without a position still has a route to show
+  const unlocated = selectedTrainCode && trains.length > 0 && selectedTrain?.latitude == null;
+  useMapFocus(
+    mapRef,
+    mapReady,
+    selectedTrainCode
+      ? `train ${selectedTrainCode}`
+      : selectedStationCode
+        ? `station ${selectedStationCode}`
+        : null,
+    unlocated ? selectedRouteCoordinates : selectedTrainCode && trains.length === 0 ? [] : places,
+    { closer, zoom: 10 },
+  );
 
   return (
     <div className="train-map relative h-full w-full">

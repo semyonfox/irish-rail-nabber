@@ -1,3 +1,4 @@
+import { useEffect, useRef, type RefObject } from "react";
 import * as maplibregl from "maplibre-gl";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
@@ -85,6 +86,105 @@ export function applyIrelandMapTheme(map: maplibregl.Map, theme: Theme) {
   }
 }
 
+const cameraOf = (map: maplibregl.Map) => ({
+  center: map.getCenter(),
+  zoom: map.getZoom(),
+  bearing: map.getBearing(),
+  pitch: map.getPitch(),
+});
+type Camera = ReturnType<typeof cameraOf>;
+
+// trains and buses are separate maps, so the view carries over between them
+let lastCamera: Camera | undefined;
+
+const motionMs = () => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 250);
+
+// how much of the map the search box and the open pocket cover on each side
+function clearOfPanels(map: maplibregl.Map) {
+  const edge = 28;
+  // leaves room for the zoom buttons too
+  const right = 72;
+  const padding = { top: edge, right, bottom: edge, left: edge };
+  const page = map.getContainer().closest(".map-page");
+  if (!page) return padding;
+  const frame = page.getBoundingClientRect();
+  for (const panel of page.querySelectorAll(".map-controls, .pocket")) {
+    const box = panel.getBoundingClientRect();
+    if (box.width < frame.width / 2) {
+      if (box.left - frame.left < frame.width / 2) padding.left = box.right - frame.left + edge;
+      else padding.right = frame.right - box.left + right;
+    } else if (panel.classList.contains("pocket")) {
+      padding.bottom = frame.bottom - box.top + edge;
+    } else {
+      padding.top = box.bottom - frame.top + edge;
+    }
+  }
+  return padding;
+}
+
+/**
+ * Leaves the map alone when the selected place is already in view, and brings
+ * it out from under the panels when it isn't. Clearing the selection puts the
+ * map back, unless someone has moved it since.
+ */
+export function useMapFocus(
+  mapRef: RefObject<maplibregl.Map | null>,
+  ready: boolean,
+  key: string | null,
+  coordinates: [number, number][],
+  { closer, zoom }: { closer: boolean; zoom: number },
+) {
+  const shownKey = useRef<string | null>(null);
+  const before = useRef<Camera | null>(null);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    const onMove = (event: { originalEvent?: unknown }) => {
+      if (event.originalEvent) before.current = null;
+    };
+    map.on("movestart", onMove);
+    return () => {
+      map.off("movestart", onMove);
+    };
+  }, [mapRef, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map || shownKey.current === key) return;
+    if (!key) {
+      shownKey.current = null;
+      if (before.current) map.easeTo({ ...before.current, duration: motionMs() });
+      before.current = null;
+      return;
+    }
+    if (coordinates.length === 0) return;
+    shownKey.current = key;
+
+    const padding = clearOfPanels(map);
+    const { clientWidth, clientHeight } = map.getContainer();
+    const inView = coordinates.every((coordinate) => {
+      const { x, y } = map.project(coordinate);
+      return (
+        x > padding.left &&
+        x < clientWidth - padding.right &&
+        y > padding.top &&
+        y < clientHeight - padding.bottom
+      );
+    });
+    if (inView && !closer) return;
+
+    before.current ??= cameraOf(map);
+    const bounds = new maplibregl.LngLatBounds(coordinates[0], coordinates[0]);
+    for (const coordinate of coordinates.slice(1)) bounds.extend(coordinate);
+    map.fitBounds(bounds, {
+      padding,
+      maxZoom: Math.max(map.getZoom(), closer ? zoom : 8),
+      duration: motionMs(),
+    });
+  });
+}
+
 export function createIrelandMap(
   container: HTMLElement,
   theme: Theme,
@@ -93,14 +193,11 @@ export function createIrelandMap(
 ) {
   const palette = transitMapPalette(theme);
   const narrow = window.matchMedia("(max-width: 900px)").matches;
-  // two-finger pan only where the map sits in a scrolling page. the full-height
-  // live maps only scroll in the stacked layout, inline maps on any touch screen
-  const scrolling = window.matchMedia(
-    inline ? "(pointer: coarse), (max-width: 900px)" : "(max-width: 900px)",
-  );
+  // two-finger pan only where the map sits in a scrolling page
+  const scrolling = window.matchMedia("(pointer: coarse), (max-width: 900px)");
   const map = new maplibregl.Map({
     container,
-    cooperativeGestures: scrolling.matches,
+    cooperativeGestures: inline && scrolling.matches,
     attributionControl: { compact: true, customAttribution },
     style: {
       version: 8,
@@ -148,6 +245,13 @@ export function createIrelandMap(
       [-4, 56],
     ],
   });
+  if (!inline) {
+    if (lastCamera) map.jumpTo(lastCamera);
+    map.on("moveend", () => {
+      lastCamera = cameraOf(map);
+    });
+    return map;
+  }
   const syncGestures = () =>
     scrolling.matches ? map.cooperativeGestures.enable() : map.cooperativeGestures.disable();
   scrolling.addEventListener("change", syncGestures);

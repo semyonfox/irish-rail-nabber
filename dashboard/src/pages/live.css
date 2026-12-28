@@ -3,9 +3,8 @@
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   column-gap: 12px;
-  margin-top: -8px;
 }
-.live-heading h1 {
+.live-heading h2 {
   margin: 0;
   font-size: clamp(2rem, 8.5vw, 2.375rem);
   font-weight: 680;
@@ -20,37 +19,18 @@
   aspect-ratio: 5 / 2;
   background: url("../assets/coast.svg") right bottom / contain no-repeat;
 }
-.live-heading .live-search {
-  grid-column: 1 / -1;
-  height: auto;
-  padding: 12px 16px;
-  border-color: color-mix(in srgb, var(--color-muted) 78%, var(--color-card));
-  border-radius: 14px;
-  cursor: text;
-}
-.live-heading .picker-value {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.live-heading .live-search svg {
-  width: 20px;
-  color: var(--color-brand);
-}
-
 .departure-finder {
   display: grid;
   gap: 12px;
 }
-.departure-heading,
-.live-trains-heading {
+.departure-heading {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
 }
-.departure-heading h2,
-.live-trains h2 {
+.departure-heading h2 {
   font-size: 20px;
   line-height: 1.25;
   font-weight: 650;
@@ -165,65 +145,18 @@
   color: var(--color-brand);
   border-radius: 12px;
 }
-.live-trains-heading {
-  min-height: 44px;
-}
-.live-trains .go-row {
-  padding-inline: 0;
-  min-height: 48px;
-  border-top: 1px solid var(--color-line);
-  border-bottom: 0;
-  gap: 12px;
-}
-.live-trains .go-row strong {
-  font-weight: 550;
-}
-.live-code {
-  min-width: 5ch;
-  max-width: 10ch;
-  overflow-wrap: anywhere;
-  font-family: var(--font-mono);
-  font-size: 14px;
-  color: var(--color-brand);
-}
-.live-trains p {
-  margin-top: 12px;
-  color: var(--color-muted);
-}
-.live-more {
-  display: inline-flex;
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 44px;
-  color: var(--color-brand);
-  font-weight: 600;
-  cursor: pointer;
-}
-.live-more svg {
-  width: 18px;
-}
 @media (hover: hover) {
-  .live-heading .live-search:hover {
-    border-color: var(--color-brand);
-  }
-  .departure-field .trip-stop:hover,
-  .live-more:hover {
+  .departure-field .trip-stop:hover {
     background: var(--color-wash);
   }
 }
 .departure-finder .icon-btn:active,
 .departure-heading .seg button:active,
-.departure-field .trip-stop:active,
-.live-heading .live-search:active,
-.live-trains .go-row:active,
-.live-more:active {
+.departure-field .trip-stop:active {
   background: var(--color-brand-soft);
 }
 @media (max-width: 360px) {
-  .live-heading h1 {
+  .live-heading h2 {
     font-size: 28px;
   }
   .departure-field .trip-stop {
