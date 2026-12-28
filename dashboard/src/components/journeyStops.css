@@ -26,3 +26,12 @@
 .bus-page .stop-point {
   color: var(--color-bus-deep);
 }
+.journey-stops.timeline .stop-gap {
+  padding-block: 2px;
+  color: var(--color-muted);
+  font-size: 13px;
+}
+.stop-gap .tl-rail::before {
+  background: none;
+  border-left: 2px dotted var(--color-line-strong);
+}

@@ -8,8 +8,8 @@ React 19 SPA. Built and served with [Vite+](https://viteplus.dev/) under `dashbo
 /                              Live             public
 /trip                          MyTrip           public
 /data                          Data             public, longer histories need coffee/pro
-/stop/:mode/:id                Stop             public, mode is rail or bus
-/live/:mode/:id                Service          public, one running train or bus
+/stop/:mode/:id                Stop             public, over the Live map, mode is rail or bus
+/live/:mode/:id                Service          public, over the Live map, one running train or bus
 /buses/routes/:feed/:route     BusRouteDetail   public
 /buses/routes/:feed/:route/journeys/:journey
                                BusJourneyDetail public
@@ -20,7 +20,11 @@ React 19 SPA. Built and served with [Vite+](https://viteplus.dev/) under `dashbo
 /chat                          ChatAssistant    protected + paid (uses live tools)
 ```
 
-The menu is Live, Trip and Data. Live finds any stop, station, route, train or bus and lists saved trips. Stop and Service are shared by rail and bus. Data holds route rankings, histories, notices and the published NTA figures.
+The menu is Live, Trip and Data. Live is a full-page map of running trains or buses, with one search box for any stop, station, route, train or bus. Data holds route rankings, histories, notices and the published NTA figures.
+
+Live stays mounted behind Stop and Service, which open in a `Pocket`: a small panel beside the map on desktop and a sheet along the bottom on phones. Both work for rail and bus, and their addresses open directly. The pocket shows the next five departures or the stops that matter, with the full list one tap away. The Departures button opens saved trips, saved stops and the departure finder in the same pocket at `/?departures=`. `/?mode=bus` shows the bus map.
+
+`useMapFocus` in `components/transitMap.ts` leaves the map still when the selected place is already in view. Otherwise it moves the place clear of the panels, and closing the pocket puts the map back unless someone has moved it since. The view also carries over between trains, buses and other pages until a reload.
 
 Older addresses such as `/stations?station=GALWY`, `/buses/stops/:feed/:stop` and `/analytics` redirect through `Moved` using the table in `utils/paths.ts`. nginx matches `/live/rail` exactly for the train stream, so `/live/rail/:id` still reaches the app.
 
@@ -63,10 +67,10 @@ dashboard/src/
 │   ├── PricingPage.tsx      plan cards, calls /billing/checkout
 │   └── AccountPage.tsx      current plan, link to portal
 ├── pages/
-│   ├── Live.tsx             search, saved trips, running trains, map
+│   ├── Live.tsx             map, search, Departures, and the pocket around Stop and Service
 │   ├── Trip.tsx             two saved stops and the next departures
-│   ├── Stop.tsx             one stop or station board
-│   ├── Service.tsx          one running train or bus
+│   ├── Stop.tsx             one stop or station board, in the pocket
+│   ├── Service.tsx          one running train or bus, in the pocket
 │   ├── Data.tsx             rankings, histories, notices, NTA figures
 │   └── Moved.tsx            redirects from older addresses
 ├── components/              shared UI primitives
@@ -106,9 +110,9 @@ GraphQL and REST calls attach the current Clerk bearer token. Credentials remain
 
 The live rail map opens a same-origin `EventSource` to `/live/rail`. If the connection fails, the first snapshot takes more than 10 seconds, or 40 seconds pass without one, the map switches to the GraphQL overview query with a 60-second poll and retries the stream with backoff and jitter. Hidden tabs close the stream and suspend timed polling.
 
-“Stale rail data” appears in the rail map summary when any public rail feed passes its freshness limit. The summary details list the affected feeds and how long ago each last succeeded. The map keeps showing the data it has. Both the stream and its public GraphQL fallback include freshness in the overview, so visitors see the warning without an account. Successful empty polls keep a quiet overnight feed fresh.
+A notice under the search box says when train positions are out of date and when the last update came. The map keeps showing the data it has. Both the stream and its public GraphQL fallback include freshness in the overview, so visitors see the warning without an account. Successful empty polls keep a quiet overnight feed fresh.
 
-My trip polls direct trains every 30 seconds. Saved trips stay in this browser and appear at the top of Live. On `/trip` the first saved trip reverses from 13:00 Irish time.
+My trip polls direct trains every 30 seconds. Saved trips stay in this browser and appear under Departures on Live. On `/trip` the first saved trip reverses from 13:00 Irish time.
 
 The public bus pages search the active static GTFS snapshot and poll each minute for the selected stop board and current vehicle positions. Data reads route delay history over 6-, 24-, or 72-hour windows. The API serves cached database state while the collector alternates the upstream NTA TripUpdates and Vehicles operations within one shared request-per-minute budget. Vehicle dots use the latest accepted Vehicles snapshot; when that operation has no current positions, the stop search and static schedule remain available.
 

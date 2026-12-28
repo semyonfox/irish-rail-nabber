@@ -64,7 +64,9 @@ export default function Layout() {
   const previousPath = useRef(pathname);
   useEffect(() => {
     telemetry.count("screen_view", telemetryRoute(pathname));
-    if (previousPath.current !== pathname) document.getElementById("main-content")?.focus();
+    const main = document.getElementById("main-content");
+    // the live map moves focus itself when it opens or closes its pocket
+    if (previousPath.current !== pathname && !main?.contains(document.activeElement)) main?.focus();
     previousPath.current = pathname;
   }, [pathname]);
 

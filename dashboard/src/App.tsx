@@ -36,15 +36,17 @@ export default function App() {
           <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route element={<Layout />}>
-                <Route index element={<Live />} />
+                <Route element={<Live />}>
+                  <Route index element={null} />
+                  <Route path="stop/:mode/:id" element={<Stop />} />
+                  <Route path="live/:mode/:id" element={<Service />} />
+                </Route>
                 <Route
                   path="trip"
                   element={
                     <MyTrip swapThisVisit={swapThisVisit} setSwapThisVisit={setSwapThisVisit} />
                   }
                 />
-                <Route path="stop/:mode/:id" element={<Stop />} />
-                <Route path="live/:mode/:id" element={<Service />} />
                 <Route path="data" element={<Data />} />
                 <Route path="buses/routes/:feedVersionId/:routeId" element={<BusRouteDetail />} />
                 <Route

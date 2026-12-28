@@ -1,13 +1,27 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Link,
+  Outlet,
+  useLocation,
+  useMatch,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
+import type { CombinedError } from "urql";
 import DepartureFinder from "../components/DepartureFinder";
 import Picker from "../components/Picker";
+import Pocket from "../components/Pocket";
 import RequestError from "../components/RequestError";
 import SavedTrips from "../components/SavedTrips";
-import SplitPage from "../components/SplitPage";
-import type { RailStation } from "../components/TrainMap";
-import { Card, Icon, Segmented } from "../components/ui";
-import { BUS_LIVE_OVERVIEW, BUS_ROUTES, STATIONS } from "../graphql/queries";
+import type { LiveTrain, RailStation } from "../components/TrainMap";
+import { Card, Empty, Icon, Segmented } from "../components/ui";
+import {
+  BUS_LIVE_OVERVIEW,
+  BUS_ROUTES,
+  BUS_SCHEDULED_ROUTE_SHAPES,
+  BUS_STOPS,
+  STATIONS,
+} from "../graphql/queries";
 import { busRoutePath, type BusRoute } from "../utils/busHistory";
 import { lateness, useBusPlaces } from "../utils/busPlaces";
 import { busSourceStatus, busUpdateAge, type BusRealtimeStatus } from "../utils/busRealtime";
@@ -17,7 +31,7 @@ import { servicePath, stopPath, type Mode } from "../utils/paths";
 import { searchOptions, type PickerOption } from "../utils/pickerSearch";
 import { readStations } from "../utils/savedStations";
 import { readTrips } from "../utils/savedTrips";
-import { stopMeta, stopName, useBusStops } from "../utils/useBusStops";
+import { stopMeta, stopName, useBusStops, type BusStop } from "../utils/useBusStops";
 import { useLiveRail } from "../utils/useLiveRail";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import "./live.css";
@@ -26,6 +40,12 @@ const TrainMap = lazy(() => import("../components/TrainMap"));
 const BusVehicleMap = lazy(() => import("../components/BusVehicleMap"));
 
 type Station = RailStation & { mainCode: string };
+
+/** what the map already polls, shared with the page open in the pocket */
+export interface LiveMapData {
+  trains: LiveTrain[];
+  vehicles: BusVehicle[];
+}
 
 interface BusLive {
   busRealtimeStatus: BusRealtimeStatus;
@@ -43,14 +63,15 @@ function Search({
   vehicles,
   now,
   onOpen,
+  onFind,
 }: {
   stations: Station[] | undefined;
   trains: { trainCode: string; direction: string | null }[];
   vehicles: BusVehicle[];
   now: number;
   onOpen: (open: boolean) => void;
+  onFind: (path: string) => void;
 }) {
-  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [open, setOpen] = useState(params.has("find"));
   const [search, setSearch] = useState("");
@@ -93,7 +114,7 @@ function Search({
   }));
 
   function found() {
-    if (!typed) return [...saved, ...stationOptions];
+    if (!typed) return [...saved, ...stationOptions, ...trainOptions];
     const buses = vehicles.flatMap((vehicle) => {
       if (!vehicle.tripId) return [];
       const where = place(vehicle, now);
@@ -157,7 +178,7 @@ function Search({
         }
         onOpen(next);
       }}
-      onChange={({ value }) => void navigate(value)}
+      onChange={({ value }) => onFind(value)}
     >
       <Icon name="search" />
       <span className="picker-value">Stop, station, route or train</span>
@@ -192,18 +213,60 @@ function outOfDate(kind: string, updatedAt: string | null | undefined, now: numb
   return `${kind} positions are out of date.${known ? ` Last update: ${busUpdateAge(updatedAt, now)}.` : ""}`;
 }
 
+function Departures({
+  mode,
+  now,
+  stations,
+  error,
+  retry,
+}: {
+  mode: Mode;
+  now: number;
+  stations: Station[] | undefined;
+  error: CombinedError | undefined;
+  retry: () => void;
+}) {
+  const [trips] = useState(readTrips);
+  return (
+    <>
+      <header className="live-heading">
+        <h2>Where to?</h2>
+      </header>
+      <SavedTrips trips={trips} now={now} />
+      <SavedStops />
+      <DepartureFinder
+        initialMode={mode}
+        stations={stations}
+        error={error}
+        retry={retry}
+        saved={trips}
+      />
+    </>
+  );
+}
+
 export default function Live() {
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
-  const mode: Mode = params.get("mode") === "bus" ? "bus" : "rail";
+  const { pathname, search } = useLocation();
+  const [params] = useSearchParams();
+  const stopMatch = useMatch("/stop/:mode/:id");
+  const serviceMatch = useMatch("/live/:mode/:id");
+  const picked = (stopMatch ?? serviceMatch)?.params;
+  const mode: Mode = (picked?.mode ?? params.get("mode")) === "bus" ? "bus" : "rail";
+  const buses = mode === "bus";
+  const departures = !picked && params.has("departures");
+  const view = picked ? pathname : departures ? "departures" : "";
+  const serviceId = serviceMatch?.params.id;
+  const stopId = stopMatch?.params.id ?? params.get("stop") ?? undefined;
+
   const [searching, setSearching] = useState(params.has("find"));
+  const [found, setFound] = useState<string>();
+  const closer = found === pathname + search;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 10_000);
     return () => clearInterval(timer);
   }, []);
-  const [trips] = useState(readTrips);
-  const [allTrains, setAllTrains] = useState(false);
 
   const [{ data: rail, error: railError }, retryRail] = useLiveRail();
   const [{ data: stationData, error: stationError }, retryStations] = usePollingQuery<{
@@ -220,12 +283,65 @@ export default function Live() {
       vehicleLimit: 2_000,
       shapeLimit: 100,
     },
-    pause: mode === "rail" && !searching,
+    pause: !buses && !searching,
     pollInterval: 15_000,
   });
-  const trains = rail?.liveTrains ?? [];
+  const trains = useMemo(() => rail?.liveTrains ?? [], [rail?.liveTrains]);
   const vehicles = useMemo(() => bus?.busVehicles ?? [], [bus?.busVehicles]);
-  const buses = mode === "bus";
+  const stations = useMemo(() => stationData?.stations ?? [], [stationData?.stations]);
+  const shared = useMemo<LiveMapData>(() => ({ trains, vehicles }), [trains, vehicles]);
+
+  const trainCode = buses ? undefined : serviceId?.toUpperCase();
+  const stationCode = buses ? undefined : stopId?.toUpperCase();
+  const vehicle = buses ? vehicles.find((item) => item.tripId === serviceId) : undefined;
+  const [{ data: stopData }] = usePollingQuery<{ busStops: BusStop[] }>({
+    query: BUS_STOPS,
+    variables: { search: stopId, limit: 5 },
+    pause: !buses || !stopId,
+  });
+  const shapeStop = serviceId ? (vehicle?.stopId ?? stopId) : stopId;
+  const [{ data: shapeData }] = usePollingQuery<{ busScheduledRouteShapes: BusRouteShape[] }>({
+    query: BUS_SCHEDULED_ROUTE_SHAPES,
+    variables: { stopId: shapeStop, limit: 24 },
+    pause: !buses || !shapeStop,
+  });
+  // a stop keeps the routes that call there, a bus keeps the way it's going
+  const shapes = useMemo(() => {
+    const own = shapeData?.busScheduledRouteShapes ?? [];
+    if (vehicle)
+      return own.filter((shape) =>
+        vehicle.shapeId ? shape.shapeId === vehicle.shapeId : shape.routeId === vehicle.routeId,
+      );
+    return shapeStop && own.length > 0 ? own : (bus?.busLiveRouteShapes ?? []);
+  }, [bus?.busLiveRouteShapes, shapeData, shapeStop, vehicle]);
+
+  const pocketRef = useRef<HTMLElement>(null);
+  const departuresRef = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const shownView = useRef(view);
+  useEffect(() => {
+    if (shownView.current === view) return;
+    const opening = !shownView.current;
+    shownView.current = view;
+    if (view) {
+      const active = document.activeElement;
+      if (opening) opener.current = active instanceof HTMLElement ? active : null;
+      pocketRef.current?.focus({ preventScroll: true });
+    } else {
+      const back = opener.current;
+      const usable = back?.isConnected && back !== document.body;
+      (usable ? back : departuresRef.current)?.focus({ preventScroll: true });
+    }
+  }, [view]);
+
+  function home(next: Mode, withDepartures: boolean) {
+    const query = new URLSearchParams();
+    if (next === "bus") query.set("mode", "bus");
+    if (withDepartures) query.set("departures", "");
+    return query.size ? `/?${query}` : "/";
+  }
+  const close = () => void navigate(home(mode, false));
+
   const positions = busSourceStatus(bus?.busRealtimeStatus ?? null, "vehicles", now);
   const trainFeed = rail?.railFeedStatus?.find((feed) => feed.endpoint === "getCurrentTrainsXML");
   const error = buses ? busError : railError;
@@ -235,38 +351,32 @@ export default function Live() {
       : outOfDate("Bus", positions?.lastSuccessAt, now)
     : trainFeed?.stale
       ? outOfDate("Train", trainFeed.lastSuccessAt, now)
-      : undefined;
-  const running = [...trains].sort((left, right) =>
-    trainName(left.direction).localeCompare(trainName(right.direction), "en-IE"),
-  );
-
-  const outdated = trainFeed?.stale || railError;
-  const previewSize = 4;
+      : rail && trains.length === 0
+        ? "No trains listed right now. Departures still work."
+        : undefined;
 
   return (
-    <SplitPage
-      mapOpen={buses}
-      map={
-        <>
-          <Suspense fallback={null}>
-            {buses ? (
-              <BusVehicleMap
-                vehicles={vehicles}
-                routeShapes={bus?.busLiveRouteShapes ?? []}
-                linkTo={(vehicle) =>
-                  servicePath("bus", vehicle.tripId ?? "", { route: vehicle.routeId })
-                }
-              />
-            ) : (
-              <TrainMap
-                trains={trains}
-                stations={stationData?.stations ?? []}
-                onTrainClick={(code) => void navigate(servicePath("rail", code))}
-                onStationClick={(station) => void navigate(stopPath("rail", station.stationCode))}
-              />
-            )}
-          </Suspense>
-          <div className="map-switch">
+    <div
+      className={buses ? "map-page bus-page" : "map-page"}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && view && !event.defaultPrevented) close();
+      }}
+    >
+      <div className="map-side">
+        <div className="map-controls">
+          {picked ? null : <h1 className="sr-only">Live map</h1>}
+          <Search
+            stations={stationData?.stations}
+            trains={trains}
+            vehicles={vehicles}
+            now={now}
+            onOpen={setSearching}
+            onFind={(path) => {
+              setFound(path);
+              void navigate(path);
+            }}
+          />
+          <div className="map-choices">
             <Segmented
               label="Show on the map"
               options={[
@@ -274,92 +384,90 @@ export default function Live() {
                 { value: "bus", label: "Buses" },
               ]}
               value={mode}
-              onChange={(next) =>
-                setParams(next === "bus" ? { mode: "bus" } : {}, { replace: true })
-              }
+              onChange={(next) => void navigate(home(next, departures))}
             />
-          </div>
-        </>
-      }
-    >
-      <header className="live-heading">
-        <h1>Where to?</h1>
-        <Search
-          stations={stationData?.stations}
-          trains={trains}
-          vehicles={vehicles}
-          now={now}
-          onOpen={setSearching}
-        />
-      </header>
-      {stationError && !stationData ? (
-        <RequestError
-          error={stationError}
-          title="Couldn’t load stations"
-          onRetry={() => retryStations({ requestPolicy: "network-only" })}
-        />
-      ) : null}
-      {error ? (
-        <RequestError
-          error={error}
-          title={buses ? "Live buses unavailable" : "Live trains unavailable"}
-          onRetry={() => (buses ? retryBus : retryRail)({ requestPolicy: "network-only" })}
-        />
-      ) : null}
-      {notice ? (
-        <p className="tone-block px-4 py-3 text-sm" data-tone="warn" role="status">
-          {notice}
-        </p>
-      ) : null}
-      <SavedTrips trips={trips} now={now} />
-      <SavedStops />
-      <DepartureFinder
-        initialMode={mode}
-        stations={stationData?.stations}
-        error={stationError}
-        retry={() => retryStations({ requestPolicy: "network-only" })}
-        saved={trips}
-      />
-      <section className="live-trains">
-        <div className="live-trains-heading">
-          <h2>{outdated ? "Last reported trains" : "Trains running now"}</h2>
-          {running.length > previewSize && (
             <button
+              ref={departuresRef}
               type="button"
-              className="live-more"
-              aria-expanded={allTrains}
-              aria-controls="running-trains"
-              onClick={() => setAllTrains(!allTrains)}
+              className="btn btn-quiet"
+              aria-expanded={departures}
+              onClick={() => void navigate(home(mode, !departures))}
             >
-              {allTrains ? "Show fewer" : `Show all ${running.length}`}
-              <span className="sr-only"> trains</span>
-              <Icon name={allTrains ? "sortUp" : "sortDown"} />
+              <Icon name="bookmark" />
+              Departures
             </button>
-          )}
+          </div>
+          {stationError && !stationData ? (
+            <RequestError
+              error={stationError}
+              title="Couldn’t load stations"
+              onRetry={() => retryStations({ requestPolicy: "network-only" })}
+            />
+          ) : null}
+          {error ? (
+            <RequestError
+              error={error}
+              title={buses ? "Live buses unavailable" : "Live trains unavailable"}
+              onRetry={() => (buses ? retryBus : retryRail)({ requestPolicy: "network-only" })}
+            />
+          ) : null}
+          {notice && !error ? (
+            <p className="tone-block map-note px-4 py-3 text-sm" data-tone="warn" role="status">
+              {notice}
+            </p>
+          ) : null}
         </div>
-        <div id="running-trains">
-          {(allTrains ? running : running.slice(0, previewSize)).map((train) => (
-            <Link
-              key={`${train.trainCode}-${train.trainDate}`}
-              className="go-row is-short"
-              to={servicePath("rail", train.trainCode, { date: train.trainDate })}
-            >
-              <span className="live-code">{train.trainCode}</span>
-              <strong>{trainName(train.direction)}</strong>
-              <Icon name="arrow" className="size-4 text-muted" />
-            </Link>
-          ))}
-        </div>
-        {running.length === 0 ? (
-          <p role="status">
-            {railError || (rail && trainFeed?.stale)
-              ? "No recent train reports. Try a station board."
-              : rail
-                ? "No trains listed right now. Check departures for your station."
-                : "Checking train positions…"}
-          </p>
+        {view ? (
+          <Pocket
+            key={view}
+            ref={pocketRef}
+            label={departures ? "Departures" : stopMatch ? "Stop details" : "Service details"}
+            onClose={close}
+          >
+            {departures ? (
+              <Departures
+                key={mode}
+                mode={mode}
+                now={now}
+                stations={stationData?.stations}
+                error={stationError}
+                retry={() => retryStations({ requestPolicy: "network-only" })}
+              />
+            ) : (
+              <Suspense fallback={<Empty>Loading…</Empty>}>
+                <Outlet context={shared} />
+              </Suspense>
+            )}
+          </Pocket>
         ) : null}
-      </section>
-    </SplitPage>
+      </div>
+      <Suspense fallback={null}>
+        {buses ? (
+          <BusVehicleMap
+            vehicles={vehicles}
+            routeShapes={shapes}
+            selected={vehicle}
+            stop={stopId ? stopData?.busStops.find((item) => item.stopId === stopId) : undefined}
+            closer={closer}
+            linkTo={(item) => servicePath("bus", item.tripId ?? "", { route: item.routeId })}
+          />
+        ) : (
+          <TrainMap
+            trains={trains}
+            stations={stations}
+            selectedTrainCode={trainCode}
+            selectedTrainDate={
+              params.get("date") ?? trains.find((item) => item.trainCode === trainCode)?.trainDate
+            }
+            selectedStationCode={
+              stations.find((item) => item.stationCode === stationCode)?.mainCode ?? stationCode
+            }
+            closer={closer}
+            onTrainClick={(code) => void navigate(servicePath("rail", code))}
+            onStationClick={(station) => void navigate(stopPath("rail", station.stationCode))}
+          />
+        )}
+      </Suspense>
+    </div>
   );
 }
