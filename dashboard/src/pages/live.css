@@ -1,0 +1,235 @@
+.live-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  margin-top: -8px;
+}
+.live-heading h1 {
+  margin: 0;
+  font-size: clamp(2rem, 8.5vw, 2.375rem);
+  font-weight: 680;
+  letter-spacing: -0.045em;
+  line-height: 1.1;
+}
+.live-heading::after {
+  content: "";
+  grid-area: 1 / 2;
+  justify-self: end;
+  width: min(100%, 248px);
+  aspect-ratio: 5 / 2;
+  background: url("../assets/coast.svg") right bottom / contain no-repeat;
+}
+.live-heading .live-search {
+  grid-column: 1 / -1;
+  height: auto;
+  padding: 12px 16px;
+  border-color: color-mix(in srgb, var(--color-muted) 78%, var(--color-card));
+  border-radius: 14px;
+  cursor: text;
+}
+.live-heading .picker-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.live-heading .live-search svg {
+  width: 20px;
+  color: var(--color-brand);
+}
+
+.departure-finder {
+  display: grid;
+  gap: 12px;
+}
+.departure-heading,
+.live-trains-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.departure-heading h2,
+.live-trains h2 {
+  font-size: 20px;
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+.departure-heading .seg button {
+  min-height: 44px;
+  min-width: 64px;
+  font-size: 15px;
+}
+.departure-heading .seg button[aria-pressed="true"] {
+  color: var(--color-brand);
+  box-shadow: inset 0 0 0 1px currentColor;
+  font-weight: 650;
+}
+.departure-heading button:focus-visible {
+  outline-offset: -2px;
+}
+.departure-fields {
+  position: relative;
+  background: var(--color-card);
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
+}
+.departure-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.departure-field + .departure-field::before {
+  content: "";
+  position: absolute;
+  inset-inline: 46px 16px;
+  align-self: flex-start;
+  height: 1px;
+  background: var(--color-line);
+}
+.departure-field .trip-stop {
+  display: grid;
+  grid-template-columns: 14px 3rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 12px 16px;
+  min-height: 60px;
+  border-radius: 14px;
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+}
+.departure-field .trip-stop:focus-visible {
+  outline-offset: -2px;
+}
+.departure-field .trip-stop > span:first-child {
+  font-size: 14px;
+}
+.departure-field .trip-stop > span:last-child {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.departure-field .trip-stop::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  justify-self: center;
+  border: 2px solid var(--color-brand);
+  border-radius: 50%;
+}
+.departure-field + .departure-field .trip-stop::before {
+  background: var(--color-brand);
+  box-shadow: inset 0 0 0 2px var(--color-card);
+}
+.departure-field::after {
+  content: "";
+  position: absolute;
+  top: calc(50% + 10px);
+  bottom: 0;
+  left: 22px;
+  border-left: 2px dotted var(--color-brand);
+  pointer-events: none;
+}
+.departure-field + .departure-field::after {
+  top: 0;
+  bottom: calc(50% + 10px);
+}
+.departure-actions {
+  display: flex;
+  gap: 10px;
+}
+.departure-actions .btn {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  min-height: 48px;
+  padding-block: 10px;
+  border-radius: 12px;
+  white-space: normal;
+  font-size: 16px;
+  line-height: 1.25;
+}
+.departure-finder .icon-btn {
+  flex: none;
+  width: 48px;
+  height: 48px;
+}
+.departure-field .icon-btn {
+  margin-right: 4px;
+}
+.departure-actions .icon-btn {
+  background: var(--color-card);
+  color: var(--color-brand);
+  border-radius: 12px;
+}
+.live-trains-heading {
+  min-height: 44px;
+}
+.live-trains .go-row {
+  padding-inline: 0;
+  min-height: 48px;
+  border-top: 1px solid var(--color-line);
+  border-bottom: 0;
+  gap: 12px;
+}
+.live-trains .go-row strong {
+  font-weight: 550;
+}
+.live-code {
+  min-width: 5ch;
+  max-width: 10ch;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--color-brand);
+}
+.live-trains p {
+  margin-top: 12px;
+  color: var(--color-muted);
+}
+.live-more {
+  display: inline-flex;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--color-brand);
+  font-weight: 600;
+  cursor: pointer;
+}
+.live-more svg {
+  width: 18px;
+}
+@media (hover: hover) {
+  .live-heading .live-search:hover {
+    border-color: var(--color-brand);
+  }
+  .departure-field .trip-stop:hover,
+  .live-more:hover {
+    background: var(--color-wash);
+  }
+}
+.departure-finder .icon-btn:active,
+.departure-heading .seg button:active,
+.departure-field .trip-stop:active,
+.live-heading .live-search:active,
+.live-trains .go-row:active,
+.live-more:active {
+  background: var(--color-brand-soft);
+}
+@media (max-width: 360px) {
+  .live-heading h1 {
+    font-size: 28px;
+  }
+  .departure-field .trip-stop {
+    grid-template-columns: 14px minmax(0, 1fr);
+  }
+  .departure-field .trip-stop::before {
+    grid-row: span 2;
+  }
+}

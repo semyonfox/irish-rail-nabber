@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import DepartureFinder from "../components/DepartureFinder";
 import Picker from "../components/Picker";
 import RequestError from "../components/RequestError";
 import SavedTrips from "../components/SavedTrips";
 import SplitPage from "../components/SplitPage";
 import type { RailStation } from "../components/TrainMap";
-import { Card, Empty, Icon, Segmented } from "../components/ui";
+import { Card, Icon, Segmented } from "../components/ui";
 import { BUS_LIVE_OVERVIEW, BUS_ROUTES, STATIONS } from "../graphql/queries";
 import { busRoutePath, type BusRoute } from "../utils/busHistory";
 import { lateness, useBusPlaces } from "../utils/busPlaces";
@@ -19,6 +20,7 @@ import { readTrips } from "../utils/savedTrips";
 import { stopMeta, stopName, useBusStops } from "../utils/useBusStops";
 import { useLiveRail } from "../utils/useLiveRail";
 import { usePollingQuery } from "../utils/usePollingQuery";
+import "./live.css";
 
 const TrainMap = lazy(() => import("../components/TrainMap"));
 const BusVehicleMap = lazy(() => import("../components/BusVehicleMap"));
@@ -201,6 +203,7 @@ export default function Live() {
     return () => clearInterval(timer);
   }, []);
   const [trips] = useState(readTrips);
+  const [allTrains, setAllTrains] = useState(false);
 
   const [{ data: rail, error: railError }, retryRail] = useLiveRail();
   const [{ data: stationData, error: stationError }, retryStations] = usePollingQuery<{
@@ -236,6 +239,9 @@ export default function Live() {
   const running = [...trains].sort((left, right) =>
     trainName(left.direction).localeCompare(trainName(right.direction), "en-IE"),
   );
+
+  const outdated = trainFeed?.stale || railError;
+  const previewSize = 4;
 
   return (
     <SplitPage
@@ -276,16 +282,16 @@ export default function Live() {
         </>
       }
     >
-      <h1 className="split-title">
-        Where to<em>?</em>
-      </h1>
-      <Search
-        stations={stationData?.stations}
-        trains={trains}
-        vehicles={vehicles}
-        now={now}
-        onOpen={setSearching}
-      />
+      <header className="live-heading">
+        <h1>Where to?</h1>
+        <Search
+          stations={stationData?.stations}
+          trains={trains}
+          vehicles={vehicles}
+          now={now}
+          onOpen={setSearching}
+        />
+      </header>
       {stationError && !stationData ? (
         <RequestError
           error={stationError}
@@ -307,34 +313,53 @@ export default function Live() {
       ) : null}
       <SavedTrips trips={trips} now={now} />
       <SavedStops />
-      {trips.length === 0 ? (
-        <p className="text-sm text-muted">
-          Take the same journey often? <Link to="/trip">Save it as a trip</Link> and the next
-          departure shows here.
-        </p>
-      ) : null}
-      <Card title="Trains running now">
-        {running.map((train) => (
-          <Link
-            key={`${train.trainCode}-${train.trainDate}`}
-            className="go-row is-short"
-            to={servicePath("rail", train.trainCode, { date: train.trainDate })}
-          >
-            <span className="chip">{train.trainCode}</span>
-            <strong>{trainName(train.direction)}</strong>
-            <Icon name="arrow" className="size-4 text-muted" />
-          </Link>
-        ))}
+      <DepartureFinder
+        initialMode={mode}
+        stations={stationData?.stations}
+        error={stationError}
+        retry={() => retryStations({ requestPolicy: "network-only" })}
+        saved={trips}
+      />
+      <section className="live-trains">
+        <div className="live-trains-heading">
+          <h2>{outdated ? "Last reported trains" : "Trains running now"}</h2>
+          {running.length > previewSize && (
+            <button
+              type="button"
+              className="live-more"
+              aria-expanded={allTrains}
+              aria-controls="running-trains"
+              onClick={() => setAllTrains(!allTrains)}
+            >
+              {allTrains ? "Show fewer" : `Show all ${running.length}`}
+              <span className="sr-only"> trains</span>
+              <Icon name={allTrains ? "sortUp" : "sortDown"} />
+            </button>
+          )}
+        </div>
+        <div id="running-trains">
+          {(allTrains ? running : running.slice(0, previewSize)).map((train) => (
+            <Link
+              key={`${train.trainCode}-${train.trainDate}`}
+              className="go-row is-short"
+              to={servicePath("rail", train.trainCode, { date: train.trainDate })}
+            >
+              <span className="live-code">{train.trainCode}</span>
+              <strong>{trainName(train.direction)}</strong>
+              <Icon name="arrow" className="size-4 text-muted" />
+            </Link>
+          ))}
+        </div>
         {running.length === 0 ? (
-          <Empty className="!min-h-28">
-            {rail
-              ? "No trains are running right now."
-              : railError
-                ? "No list to show."
-                : "Loading…"}
-          </Empty>
+          <p role="status">
+            {railError || (rail && trainFeed?.stale)
+              ? "No recent train reports. Try a station board."
+              : rail
+                ? "No trains listed right now. Check departures for your station."
+                : "Checking train positions…"}
+          </p>
         ) : null}
-      </Card>
+      </section>
     </SplitPage>
   );
 }
