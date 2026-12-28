@@ -27,12 +27,13 @@ WITH boards AS MATERIALIZED (
     SELECT train_date AS service_date, train_code, station_code = ANY($2) AS departing,
            stop_order, NULLIF(origin, '') AS origin, NULLIF(destination, '') AS destination,
            -- boards can start with where the train's last run ended
-           CASE WHEN EXISTS (
-               SELECT 1 FROM train_movements m
+           CASE WHEN last_location <> '' AND (
+               SELECT TRUE FROM train_movements m
                WHERE m.train_code = reports.train_code AND m.train_date = reports.train_date
                  AND m.fetched_at >= $3 AND m.fetched_at < $4
                  AND (m.actual_arrival IS NOT NULL OR m.actual_departure IS NOT NULL)
-           ) THEN NULLIF(last_location, '') END AS last_location, fetched_at, origin_time,
+               LIMIT 1
+           ) THEN last_location END AS last_location, fetched_at, origin_time,
            CASE WHEN station_code = ANY($2) THEN scheduled_departure ELSE scheduled_arrival END AS scheduled,
            CASE WHEN station_code = ANY($2) THEN expected_departure ELSE expected_arrival END AS expected,
            CASE WHEN station_code = ANY($2) THEN actual_departure ELSE actual_arrival END AS actual
