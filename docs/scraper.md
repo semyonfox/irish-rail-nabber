@@ -36,7 +36,7 @@ The April 2026 benchmark showed upstream refreshing trains about every 10s and b
 | Rail call history | 1h | up to three finished service days, newest first |
 | Rail segment rollup | 1h | one service day at a time from 04:00 the next morning, backfilling 3 older days per run |
 
-After a train leaves the live list, movement polling asks about it once, then every 30 minutes for 12 hours, stopping once the destination has an actual arrival. Heuston arrivals are typed in and can take over two hours to appear. On restart, recent unfinished journeys and their stop hashes are restored from the database, with the remaining window based on their last stored update.
+After a train leaves the live list, movement polling asks about it once, then every 30 minutes for 24 hours, or 12 if none of its stops has an actual time, stopping once the destination has an actual arrival. Heuston arrivals are typed in and can take over two hours to appear, and some evening arrivals only appear the next morning. On restart, recent unfinished journeys and their stop hashes are restored from the database, with the remaining window based on their last stored update.
 
 ## Feed health alerts
 
