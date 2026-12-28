@@ -543,7 +543,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires disposable PostgreSQL via TEST_DATABASE_URL"]
-    async fn live_times_take_their_date_from_the_train_not_the_fetch() {
+    async fn live_reports_take_dates_and_locations_from_this_run() {
         let pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(1)
             .connect(&std::env::var("TEST_DATABASE_URL").unwrap())
@@ -572,6 +572,7 @@ mod tests {
                     r.scheduled.map(instant).unwrap(),
                     r.expected.map(instant).unwrap(),
                     r.actual.map(instant),
+                    r.last_location,
                 )
             })
             .collect();
@@ -582,6 +583,7 @@ mod tests {
                 on(scheduled),
                 on(expected),
                 actual.map(on),
+                (code == "MOVED").then(|| "Departed Start".to_string()),
             )
         };
         assert_eq!(
@@ -592,6 +594,7 @@ mod tests {
                 row("CROSS", "27T23:58", "28T00:03", Some("28T00:03")),
                 row("CROSS", "28T00:14", "28T00:19", None),
                 row("EARLY", "27T17:25", "27T17:25", None),
+                row("MOVED", "27T18:02", "27T18:05", None),
             ]
         );
     }
