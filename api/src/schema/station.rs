@@ -119,6 +119,24 @@ macro_rules! board_calls_sql {
     };
 }
 
+// Boards can start with where the train's last run ended, so a location only
+// counts once this run has a time of its own. $1 is the look-back.
+macro_rules! last_location_sql {
+    ($calls:literal) => {
+        concat!(
+            "CASE WHEN EXISTS (
+                SELECT 1 FROM train_movements m
+                WHERE m.train_code = ",
+            $calls,
+            ".train_code AND m.train_date = ",
+            $calls,
+            ".train_date AND m.fetched_at > $1
+                    AND (m.actual_arrival IS NOT NULL OR m.actual_departure IS NOT NULL)
+             ) THEN NULLIF(BTRIM(last_location), '') END AS last_location"
+        )
+    };
+}
+
 #[derive(Default)]
 pub struct StationQuery;
 
@@ -191,8 +209,9 @@ impl StationQuery {
             timetable_early_outlier!(),
             " THEN NULL
                     ELSE late_minutes
-                END AS late_minutes,
-                NULLIF(BTRIM(last_location), '') AS last_location,
+                END AS late_minutes, ",
+            last_location_sql!("calls"),
+            ",
                 due_in, fetched_at
              FROM calls
              ORDER BY leaves_in, train_code
@@ -257,8 +276,9 @@ pub(crate) async fn fetch_country_board(
             scheduled_arrival, scheduled_departure, expected_arrival, expected_departure,
             CASE WHEN NOT (",
         delay_exceeds_twelve_hours!("late_minutes"),
-        ") THEN late_minutes END AS late_minutes,
-            NULLIF(BTRIM(last_location), '') AS last_location,
+        ") THEN late_minutes END AS late_minutes, ",
+        last_location_sql!("upcoming"),
+        ",
             due_in, fetched_at
          FROM upcoming
          WHERE call_number = 1 OR NOT $5
