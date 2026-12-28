@@ -13,7 +13,7 @@ from uuid import uuid4
 import aiohttp
 import psycopg
 
-from daemon import MOVEMENT_FOLLOWUP_SECONDS, IrishRailDaemon, day_time
+from daemon import IrishRailDaemon, day_time
 from rail import backfill
 from rail.feed_health import (
     FeedEvent,
@@ -228,20 +228,22 @@ class MovementFollowupTests(unittest.IsolatedAsyncioTestCase):
         await self.daemon.fetch_all_train_movements()
         self.daemon.fetch_api.assert_awaited_once_with("getCurrentTrainsXML")
 
-    async def test_followup_expires_without_extending_the_window(self):
-        self.daemon.movement_trains[("A1", "14 Sep 2026")] = 100
-        self.daemon.fetch_api = AsyncMock(side_effect=lambda endpoint, *_: (
-            "<trains/>" if endpoint == "getCurrentTrainsXML" else None
-        ))
+    async def test_followup_expires_later_for_a_train_with_a_time(self):
+        train = ("A1", "14 Sep 2026")
         self.daemon.record_fetch = AsyncMock()
-        with patch("daemon.time.monotonic", return_value=100 + MOVEMENT_FOLLOWUP_SECONDS - 1):
-            await self.daemon.fetch_all_train_movements()
-        self.assertEqual(self.daemon.movement_trains[("A1", "14 Sep 2026")], 100)
-        self.daemon.fetch_api.reset_mock()
-        with patch("daemon.time.monotonic", return_value=100 + MOVEMENT_FOLLOWUP_SECONDS):
-            await self.daemon.fetch_all_train_movements()
-        self.assertEqual(self.daemon.movement_trains, {})
-        self.daemon.fetch_api.assert_awaited_once_with("getCurrentTrainsXML")
+        for arrival, hours in (("", 12), ("12:00", 24)):
+            reply = feed(movement("bray", 2, arrival=arrival))
+            self.daemon.fetch_api = AsyncMock(side_effect=lambda endpoint, *_: (
+                "<trains/>" if endpoint == "getCurrentTrainsXML" else reply
+            ))
+            self.daemon.movement_trains[train] = 100
+            for elapsed, kept in ((hours * 3600 - 1, True), (hours * 3600, False)):
+                with self.subTest(hours=hours, kept=kept), patch(
+                    "daemon.time.monotonic", return_value=100 + elapsed
+                ):
+                    await self.daemon._fetch_train_movements(*train)
+                    await self.daemon.fetch_all_train_movements()
+                    self.assertEqual(train in self.daemon.movement_trains, kept)
 
     async def test_followup_waits_between_requests(self):
         train = ("A1", "14 Sep 2026")

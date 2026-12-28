@@ -75,7 +75,10 @@ TRAIN_TYPE_LABELS = {"D": "DART", "M": "Mainline", "S": "Suburban"}
 STATION_FETCH_CONCURRENCY = 30
 
 HASH_CLEANUP_INTERVAL = 3600
-MOVEMENT_FOLLOWUP_SECONDS = 12 * 60 * 60
+# evening arrivals can be filed the next morning. trains with no time at any stop
+# are only asked for the first half, since some lines never report one
+MOVEMENT_FOLLOWUP_SECONDS = 24 * 60 * 60
+MOVEMENT_FOLLOWUP_UNTIMED_SECONDS = 12 * 60 * 60
 MOVEMENT_FOLLOWUP_INTERVAL = 30 * 60
 
 # fetch_history only backs the latest-status checks and the 14-day analysis
@@ -101,6 +104,7 @@ class IrishRailDaemon:
         self.prev_movement_hashes: Dict[tuple[str, str, str, int], str] = {}
         # None means live, otherwise the time it left the list
         self.movement_trains: Dict[tuple[str, str], Optional[float]] = {}
+        self.movement_timed: set[tuple[str, str]] = set()
         self._movement_finals_captured = 0
         self._movement_pass_at = time.monotonic()
         self.prev_train_at_station_hashes: Dict[str, str] = {}
@@ -646,6 +650,8 @@ class IrishRailDaemon:
             self.movement_trains[key] = max(
                 self.movement_trains.get(key, left_at), left_at
             )
+            if values[12] or values[13]:
+                self.movement_timed.add(key)
             self.prev_movement_hashes[(*key, values[2], values[4])] = stable_hash(*values)
         logger.info("seeded %s movement follow-ups", len(self.movement_trains))
 
@@ -672,8 +678,12 @@ class IrishRailDaemon:
         for key, left_at in list(self.movement_trains.items()):
             if key not in live and left_at is None:
                 self.movement_trains[key] = now
-            elif left_at is not None and now - left_at >= MOVEMENT_FOLLOWUP_SECONDS:
+            elif left_at is not None and now - left_at >= (
+                MOVEMENT_FOLLOWUP_SECONDS if key in self.movement_timed
+                else MOVEMENT_FOLLOWUP_UNTIMED_SECONDS
+            ):
                 del self.movement_trains[key]
+        self.movement_timed &= self.movement_trains.keys()
         previous_pass, self._movement_pass_at = self._movement_pass_at, now
         waiting = {key: left_at for key, left_at in self.movement_trains.items() if left_at is not None}
         followed = [
@@ -747,6 +757,8 @@ class IrishRailDaemon:
             async with self.pool.connection() as conn:
                 for values in drop_impossible_times(rows, now):
                     final_arrived |= values[5] == "D" and values[12] is not None
+                    if values[12] or values[13]:
+                        self.movement_timed.add((train_code, train_date))
                     fingerprint = stable_hash(
                         *values[:8],
                         *(day_time.fromisoformat(value) if value else None for value in values[8:14]),
