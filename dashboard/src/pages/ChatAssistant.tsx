@@ -15,6 +15,8 @@ interface ChatMessage {
   error?: boolean;
 }
 
+const MESSAGE_LIMIT = 2000;
+
 const QUICK_PROMPTS = [
   "Which station is running the worst this week?",
   "How late is the next 10:10 from Heuston to Bray?",
@@ -57,7 +59,8 @@ export default function ChatAssistant() {
   const formRef = useRef<HTMLFormElement>(null);
 
   const canUseChat = isPaidRole(user?.role);
-  const canSend = !loading && !authLoading && input.trim().length > 0 && canUseChat;
+  const remaining = MESSAGE_LIMIT - Array.from(input).length;
+  const canSend = !loading && !authLoading && input.trim().length > 0 && remaining >= 0 && canUseChat;
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
@@ -264,6 +267,8 @@ export default function ChatAssistant() {
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={onComposerKey}
+              aria-describedby={remaining <= 200 ? "chat-length" : undefined}
+              aria-invalid={remaining < 0}
               rows={2}
               enterKeyHint="send"
               placeholder="How late is the 10:10 from Heuston?"
@@ -280,7 +285,15 @@ export default function ChatAssistant() {
             </button>
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-muted">
-            <span className="hidden sm:inline">Enter to send, Shift+Enter for a new line</span>
+            {remaining <= 200 ? (
+              <span id="chat-length" role="status" className={remaining < 0 ? "text-brand" : undefined}>
+                {remaining < 0
+                  ? `Remove ${-remaining} characters to send. Limit: 2,000.`
+                  : `${remaining} characters left`}
+              </span>
+            ) : (
+              <span className="hidden sm:inline">Enter to send, Shift+Enter for a new line</span>
+            )}
             {error && /request limit/i.test(error) ? (
               <Link to="/pricing" className="font-semibold text-brand">
                 View plans

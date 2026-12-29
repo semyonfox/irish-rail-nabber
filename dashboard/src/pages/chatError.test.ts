@@ -27,4 +27,15 @@ describe("chat errors", () => {
       expected,
     );
   });
+  test("explains an empty answer and an overlong question", () => {
+    for (const code of ["model_empty_reply", "model_tool_limit"]) {
+      expect(chatErrorMessage(new ApiError(502, "no answer", code))).toBe(
+        "I couldn't answer that. Try asking about one station or train.",
+      );
+    }
+    expect(chatErrorMessage(new ApiError(413, "too long", "message_too_long"))).toBe(
+      "Your question is too long. Use 2,000 characters or fewer.",
+    );
+  });
+
 });

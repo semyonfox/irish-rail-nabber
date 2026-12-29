@@ -5,6 +5,14 @@ export function chatErrorMessage(error: unknown): string {
     return "Failed to get a reply from the model.";
   }
 
+  if (error.code === "model_empty_reply" || error.code === "model_tool_limit") {
+    return "I couldn't answer that. Try asking about one station or train.";
+  }
+
+  if (error.code === "message_too_long") {
+    return "Your question is too long. Use 2,000 characters or fewer.";
+  }
+
   if (error.status === 429) {
     return "You’ve reached today’s request limit. It resets automatically, or you can upgrade for a larger allowance.";
   }
