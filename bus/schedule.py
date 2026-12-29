@@ -2,12 +2,26 @@
 
 from __future__ import annotations
 
+from datetime import datetime, time, timedelta
 from typing import Any
+
+from bus.common import UTC
 
 # alerts take one slot of the shared one-request-a-minute token. notices are
 # posted by hand, so ten minutes costs trip updates and vehicles very little
 ALERTS_INTERVAL_SECONDS = 600
 RATE_LIMIT_SAFETY_SECONDS = 1
+STATIC_REFRESH_TIMES = (time(0, 15, tzinfo=UTC), time(10, tzinfo=UTC))
+
+
+def next_static_refresh(now: datetime) -> datetime:
+    today = now.astimezone(UTC).date()
+    return min(
+        due
+        for day in (today, today + timedelta(days=1))
+        for at in STATIC_REFRESH_TIMES
+        if (due := datetime.combine(day, at)) > now
+    )
 
 
 async def reserve_realtime_request(
