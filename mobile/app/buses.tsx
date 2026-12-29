@@ -151,6 +151,7 @@ function LiveBuses({ onStops }: { onStops: () => void }) {
       sheet={
         selected ? (
           <Sheet
+            key={selected.id}
             title={selected.headsign || `Bus ${selected.route}`}
             detail={
               <View

@@ -1,6 +1,8 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  Animated,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,10 +11,14 @@ import {
 } from "react-native";
 
 import { usePalette } from "./theme";
-import { Button, Copy, useAnnounce } from "./ui";
+import { Button, Copy, useAnnounce, useReducedMotion } from "./ui";
+
+const useNativeDriver = Platform.OS !== "web";
+// how fast a flick is, in px per ms
+const flick = 0.5;
 
 // the pop-up over a map. small by default so the map stays useful, and it
-// opens up by a drag or a tap on the handle
+// opens up by a drag or a tap on the handle. a drag down on the top bar closes it
 export function Sheet({
   title,
   detail,
@@ -34,26 +40,63 @@ export function Sheet({
   const colours = usePalette();
   const { height } = useWindowDimensions();
   useAnnounce(title);
-  const drag = PanResponder.create({
-    onMoveShouldSetPanResponder: (_, { dx, dy }) =>
-      Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx),
-    onPanResponderTerminationRequest: () => false,
-    onPanResponderRelease: (_, { dy }) => {
-      if (dy < -24) onExpand?.(true);
-      else if (dy > 24) {
-        if (expanded) onExpand?.(false);
-        else onClose();
+  const reduced = useReducedMotion();
+  const [offset] = useState(() => new Animated.Value(0));
+  const size = useRef(0);
+  const release = useRef((_dy: number, _vy: number) => {});
+  useEffect(() => {
+    const settle = () =>
+      Animated.spring(offset, {
+        toValue: 0,
+        bounciness: 0,
+        useNativeDriver,
+      }).start();
+    release.current = (dy, vy) => {
+      if (vy > flick || dy > size.current * (expanded ? 0.5 : 0.33)) {
+        if (reduced) return onClose();
+        Animated.timing(offset, {
+          toValue: size.current,
+          duration: 180,
+          useNativeDriver,
+        }).start(({ finished }) => finished && onClose());
+        return;
       }
-    },
-  });
+      if (dy > 48 && expanded) {
+        offset.setValue(0);
+        onExpand?.(false);
+        return;
+      }
+      if (dy < -24 || vy < -flick) onExpand?.(true);
+      if (reduced) offset.setValue(0);
+      else settle();
+    };
+  }, [expanded, offset, onClose, onExpand, reduced]);
+  useEffect(() => () => offset.stopAnimation(), [offset]);
+  // one responder for the life of the sheet, a refresh would restart the drag
+  // eslint-disable-next-line react-hooks/refs -- only read once a drag ends
+  const [drag] = useState(() =>
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, { dx, dy }) =>
+        Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (_, { dy }) => offset.setValue(Math.max(0, dy)),
+      onPanResponderRelease: (_, { dy, vy }) => release.current(dy, vy),
+      onPanResponderTerminate: () => release.current(0, 0),
+    }),
+  );
   return (
-    <View
+    <Animated.View
+      onLayout={({ nativeEvent }) => {
+        size.current = nativeEvent.layout.height;
+      }}
+      onAccessibilityEscape={onClose}
       style={[
         styles.sheet,
         {
           backgroundColor: colours.paper,
           borderColor: colours.line,
           maxHeight: height * (expanded ? 0.68 : 0.42),
+          transform: [{ translateY: offset }],
         },
       ]}
     >
@@ -79,7 +122,9 @@ export function Sheet({
             )}
           </Pressable>
         ) : (
-          <View style={{ height: 14 }} />
+          <View style={styles.handle}>
+            <View style={[styles.grip, { backgroundColor: colours.control }]} />
+          </View>
         )}
         <View style={styles.header}>
           {back ? (
@@ -112,7 +157,7 @@ export function Sheet({
           {children}
         </ScrollView>
       ) : null}
-    </View>
+    </Animated.View>
   );
 }
 

@@ -1,5 +1,13 @@
-import type { ReactNode } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useEffect, useRef, type ComponentRef, type ReactNode } from "react";
+import {
+  AccessibilityInfo,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Icon, type paths } from "./icons";
@@ -44,6 +52,15 @@ export function MapScreen({
 }) {
   const colours = usePalette();
   const { top } = useSafeAreaInsets();
+  const searchBar = useRef<ComponentRef<typeof View>>(null);
+  const open = Boolean(sheet);
+  const wasOpen = useRef(open);
+  // a screen reader loses its place when the sheet goes
+  useEffect(() => {
+    if (wasOpen.current && !open && searchBar.current && Platform.OS !== "web")
+      AccessibilityInfo.sendAccessibilityEvent(searchBar.current, "focus");
+    wasOpen.current = open;
+  }, [open]);
   const surface = {
     backgroundColor: colours.card,
     borderColor: colours.lineStrong,
@@ -59,6 +76,7 @@ export function MapScreen({
       />
       <View style={[styles.top, { paddingTop: top + 8 }]}>
         <Pressable
+          ref={searchBar}
           accessibilityRole="button"
           accessibilityLabel={`${search.label}. ${search.hint}`}
           onPress={search.onPress}

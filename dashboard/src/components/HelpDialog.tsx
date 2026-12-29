@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { setTelemetryOptOut, telemetryConfigured, telemetryOptedOut } from "../utils/telemetry";
+import { useSheetDrag } from "../utils/useSheetDrag";
 import { Icon } from "./ui";
 
 export default function HelpDialog({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [disabled, setDisabled] = useState(telemetryOptedOut);
+  const drag = useSheetDrag({ bar: ".sheet-head", onClose });
   useEffect(() => {
     const dialog = ref.current;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -21,6 +23,7 @@ export default function HelpDialog({ onClose }: { onClose: () => void }) {
       ref={ref}
       className="help-dialog"
       aria-labelledby="help-title"
+      {...drag}
       onCancel={(event) => {
         event.preventDefault();
         onClose();

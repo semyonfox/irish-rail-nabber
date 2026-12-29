@@ -896,7 +896,9 @@
     box-shadow: var(--shadow-float);
   }
   .sheet-head {
+    position: relative;
     display: flex;
+    touch-action: none;
     align-items: flex-start;
     justify-content: space-between;
     gap: 12px;
@@ -1428,7 +1430,17 @@
     padding-left: 16px;
   }
   .sheet-head {
-    padding: 16px;
+    padding: 20px 16px 16px;
+  }
+  .sheet-head::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: calc(50% - 20px);
+    width: 40px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--color-line-strong);
   }
   .sheet-body {
     padding: 16px;

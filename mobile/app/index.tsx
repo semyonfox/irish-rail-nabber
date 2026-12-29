@@ -207,6 +207,7 @@ export default function TrainMap() {
 
   const trainSheet = train ? (
     <Sheet
+      key={trainId(train)}
       title={name ?? ""}
       detail={[
         name !== `Train ${train.trainCode}` && `Train ${train.trainCode}`,
@@ -248,6 +249,7 @@ export default function TrainMap() {
   ) : null;
   const stationSheet = station ? (
     <Sheet
+      key={station.stationCode}
       title={station.stationDesc}
       detail="Pick your train to see how late it is"
       expanded={expanded}

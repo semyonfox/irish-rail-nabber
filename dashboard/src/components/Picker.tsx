@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { useSheetDrag } from "../utils/useSheetDrag";
 import { searchOptions, type PickerOption } from "../utils/pickerSearch";
 import { Icon } from "./ui";
 import "./picker.css";
@@ -39,7 +40,7 @@ function place(panel: HTMLElement, trigger: HTMLElement) {
   const height = viewport?.height ?? window.innerHeight;
   if (window.matchMedia("(max-width: 639px)").matches) {
     panel.dataset.side = "sheet";
-    panel.style.cssText = `top:${top + 8}px;max-height:${height - 16}px`;
+    panel.style.cssText = `top:${top + 8}px;max-height:${height - 16}px;translate:${panel.style.translate}`;
     return;
   }
   const anchor = trigger.getBoundingClientRect();
@@ -94,6 +95,10 @@ function PickerPanel({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(close);
+  const drag = useSheetDrag({
+    bar: '[data-side="sheet"] .picker-search',
+    onClose: () => close(true),
+  });
   const [search, setSearch] = useState(initialSearch);
   const [moved, setMoved] = useState<string>();
   const results = options && (onSearch ? options : searchOptions(options, search, grouped));
@@ -182,6 +187,7 @@ function PickerPanel({
         role="dialog"
         aria-label={label}
         onKeyDown={onKeyDown}
+        {...drag}
       >
         <div className="picker-search">
           <Icon name="search" />
