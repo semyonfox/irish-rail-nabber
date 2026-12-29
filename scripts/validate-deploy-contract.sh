@@ -65,6 +65,7 @@ for migration in migrations/*.sql; do
 done
 
 for sql in schema.sql migrations/*.sql; do
+  statements=$(sed 's/--.*$//' "$sql" | tr '\n' ' ' | { grep -oiE "$destructive" || [ "$?" -eq 1 ]; })
   while IFS= read -r statement; do
     [ -n "$statement" ] || continue
     statement=$(tr -s '[:space:]' ' ' <<<"$statement" | tr '[:lower:]' '[:upper:]' | sed 's/ *$//')
@@ -76,21 +77,28 @@ for sql in schema.sql migrations/*.sql; do
       echo "$sql runs '$statement' on every deploy. Migrations must never delete or rewrite collected rows" >&2
       exit 1
     fi
-  done < <(sed 's/--.*$//' "$sql" | tr '\n' ' ' | grep -oiE "$destructive" || true)
+  done <<< "$statements"
 done
 
 if git grep -nE 'add_retention_policy|drop_chunks' -- '*.py' '*.rs' '*.sql' '*.sh' ':!scripts/validate-deploy-contract.sh'; then
   echo "Collected history has no retention policy. Remove the call above" >&2
   exit 1
+elif [ "$?" -ne 1 ]; then
+  echo "Could not check the retention policy" >&2
+  exit 1
 fi
 
 # the dev proxy and nginx must expose the same api prefixes, or a route that
 # works under vp dev 404s in production
+prefixes=$(sed -n '/proxy: {/,/^  },/p' dashboard/vite.config.ts | grep -oE '^ {6}"/[^"]+"' | tr -d ' "') || {
+  echo "Could not read the proxy prefixes from dashboard/vite.config.ts" >&2
+  exit 1
+}
 while IFS= read -r prefix; do
   if ! grep -Eq "location (= )?${prefix}(/| |\{)" dashboard/nginx.conf; then
     echo "dashboard/vite.config.ts proxies $prefix but dashboard/nginx.conf has no location for it" >&2
     exit 1
   fi
-done < <(sed -n '/proxy: {/,/^  },/p' dashboard/vite.config.ts | grep -oE '^ {6}"/[^"]+"' | tr -d ' "')
+done <<< "$prefixes"
 
 echo "Deployment contract valid: ${#required_files[@]} inputs"

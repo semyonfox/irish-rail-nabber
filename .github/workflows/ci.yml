@@ -96,7 +96,7 @@ jobs:
   api:
     name: Rust API
     needs: repository-hygiene
-    if: needs.repository-hygiene.outputs.api == 'true' && !github.event.pull_request.draft
+    if: needs.repository-hygiene.outputs.api != 'false' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -132,7 +132,7 @@ jobs:
   dashboard:
     name: Dashboard
     needs: repository-hygiene
-    if: needs.repository-hygiene.outputs.dashboard == 'true' && !github.event.pull_request.draft
+    if: needs.repository-hygiene.outputs.dashboard != 'false' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -160,7 +160,7 @@ jobs:
   mobile:
     name: Mobile app
     needs: repository-hygiene
-    if: needs.repository-hygiene.outputs.mobile == 'true' && !github.event.pull_request.draft
+    if: needs.repository-hygiene.outputs.mobile != 'false' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -193,7 +193,7 @@ jobs:
       matrix:
         python: ['3.11', '3.15']
     needs: repository-hygiene
-    if: needs.repository-hygiene.outputs.python == 'true' && !github.event.pull_request.draft
+    if: needs.repository-hygiene.outputs.python != 'false' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
