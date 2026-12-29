@@ -37,5 +37,4 @@ describe("chat errors", () => {
       "Your question is too long. Use 2,000 characters or fewer.",
     );
   });
-
 });

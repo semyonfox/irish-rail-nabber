@@ -60,7 +60,8 @@ export default function ChatAssistant() {
 
   const canUseChat = isPaidRole(user?.role);
   const remaining = MESSAGE_LIMIT - Array.from(input).length;
-  const canSend = !loading && !authLoading && input.trim().length > 0 && remaining >= 0 && canUseChat;
+  const canSend =
+    !loading && !authLoading && input.trim().length > 0 && remaining >= 0 && canUseChat;
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
@@ -287,7 +288,11 @@ export default function ChatAssistant() {
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-muted">
             {remaining <= 200 ? (
-              <span id="chat-length" role="status" className={remaining < 0 ? "text-brand" : undefined}>
+              <span
+                id="chat-length"
+                role="status"
+                className={remaining < 0 ? "text-brand" : undefined}
+              >
                 {remaining < 0
                   ? `Remove ${-remaining} characters to send. Limit: 2,000.`
                   : `${remaining} characters left`}
