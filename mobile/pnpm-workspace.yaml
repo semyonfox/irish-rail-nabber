@@ -3,7 +3,6 @@ allowBuilds:
   browser-tabs-lock: false
   bufferutil: false
   core-js: false
-  utf-8-validate: false
 minimumReleaseAgeExclude:
   - "@expo/cli@58.1.22 || 58.1.23 || 58.1.27"
   - "@expo/config-plugins@58.0.14 || 58.0.15"
@@ -32,6 +31,5 @@ minimumReleaseAgeExclude:
   - expo-linking@58.0.18
 overrides:
   css-select: ^7.0.0
-  jayson: ^5.1.0
   "minimatch@>=10": ^11.0.10
   "viem>ws": ^8.23.0
