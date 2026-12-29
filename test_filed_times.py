@@ -36,11 +36,13 @@ class FiledTimeTests(unittest.TestCase):
                          [("12:00:00", "12:03:00"), ("12:20:00", None), ("12:40:00", None),
                           ("13:02:00", "13:02:00"), ("13:12:00", None)])
 
-    def test_a_whole_train_running_hours_early_is_kept(self):
-        rows = filed("19 Nov 2026", ("20:07:00", "20:07:00", "10:40:00"),
-                     ("20:10:00", "10:44:00", "10:44:00"), ("20:14:00", "10:49:00", None))
-        self.assertEqual(kept(rows, datetime(2026, 11, 19, 10, 45)),
-                         [(row[11], row[13]) for row in rows])
+    def test_another_runs_times_are_not_taken_for_an_early_train(self):
+        rows = filed("28 Dec 2026", ("19:25:00", "10:25:30", "10:25:30"),
+                     ("19:34:00", "10:34:30", "10:34:30"), ("19:40:00", "10:40:30", None))
+        self.assertEqual(kept(rows, datetime(2026, 12, 28, 10, 35)),
+                         [("19:25:00", None), ("19:34:00", None), ("19:40:00", None)])
+        rows = filed("28 Dec 2026", ("19:25:00", "18:45:00", "18:45:00"))
+        self.assertEqual(kept(rows, datetime(2026, 12, 28, 18, 50)), [("18:45:00", "18:45:00")])
 
     def test_trains_past_midnight_keep_real_times_and_lose_future_ones(self):
         rows = filed("22 Dec 2026", ("23:40:00", "23:44:00", "23:44:00"),
