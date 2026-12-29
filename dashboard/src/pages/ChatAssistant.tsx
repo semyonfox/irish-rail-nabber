@@ -91,6 +91,7 @@ export default function ChatAssistant() {
         },
       ]);
     } catch (err) {
+      setInput(input);
       const message = chatErrorMessage(err);
       setError(message);
       setMessages((current) => [
