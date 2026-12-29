@@ -15,6 +15,9 @@
   border-radius: 12px;
   background: var(--color-brand-soft);
 }
+.journey-stops [data-point] .text-muted {
+  color: var(--color-ink-2);
+}
 .stop-point {
   font-size: 12px;
   font-weight: 700;
