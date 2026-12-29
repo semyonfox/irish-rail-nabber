@@ -233,11 +233,10 @@ function BusService({
   const now = useNow();
   const [days] = useState(() => {
     if (date) return [date];
-    const today = dublinDay(Date.now());
-    const yesterday = dublinDay(Date.now() - 86_400_000);
-    return minutesUntil("04:00", Date.now()) > 0 && minutesUntil("04:00", Date.now()) <= 240
-      ? [yesterday, today]
-      : [today, yesterday];
+    const today = dublinDay(now);
+    const yesterday = new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
+    const untilFour = minutesUntil("04:00", now);
+    return untilFour > 0 && untilFour <= 240 ? [yesterday, today] : [today, yesterday];
   });
   const [day, setDay] = useState(0);
   const [{ data, error, fetching }, retry] = usePollingQuery<{ busTripStops: BusTripStops | null }>(
