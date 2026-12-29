@@ -74,6 +74,9 @@ TRAIN_TYPE_LABELS = {"D": "DART", "M": "Mainline", "S": "Suburban"}
 # the 171 boards go through this many at a time, not all at once
 STATION_FETCH_CONCURRENCY = 30
 
+UPSTREAM_REFRESH_SECONDS = 10
+POLL_AFTER_REFRESH_SECONDS = 2
+
 HASH_CLEANUP_INTERVAL = 3600
 # evening arrivals can be filed the next morning. trains with no time at any stop
 # are only asked for the first half, since some lines never report one
@@ -920,8 +923,12 @@ class IrishRailDaemon:
         if deleted:
             logger.info(f"pruned {deleted} fetch_history rows")
 
-    async def schedule_task(self, name: str, func, interval_seconds: int, *, fixed_rate=False):
-        """run a function, wait the interval, repeat. an error only skips that run"""
+    async def schedule_task(self, name: str, func, interval_seconds: int, *, fixed_rate=False,
+                            clock_offset: Optional[float] = None):
+        """run a function, wait the interval, repeat. an error only skips that run.
+
+        with clock_offset the next run starts that many seconds after a clock multiple
+        of the interval, and a run that overruns skips the starts it missed"""
         logger.info(f"starting task '{name}' every {interval_seconds}s")
 
         while not self._shutdown.is_set():
@@ -933,7 +940,9 @@ class IrishRailDaemon:
 
             try:
                 delay = interval_seconds
-                if fixed_rate:
+                if clock_offset is not None:
+                    delay -= (time.time() - clock_offset) % interval_seconds
+                elif fixed_rate:
                     delay = max(1, delay - (time.monotonic() - started))
                 await asyncio.wait_for(self._shutdown.wait(), timeout=delay)
                 break
@@ -953,10 +962,18 @@ class IrishRailDaemon:
             await self.fetch_stations()
 
             tasks = [
-                asyncio.create_task(self.schedule_task("trains", self.fetch_trains, 5)),
-                asyncio.create_task(self.schedule_task("hacon", self.fetch_hacon, 5)),
-                asyncio.create_task(
-                    self.schedule_task("boards", self.fetch_all_station_boards, 5)
+                *(
+                    asyncio.create_task(
+                        self.schedule_task(
+                            name, func, UPSTREAM_REFRESH_SECONDS,
+                            clock_offset=POLL_AFTER_REFRESH_SECONDS,
+                        )
+                    )
+                    for name, func in (
+                        ("trains", self.fetch_trains),
+                        ("hacon", self.fetch_hacon),
+                        ("boards", self.fetch_all_station_boards),
+                    )
                 ),
                 asyncio.create_task(
                     self.schedule_task("movements", self.fetch_all_train_movements, 60)

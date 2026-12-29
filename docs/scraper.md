@@ -1,6 +1,6 @@
 # Scraper (daemon)
 
-The Python daemon polls the Irish Rail Realtime API on a fixed cadence, deduplicates by content hash, and writes time-series rows to TimescaleDB. The bus daemon also writes rail cancellations from its TripUpdates poll. `daemon.py` holds the polling and the schedule, and `rail/` holds the parsing, SQL and rollups. Bus data has its own daemon ([buses.md](buses.md)).
+The Python daemon polls the Irish Rail Realtime API on a fixed schedule, deduplicates by content hash, and writes time-series rows to TimescaleDB. The bus daemon also writes rail cancellations from its TripUpdates poll. `daemon.py` holds the polling and the schedule, and `rail/` holds the parsing, SQL and rollups. Bus data has its own daemon ([buses.md](buses.md)).
 
 For upstream API behaviour and field semantics, see [data-sources.md](data-sources.md).
 
@@ -9,7 +9,7 @@ For upstream API behaviour and field semantics, see [data-sources.md](data-sourc
 ```
 track circuits / signal blocks
   → Irish Rail CTC (centralised traffic control)
-    → HACON / Siemens Mobility middleware  (~60s bulk refresh)
+    → HACON / Siemens Mobility middleware  (10s refresh)
       → SQL Server
         → ASP.NET ASMX API (no HTTP cache)
           → daemon.py
@@ -19,15 +19,15 @@ Position data is signal-block-triggered, not continuous GPS. Newer rolling stock
 
 ## Polling intervals
 
-The April 2026 benchmark showed upstream refreshing trains about every 10s and boards every 15 to 60s. The daemon polls faster than that to catch a change soon after it lands, and unchanged responses are dropped before any insert. Each interval is counted from the end of the previous run.
+Irish Rail refreshes trains and boards together on every tenth second of the clock ([measurements](data-sources.md#refresh-cadence-measured)). The daemon asks at :02, :12, :22 and so on, just after each refresh lands. A pass that runs past its next start skips it. This relies on the host clock being synchronised. If Irish Rail moves its refresh, changes arrive up to 10 seconds later until `POLL_AFTER_REFRESH_SECONDS` is updated. Unchanged responses are dropped before any insert. Every other interval is counted from the end of the previous run, except trip alerts, which keep a steady 60s.
 
 | Resource | Interval | Why |
 |----------|----------|-----|
-| Train positions (`getCurrentTrainsXML`) | 5s | upstream refreshes about every 10s |
-| Station boards (`getStationDataByCodeXML`) | 5s | bulk flush is ~60s but busy stations trickle ~15–30s |
+| Train positions (`getCurrentTrainsXML`) | 10s, 2s after each refresh | upstream refreshes every 10s |
+| Station boards (`getStationDataByCodeXML`) | 10s, 2s after each refresh | same refresh as train positions |
 | Train movements (`getTrainMovementsXML`) | 60s | event-driven; changes only on arrival/departure |
 | Station reference (`getAllStationsXML`) | 24h | static |
-| HACON enriched feed (`getHaconTrainsXML`) | 5s | same cadence, richer fields per train |
+| HACON enriched feed (`getHaconTrainsXML`) | 10s, 2s after each refresh | same refresh, richer fields per train |
 | Delay history rollup | 5 min | recomputes the current hour and the two before it |
 | Customer notices (`connect.irishrail.ie/realtime/messages`) | 120s, off with `RAIL_NOTICES=0` | notices are posted by hand, 20 or so live at once |
 | Alert impact matching | 15 min | only alerts that ended more than 2h ago, once each |
