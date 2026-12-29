@@ -8,9 +8,10 @@ import {
   BusStopSearch,
   stopName,
 } from "../src/bus-stops";
-import type { MapPoint } from "../src/map-data";
-import { MapPanel } from "../src/map-panel";
+import { wholeNetwork, type MapTarget } from "../src/map-data";
+import { MapScreen } from "../src/map-screen";
 import { useApi } from "../src/session";
+import { Sheet } from "../src/sheet";
 import {
   Button,
   Card,
@@ -46,9 +47,16 @@ function busDelay(bus: {
 const routeName = (shortName: string | null, routeId: string | null) =>
   shortName || routeId || "Bus";
 
+const ntaCredits = [
+  ["NTA", "https://data.gov.ie/dataset/nta-gtfs"],
+  ["CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"],
+] as const;
+
 function LiveBuses({ onStops }: { onStops: () => void }) {
   const { busPositions } = useApi();
   const live = useResource(busPositions, { interval: 60_000 });
+  const [selectedId, setSelectedId] = useState<string>();
+  const [target, setTarget] = useState<MapTarget>(wholeNetwork);
   const lastSuccess = live.data?.lastSuccess;
   // ADR-0004
   const age =
@@ -56,72 +64,124 @@ function LiveBuses({ onStops }: { onStops: () => void }) {
       ? live.data.receivedAt - Date.parse(lastSuccess)
       : NaN;
   const current = Number.isFinite(age) && age > -60_000 && age < 240_000;
-  const points = useMemo(
+  const buses = useMemo(
     () =>
-      (live.data?.vehicles ?? []).flatMap<MapPoint>((vehicle, index) => {
+      (live.data?.vehicles ?? []).flatMap((vehicle, index) => {
         if (vehicle.latitude === 0 && vehicle.longitude === 0) return [];
+        const route = routeName(vehicle.routeShortName, vehicle.routeId);
         return [
           {
             // the feed hands entityId to a different bus on every update
             id: vehicle.vehicleId || [vehicle.entityId, index].join(":"),
             latitude: vehicle.latitude,
             longitude: vehicle.longitude,
-            label: routeName(vehicle.routeShortName, vehicle.routeId),
-            detail: [vehicle.headsign, vehicle.operatorName]
+            label: [`Bus ${route}`, vehicle.headsign]
               .filter(Boolean)
-              .join(" · "),
+              .join(" to "),
+            caption: route,
+            route,
+            headsign: vehicle.headsign,
+            operator: vehicle.operatorName,
           },
         ];
       }),
     [live.data?.vehicles],
   );
+  const selected = buses.find(({ id }) => id === selectedId);
+  const close = () => setSelectedId(undefined);
+  useBack(selected ? close : undefined);
+  const updated = clock(lastSuccess ?? null);
 
   return (
-    <Screen
-      title="Buses"
-      refresh={live.refresh}
+    <MapScreen
+      map={{
+        points: buses,
+        mode: "bus",
+        selected,
+        onSelect: setSelectedId,
+        target,
+      }}
+      search={{
+        label: "Find a bus stop",
+        hint: "Stop name or number",
+        onPress: onStops,
+      }}
+      status={
+        live.kind === "loading"
+          ? "Loading buses…"
+          : buses.length
+            ? `${buses.length} buses${updated ? ` at ${updated}` : ""}`
+            : "No bus positions reported"
+      }
+      problem={
+        live.error
+          ? {
+              title: buses.length
+                ? `Showing buses from ${updated ?? "earlier"}`
+                : "Buses unavailable",
+              detail: live.error,
+            }
+          : live.data && !current
+            ? {
+                title: "Waiting for the NTA feed",
+                detail: buses.length
+                  ? "These positions may be out of date. You can still look up a stop."
+                  : "You can still look up a stop.",
+              }
+            : undefined
+      }
+      onRefresh={live.refresh}
       refreshing={live.refreshing}
-      pull={false}
-    >
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-        }}
-      >
-        <Copy variant="section" accessibilityRole="header" style={{ flex: 1 }}>
-          Vehicle positions
-        </Copy>
-        <Button label="Find a stop" onPress={onStops} />
-      </View>
-      <MapPanel
-        points={points}
-        mode="bus"
-        caption={
-          lastSuccess
-            ? `${current ? "Updated" : "Last update"} ${clock(lastSuccess) ?? "unknown"}`
-            : null
-        }
-        loading={live.kind === "loading"}
-        error={live.error}
-        empty={
-          current
-            ? "No bus positions reported."
-            : "Realtime bus positions unavailable."
-        }
-        retry={live.refresh}
-      />
-      {live.data && !live.error && !current ? (
-        <Notice title="Waiting for the NTA feed" retry={live.refresh}>
-          {points.length > 0
-            ? "These positions may be out of date. You can still look up a stop."
-            : "You can still look up a stop."}
-        </Notice>
-      ) : null}
-      <BusAttribution />
-    </Screen>
+      reframe={
+        selected
+          ? {
+              label: "Centre on this bus",
+              onPress: () =>
+                setTarget({
+                  positions: [[selected.longitude, selected.latitude]],
+                  zoom: 14,
+                }),
+            }
+          : {
+              label: "Show the whole country",
+              onPress: () => setTarget({ ...wholeNetwork }),
+            }
+      }
+      sources={ntaCredits}
+      sheet={
+        selected ? (
+          <Sheet
+            title={selected.headsign || `Bus ${selected.route}`}
+            detail={
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <BusRoute route={selected.route} />
+                {selected.operator ? (
+                  <Copy variant="small" tone="secondary">
+                    {selected.operator}
+                  </Copy>
+                ) : null}
+              </View>
+            }
+            onClose={close}
+          >
+            <Copy tone="secondary">
+              A bus’s delay is worked out stop by stop. Look up yours to see
+              when it’s due.
+            </Copy>
+            <View style={{ alignItems: "flex-start" }}>
+              <Button label="Find a bus stop" onPress={onStops} />
+            </View>
+          </Sheet>
+        ) : null
+      }
+    />
   );
 }
 
