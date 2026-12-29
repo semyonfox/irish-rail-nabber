@@ -5,10 +5,9 @@ import BusNotices from "../components/BusNotices";
 import JourneyStops from "../components/JourneyStops";
 import RequestError from "../components/RequestError";
 import { DelayPill, Empty, Icon } from "../components/ui";
-import { TRAIN_JOURNEY } from "../graphql/queries";
 import { BUS_TRIP_STOPS, type BusTripStops } from "../graphql/trip";
 import { useBusPlaces, vehicleAge } from "../utils/busPlaces";
-import { busStops, railStops, type JourneyStop, type Movement } from "../utils/journeyStops";
+import { busStops, railStops, type JourneyStop } from "../utils/journeyStops";
 import { stopPath, type Mode } from "../utils/paths";
 import { dublinDay, minutesUntil } from "../utils/trip";
 import { usePollingQuery } from "../utils/usePollingQuery";
@@ -149,27 +148,12 @@ function ServiceHeader({
   );
 }
 
-function TrainService({
-  code,
-  date,
-  stop,
-  to,
-}: {
-  code: string;
-  date?: string;
-  stop?: string;
-  to?: string;
-}) {
+function TrainService({ code, stop, to }: { code: string; stop?: string; to?: string }) {
   const now = useNow();
-  const { trains } = useOutletContext<LiveMapData>();
+  const { trains, journey, journeyNotice } = useOutletContext<LiveMapData>();
   const train = trains.find((item) => item.trainCode === code);
-  const trainDate = date ?? train?.trainDate ?? null;
-  const [{ data, error }, retry] = usePollingQuery<{ trainJourney: Movement[] }>({
-    query: TRAIN_JOURNEY,
-    variables: { trainCode: code, trainDate },
-    pollInterval: 15_000,
-  });
-  const movements = [...(data?.trainJourney ?? [])].sort(
+  const { stops, error, late } = journey;
+  const movements = [...(stops ?? [])].sort(
     (left, right) => left.locationOrder - right.locationOrder,
   );
   const rows = railStops(movements, stop);
@@ -194,19 +178,13 @@ function TrainService({
         report={
           position
             ? `${position.label} ${position.name}${age === null ? "" : `, ${ago(age)}`}${located || finished ? "" : ". It isn’t on the map"}`
-            : data
+            : stops
               ? "This train hasn’t reported yet"
               : "Checking the last report…"
         }
         old={!finished && age !== null && age > 15}
       />
-      {error ? (
-        <RequestError
-          error={error}
-          title={data ? "Couldn’t refresh. Showing the last report." : "Train unavailable"}
-          onRetry={() => retry({ requestPolicy: "network-only" })}
-        />
-      ) : null}
+      {journeyNotice}
       {mine ? (
         <Answer
           mode="rail"
@@ -223,8 +201,14 @@ function TrainService({
         />
       ) : null}
       {rows.length > 0 ? (
-        <Stops stops={rows} mine={stop} to={to} position={position} stale={Boolean(error)} />
-      ) : data ? (
+        <Stops
+          stops={rows}
+          mine={stop}
+          to={to}
+          position={position}
+          stale={late || Boolean(error)}
+        />
+      ) : stops ? (
         <Empty>No stops have been recorded for this train.</Empty>
       ) : error ? null : (
         <Empty>Loading stops…</Empty>
@@ -355,7 +339,7 @@ export default function Service() {
   const stop = params.get("stop") ?? undefined;
   const to = params.get("to") ?? undefined;
   if (mode === "rail" && id)
-    return <TrainService key={id} code={id.toUpperCase()} date={date} stop={stop} to={to} />;
+    return <TrainService key={id} code={id.toUpperCase()} stop={stop} to={to} />;
   if (mode === "bus" && id)
     return (
       <BusService
