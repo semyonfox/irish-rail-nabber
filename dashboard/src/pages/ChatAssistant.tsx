@@ -294,7 +294,7 @@ export default function ChatAssistant() {
                 className={remaining < 0 ? "text-brand" : undefined}
               >
                 {remaining < 0
-                  ? `Remove ${-remaining} characters to send. Limit: 2,000.`
+                  ? `Remove ${-remaining} ${remaining === -1 ? "character" : "characters"} to send. Limit: 2,000.`
                   : `${remaining} characters left`}
               </span>
             ) : (
