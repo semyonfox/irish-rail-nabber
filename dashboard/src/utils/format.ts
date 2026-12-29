@@ -10,9 +10,9 @@ export function delayTone(minutes: number | null | undefined): DelayTone {
   return "bad";
 }
 
-export function delayLabel(minutes: number | null | undefined): string {
+export function delayLabel(minutes: number | null | undefined, precise = false): string {
   if (minutes == null || !Number.isFinite(minutes)) return "Delay unknown";
-  const rounded = Number(minutes.toFixed(0));
+  const rounded = Number(minutes.toFixed(precise ? 1 : 0));
   if (rounded === 0) return "On time";
   return `${Math.abs(rounded)} min ${rounded < 0 ? "early" : "late"}`;
 }
