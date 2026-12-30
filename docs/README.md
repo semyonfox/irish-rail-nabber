@@ -19,7 +19,7 @@ Single source of truth for irish-rail-nabber. Each doc owns one concern; cross-r
 
 ## Design rules
 
-[principles.md](principles.md) holds the ranked rules that settle product, data and interface decisions, and what is parked.
+[principles.md](principles.md) holds the ranked rules that settle product, data and interface decisions, and what is parked. [goals.md](goals.md) says what to improve and how it is measured.
 
 ## Analysis
 
