@@ -17,6 +17,10 @@ Single source of truth for irish-rail-nabber. Each doc owns one concern; cross-r
 11. [network-graph.md](network-graph.md) — rail topology and visualizations
 12. [testing.md](testing.md) — verification checklists
 
+## Design rules
+
+[principles.md](principles.md) holds the ranked rules that settle product, data and interface decisions, and what is parked.
+
 ## Analysis
 
 Conclusions drawn from the collected data live separately:
