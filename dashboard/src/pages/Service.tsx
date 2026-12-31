@@ -5,12 +5,11 @@ import BusNotices from "../components/BusNotices";
 import JourneyStops from "../components/JourneyStops";
 import RequestError from "../components/RequestError";
 import { DelayPill, Empty, Icon } from "../components/ui";
-import { TRAIN_JOURNEY } from "../graphql/queries";
 import { BUS_TRIP_STOPS, type BusTripStops } from "../graphql/trip";
 import { useBusPlaces, vehicleAge } from "../utils/busPlaces";
-import { busStops, railStops, type JourneyStop, type Movement } from "../utils/journeyStops";
+import { busStops, railStops, type JourneyStop } from "../utils/journeyStops";
 import { stopPath, type Mode } from "../utils/paths";
-import { dublinDay, minutesUntil } from "../utils/trip";
+import { dublinDay, minutesToStop, minutesUntil, wholeMinutes } from "../utils/trip";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import type { LiveMapData } from "./Live";
 
@@ -23,22 +22,35 @@ function useNow() {
   return now;
 }
 
+const OLD_MINUTES = 15;
+
+function duration(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return [hours && `${hours} h`, (rest || !hours) && `${rest} min`].filter(Boolean).join(" ");
+}
+
+function certain(possible: number[]) {
+  return possible.length === 1 ? possible[0] : null;
+}
+
+function longPast(possible: number[]) {
+  return possible.length > 0 && Math.max(...possible) < -OLD_MINUTES;
+}
+
 function inMinutes(minutes: number) {
-  if (minutes <= 0) return "due now";
-  return minutes < 60
-    ? `in ${minutes} min`
-    : `in ${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  return minutes <= 0 ? "due now" : `in ${duration(minutes)}`;
 }
 
 function ago(minutes: number) {
-  return minutes <= 0 ? "just now" : `${minutes} min ago`;
+  return minutes <= 0 ? "just now" : `${duration(minutes)} ago`;
 }
 
 function Answer({
   mode,
   stop,
   away,
-  now,
+  possible,
   cancelled,
   passed,
   warning,
@@ -46,16 +58,22 @@ function Answer({
   mode: Mode;
   stop: JourneyStop;
   away: number | null;
-  now: number;
+  possible: number[];
   cancelled: boolean;
   passed: boolean;
   warning?: string;
 }) {
   const time = stop.time ?? stop.scheduled;
+  const minutes = certain(possible);
+  const overdue = !passed && longPast(possible);
   return (
     <section className="service-card" aria-label="Your stop">
       <p className="service-stop">
-        {passed ? `${stop.label === "Expected" ? "Was due at" : stop.label}` : "Reaches"}{" "}
+        {overdue || (passed && stop.label === "Expected")
+          ? "Was due at"
+          : passed
+            ? stop.label
+            : "Reaches"}{" "}
         <Link to={stopPath(mode, stop.code ?? "")}>{stop.name}</Link>
       </p>
       {cancelled || stop.skipped ? (
@@ -65,13 +83,16 @@ function Answer({
       ) : time ? (
         <p className="service-answer">
           <strong>{time}</strong>
-          {passed ? null : <span>{inMinutes(minutesUntil(time, now))}</span>}
-          <DelayPill minutes={stop.time ? stop.delay : null} />
+          {passed || minutes === null ? null : (
+            <span>{overdue ? ago(-minutes) : inMinutes(minutes)}</span>
+          )}
+          {overdue ? null : <DelayPill minutes={stop.time ? stop.delay : null} />}
         </p>
       ) : null}
       {passed || cancelled ? null : (
         <p>
           {warning ??
+            (overdue ? "No report from this stop" : null) ??
             [
               stop.time ? null : "Timetable time, no live time yet",
               away === null ? null : away <= 0 ? "Next stop" : `${away + 1} stops away`,
@@ -149,38 +170,35 @@ function ServiceHeader({
   );
 }
 
-function TrainService({
-  code,
-  date,
-  stop,
-  to,
-}: {
-  code: string;
-  date?: string;
-  stop?: string;
-  to?: string;
-}) {
+function TrainService({ code, stop, to }: { code: string; stop?: string; to?: string }) {
   const now = useNow();
-  const { trains } = useOutletContext<LiveMapData>();
+  const { trains, journey, journeyNotice } = useOutletContext<LiveMapData>();
   const train = trains.find((item) => item.trainCode === code);
-  const trainDate = date ?? train?.trainDate ?? null;
-  const [{ data, error }, retry] = usePollingQuery<{ trainJourney: Movement[] }>({
-    query: TRAIN_JOURNEY,
-    variables: { trainCode: code, trainDate },
-    pollInterval: 15_000,
-  });
-  const movements = [...(data?.trainJourney ?? [])].sort(
+  const { stops, error, late } = journey;
+  const movements = [...(stops ?? [])].sort(
     (left, right) => left.locationOrder - right.locationOrder,
   );
   const rows = railStops(movements, stop);
   const position = rows.findLast((row) => row.label !== "Expected");
   const mine = rows.find((row) => row.code === stop);
   const passed = Boolean(mine && position && mine.sequence <= position.sequence);
-  const age = position?.time ? -minutesUntil(position.time, now) : null;
+  const [first] = movements;
+  const origin = movements.find((row) => row.locationType === "O")?.scheduledDeparture;
+  const until = (row: JourneyStop | undefined) =>
+    row ? minutesToStop(row, first?.trainDate, origin?.slice(0, 5), now) : [];
+  const reported = until(position);
+  const since = certain(reported);
+  const when =
+    since !== null
+      ? `, ${ago(-since)}`
+      : position?.time && longPast(reported)
+        ? ` at ${position.time}`
+        : "";
+  const possible = until(mine);
+  const minutes = certain(possible);
   const finished = position !== undefined && position === rows.at(-1);
   const parkWest = position?.code === "PWESF" || position?.code === "CHORC";
   const located = train?.latitude != null && train.longitude != null;
-  const [first] = movements;
 
   return (
     <>
@@ -193,38 +211,38 @@ function TrainService({
         }
         report={
           position
-            ? `${position.label} ${position.name}${age === null ? "" : `, ${ago(age)}`}${located || finished ? "" : ". It isn’t on the map"}`
-            : data
+            ? `${position.label} ${position.name}${when}${located || finished ? "" : ". It isn’t on the map"}`
+            : stops
               ? "This train hasn’t reported yet"
               : "Checking the last report…"
         }
-        old={!finished && age !== null && age > 15}
+        old={!finished && longPast(reported)}
       />
-      {error ? (
-        <RequestError
-          error={error}
-          title={data ? "Couldn’t refresh. Showing the last report." : "Train unavailable"}
-          onRetry={() => retry({ requestPolicy: "network-only" })}
-        />
-      ) : null}
+      {journeyNotice}
       {mine ? (
         <Answer
           mode="rail"
           stop={mine}
           passed={passed}
           cancelled={false}
-          now={now}
+          possible={possible}
           away={position ? rows.indexOf(mine) - rows.indexOf(position) - 1 : null}
           warning={
-            stop === "HSTON" && parkWest && mine.time && minutesUntil(mine.time, now) < 0
+            stop === "HSTON" && parkWest && mine.time && minutes !== null && minutes < 0
               ? "Last reported at Park West. Arrival at Heuston unconfirmed."
               : undefined
           }
         />
       ) : null}
       {rows.length > 0 ? (
-        <Stops stops={rows} mine={stop} to={to} position={position} stale={Boolean(error)} />
-      ) : data ? (
+        <Stops
+          stops={rows}
+          mine={stop}
+          to={to}
+          position={position}
+          stale={late || Boolean(error)}
+        />
+      ) : stops ? (
         <Empty>No stops have been recorded for this train.</Empty>
       ) : error ? null : (
         <Empty>Loading stops…</Empty>
@@ -249,11 +267,10 @@ function BusService({
   const now = useNow();
   const [days] = useState(() => {
     if (date) return [date];
-    const today = dublinDay(Date.now());
-    const yesterday = dublinDay(Date.now() - 86_400_000);
-    return minutesUntil("04:00", Date.now()) > 0 && minutesUntil("04:00", Date.now()) <= 240
-      ? [yesterday, today]
-      : [today, yesterday];
+    const today = dublinDay(now);
+    const yesterday = new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
+    const untilFour = minutesUntil("04:00", now);
+    return untilFour > 0 && untilFour <= 240 ? [yesterday, today] : [today, yesterday];
   });
   const [day, setDay] = useState(0);
   const [{ data, error, fetching }, retry] = usePollingQuery<{ busTripStops: BusTripStops | null }>(
@@ -279,6 +296,7 @@ function BusService({
   const passed = Boolean(
     mineRaw && Date.parse(mineRaw.expected ?? mineRaw.scheduled) + 60_000 < now,
   );
+  const due = (mine?.time && mineRaw?.expected) || mineRaw?.scheduled;
   const cancelled = journey?.state === "CANCELLED";
   const seen = vehicle && place(vehicle, now);
   const age = vehicle && vehicleAge(vehicle, now);
@@ -327,7 +345,7 @@ function BusService({
           stop={mine}
           passed={passed}
           cancelled={cancelled}
-          now={now}
+          possible={due ? [wholeMinutes(Date.parse(due)) - wholeMinutes(now)] : []}
           away={list.next ? list.stops.indexOf(mine) - list.stops.indexOf(list.next) : null}
           warning={stale ? "Live times may be out of date." : undefined}
         />
@@ -355,7 +373,7 @@ export default function Service() {
   const stop = params.get("stop") ?? undefined;
   const to = params.get("to") ?? undefined;
   if (mode === "rail" && id)
-    return <TrainService key={id} code={id.toUpperCase()} date={date} stop={stop} to={to} />;
+    return <TrainService key={id} code={id.toUpperCase()} stop={stop} to={to} />;
   if (mode === "bus" && id)
     return (
       <BusService

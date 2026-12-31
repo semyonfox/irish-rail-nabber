@@ -14,6 +14,7 @@ import {
   names,
   saveAlert,
   setQuietHours,
+  suggestedDays,
   turnOffAlerts,
   useAlerts,
   type AlertDevice,
@@ -75,19 +76,23 @@ function Problem({ children }: { children: string }) {
 const defaultQuiet = { quietStartsAt: "22:00", quietEndsAt: "07:00" };
 
 function Setup({
-  initial,
+  saved,
+  departure,
   device,
   busy,
   onSave,
   onCancel,
 }: {
-  initial: AlertSettings;
+  saved?: AlertSettings;
+  departure?: string;
   device?: AlertDevice;
   busy: boolean;
   onSave: (settings: AlertSettings) => void;
   onCancel: () => void;
 }) {
+  const initial = saved ?? defaultSettings(departure);
   const [days, setDays] = useState(initial.days);
+  const [train, setTrain] = useState(saved ? undefined : departure);
   const [late, setLate] = useState(initial.minDelayMinutes);
   const [window, setWindow] = useState<[string, string]>([
     initial.startsAt,
@@ -125,6 +130,7 @@ function Setup({
                 selected={selected}
                 onPress={() => {
                   setProblem(undefined);
+                  setTrain(undefined);
                   setDays(
                     selected
                       ? days.filter((item) => item !== day)
@@ -143,6 +149,14 @@ function Setup({
           onChange={(values) => {
             setProblem(undefined);
             setWindow(values);
+            const next = readTimes(...values);
+            if (train && next)
+              setDays(
+                suggestedDays(train, {
+                  startsAt: next.start,
+                  endsAt: next.end,
+                }),
+              );
           }}
         />
         <Copy variant="small" tone="secondary">
@@ -336,7 +350,8 @@ export function TripAlerts({
       ) : null}
       {editing === "alert" ? (
         <Setup
-          initial={alert ?? defaultSettings(departure)}
+          saved={alert}
+          departure={departure}
           device={device}
           busy={busy}
           onSave={(settings) => void run(() => save(settings))}

@@ -70,6 +70,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.repository }}
           cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=max,scope={0}', matrix.repository) || '' }}
       - name: Check for private files
+        shell: bash
         run: |
           container=$(docker create "$IMAGE")
           mkdir "$RUNNER_TEMP/image"

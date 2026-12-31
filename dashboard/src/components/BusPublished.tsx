@@ -199,12 +199,18 @@ function PublishedRecords({ dataset }: { dataset: BusPublishedDataset }) {
             />
             {chart.some((point) => point.value !== null) ? (
               <ResponsiveContainer width="100%" height={260}>
-                <LineChart data={chart} margin={{ left: 0, right: 32, top: 10, bottom: 0 }}>
+                <LineChart
+                  key={metric}
+                  aria-label="Route trend"
+                  data={chart}
+                  margin={{ left: 0, right: 32, top: 10, bottom: 0 }}
+                >
                   <CartesianGrid stroke={CHART.grid} vertical={false} />
                   <XAxis dataKey="period" stroke={CHART.axis} fontSize={12} minTickGap={35} />
-                  <YAxis stroke={CHART.axis} fontSize={12} unit={unit.trim()} width={48} />
+                  <YAxis stroke={CHART.axis} fontSize={12} unit={unit.trim()} width="auto" />
                   <Tooltip
                     contentStyle={CHART_TOOLTIP_STYLE}
+                    itemStyle={{ color: CHART.ink }}
                     formatter={(value) => decimal(Number(value), unit)}
                   />
                   <Line

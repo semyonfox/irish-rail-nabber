@@ -6,6 +6,7 @@ import {
   daySummary,
   defaultSettings,
   insideQuietHours,
+  suggestedDays,
   type AlertSettings,
 } from "../utils/alertSettings";
 import {
@@ -77,19 +78,22 @@ function FormButtons({
 }
 
 function Setup({
-  initial,
+  saved,
+  departure,
   device,
   busy,
   onSave,
   onCancel,
 }: {
-  initial: AlertSettings;
+  saved?: AlertSettings;
+  departure?: string;
   device?: AlertDevice;
   busy: boolean;
   onSave: (settings: AlertSettings) => void;
   onCancel: () => void;
 }) {
-  const [settings, setSettings] = useState(initial);
+  const [settings, setSettings] = useState(saved ?? defaultSettings(departure));
+  const [train, setTrain] = useState(saved ? undefined : departure);
   const { days, startsAt, endsAt, minDelayMinutes } = settings;
   const quiet = device ?? defaultQuiet;
   const problem = !days.length
@@ -98,6 +102,11 @@ function Setup({
       ? "Choose two different times."
       : null;
   const silent = startsAt && endsAt && !problem && insideQuietHours(settings, quiet);
+  function setTimes(startsAt: string, endsAt: string) {
+    const times = { startsAt, endsAt };
+    const follow = train && startsAt && endsAt;
+    setSettings({ ...settings, ...times, days: follow ? suggestedDays(train, times) : days });
+  }
   return (
     <form
       className="grid gap-4"
@@ -116,14 +125,15 @@ function Setup({
               <QuietButton
                 key={name}
                 aria-pressed={selected}
-                onClick={() =>
+                onClick={() => {
+                  setTrain(undefined);
                   setSettings({
                     ...settings,
                     days: selected
                       ? days.filter((item) => item !== day)
                       : [...days, day].sort((a, b) => a - b),
-                  })
-                }
+                  });
+                }}
               >
                 {name}
               </QuietButton>
@@ -136,12 +146,12 @@ function Setup({
           <TimeField
             label="Leaving from"
             value={startsAt}
-            onChange={(startsAt) => setSettings({ ...settings, startsAt })}
+            onChange={(startsAt) => setTimes(startsAt, endsAt)}
           />
           <TimeField
             label="Until"
             value={endsAt}
-            onChange={(endsAt) => setSettings({ ...settings, endsAt })}
+            onChange={(endsAt) => setTimes(startsAt, endsAt)}
           />
         </div>
         <p className="text-xs text-muted">Timetable times, in Irish time.</p>
@@ -284,7 +294,8 @@ export default function TripAlerts({
         {forgotten && !device && <p role="status">{expiredMessage}</p>}
         {editing === "alert" ? (
           <Setup
-            initial={alert ?? defaultSettings(departure)}
+            saved={alert}
+            departure={departure}
             device={device}
             busy={busy}
             onSave={(settings) => void run(() => save(settings))}

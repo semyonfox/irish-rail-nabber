@@ -185,10 +185,12 @@ export function findAlert(device: AlertDevice | undefined, { mode, from, to }: A
 export async function saveAlert(client: Client, route: AlertRoute, settings: AlertSettings) {
   if (!storedToken()) await register(client);
   const { token, device, publicKey } = ready();
+  const { mode, from, to } = route;
+  const { days, startsAt, endsAt, minDelayMinutes } = settings;
   const saved = await mutate(client, SAVE_TRIP_ALERT, {
     token,
     id: findAlert(device, route)?.id,
-    input: { ...route, ...settings },
+    input: { mode, from, to, days, startsAt, endsAt, minDelayMinutes },
   });
   const alerts = [...device.alerts.filter(({ id }) => id !== saved.id), saved];
   set({ kind: "ready", publicKey, device: { ...device, alerts } });

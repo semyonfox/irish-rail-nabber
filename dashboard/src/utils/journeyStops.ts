@@ -4,6 +4,7 @@ import { tripTime } from "./trip";
 import { positionLabel } from "./tripBus";
 
 export interface Movement {
+  trainDate?: string | null;
   locationCode: string | null;
   locationFullName: string | null;
   locationOrder: number;

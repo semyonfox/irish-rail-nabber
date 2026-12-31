@@ -148,7 +148,11 @@ export default function BusHistoryPanel({
               ]}
             />
             <ResponsiveContainer width="100%" height={280}>
-              <LineChart data={chartData} margin={{ top: 10, right: 38, left: 0, bottom: 0 }}>
+              <LineChart
+                aria-label="Delay history"
+                data={chartData}
+                margin={{ top: 10, right: 38, left: 0, bottom: 0 }}
+              >
                 <CartesianGrid stroke={CHART.grid} vertical={false} />
                 <XAxis
                   dataKey="time"
@@ -162,6 +166,7 @@ export default function BusHistoryPanel({
                 <YAxis unit="m" stroke={CHART.axis} fontSize={12} width={48} />
                 <Tooltip
                   contentStyle={CHART_TOOLTIP_STYLE}
+                  itemStyle={{ color: CHART.ink }}
                   labelFormatter={(value) => format.format(Number(value))}
                   formatter={(value) => `${Number(value).toFixed(1)} min`}
                 />

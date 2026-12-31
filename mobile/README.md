@@ -66,11 +66,11 @@ pnpm dlx eas-cli build --profile preview --platform all
 pnpm dlx eas-cli build --profile production --platform all
 ```
 
-Publishing an update:
+Publishing an update needs the [environment](https://docs.expo.dev/eas/environment-variables/usage/#using-environment-variables-with-expo-update) the build used. The update takes its `EXPO_PUBLIC_` values from there and ignores your local `.env` files.
 
 ```sh
-pnpm run update:preview               # every preview install
-pnpm run update:production            # 10% of production installs
+pnpm run update:preview --environment preview          # every preview install
+pnpm run update:production --environment production    # 10% of production installs
 pnpm dlx eas-cli update:edit         # raise the rollout percentage
 pnpm dlx eas-cli update:republish    # roll back to an earlier update
 ```
