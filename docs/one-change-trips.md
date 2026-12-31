@@ -11,7 +11,7 @@ You change at the same stop or walk up to 250 m in a straight line. We allow a s
 | May miss it | the second bus may leave before you can reach it |
 | Not known | the extra time depends on an estimate carried from an earlier stop |
 
-The heading says where the two times at the change came from. Each uses a fresh estimate if there is one, otherwise the timetable. The page names both sources if they differ. NTA often sends a delay of zero for buses it isn't following. Like direct buses, we ignore that unless the bus is tracked or the estimate comes from its position. If the feed goes stale, the times and the verdict switch to the timetable together. We don't know whether a bus will wait.
+The badge beside the change stop only describes the time between buses. It says nothing about getting to the first stop. The source appears below the time allowance. Each bus uses a fresh estimate if there is one, otherwise the timetable. The page names both sources if they differ. NTA often sends a delay of zero for buses it isn't following. Like direct buses, we ignore that unless the bus is tracked or the estimate comes from its position. If the feed goes stale, the times and the verdict switch to the timetable together. We don't know whether a bus will wait.
 
 ## Checking against GPS
 

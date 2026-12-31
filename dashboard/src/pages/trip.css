@@ -158,22 +158,24 @@
 .change-card {
   overflow: hidden;
 }
-.change-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
+.change-day {
   padding: 16px 20px 0;
   font-size: 13px;
   font-weight: 600;
 }
-.change-heading p span {
-  color: var(--color-muted);
-  font-weight: 400;
+.change-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 4px;
 }
-.change-heading > span {
-  white-space: nowrap;
-  padding: 4px 10px;
+.change-heading .tone-block {
+  padding: 2px 10px;
+  font-weight: 600;
+}
+.change-heading [data-tone="neutral"] {
+  background: var(--color-card);
 }
 .change-leg {
   display: grid;
@@ -223,7 +225,7 @@
   line-height: 1.65;
 }
 @media (max-width: 639px) {
-  .change-heading {
+  .change-day {
     padding-inline: 16px;
   }
   .change-leg {

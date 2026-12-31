@@ -90,25 +90,23 @@ export default function TripChanges({
             key={`${change.first.tripId}-${change.first.serviceDate}-${change.second.tripId}-${change.second.serviceDate}`}
             className="change-card"
           >
-            <header className="change-heading">
-              <p>
-                {day}
-                <span> · {status.source}</span>
-              </p>
-              <span className="tone-block" data-tone={status.tone}>
-                {status.label}
-              </span>
-            </header>
+            <p className="change-day">{day}</p>
             <Leg bus={change.first} from={from} to={change.off} stale={status.expired} now={now} />
-            <div className="change-point">
-              <strong>Change at {change.off.name}</strong>
+            <div className="change-point" role="status" aria-atomic="true">
+              <h3 className="change-heading">
+                <strong>Change at {change.off.name}</strong>
+                <span className="tone-block" data-tone={status.tone}>
+                  {status.label}
+                </span>
+              </h3>
               <p>
                 {different
                   ? `Walk about ${Math.ceil(change.walkingMetres / 10) * 10} m to ${change.on.name}. `
                   : "Same stop. "}
                 Allow {Math.ceil(change.changeSeconds / 60)} min.
               </p>
-              <p role="status">{status.reason}</p>
+              <p>{status.reason}</p>
+              <p className="text-xs text-muted">{status.source}</p>
             </div>
             <Leg bus={change.second} from={change.on} to={to} stale={status.expired} now={now} />
           </Card>
