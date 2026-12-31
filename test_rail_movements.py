@@ -168,6 +168,22 @@ class FinalCallTests(unittest.TestCase):
                                      None, None, False, False))
         self.assertEqual(arrival[8:], (300, None, True, True))
 
+    def test_time_of_a_crossing_train_is_cleared_but_a_whole_early_run_is_kept(self):
+        day = date(2026, 11, 2)
+        origin = Movement("A709", 1, "GALWY", "O", None, time(9, 5), None, time(9, 6), False, True)
+        crossing = Movement("A709", 3, "ORNMR", "S", time(9, 12), time(9, 13),
+                            time(8, 30, 36), time(8, 39, 12), True, True)
+        end = Movement("A709", 6, "ATHRY", "D", time(9, 26), None, time(9, 28), None, True, False)
+        for journey in ([origin, crossing, end], [crossing, end]):
+            *_, cleared, arrival = final_calls(day, journey)
+            self.assertEqual(cleared[6:], (None, None, None, None, False, False))
+            self.assertEqual(arrival[8:], (120, None, True, True))
+        early = [origin._replace(departure=time(8, 35)),
+                 crossing._replace(arrival=time(8, 43), departure=time(8, 44)),
+                 end._replace(arrival=time(8, 57))]
+        self.assertEqual([call[7] for call in final_calls(day, early)],
+                         [time(8, 35), time(8, 44), None])
+
 
 class ArrivalRangeTests(unittest.TestCase):
     def test_midnight_replay_uses_the_whole_fetch_but_no_later_estimate(self):

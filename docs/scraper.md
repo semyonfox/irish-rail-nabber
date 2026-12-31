@@ -155,9 +155,13 @@ Station delays use Irish Rail's working times. The rollup checks arrivals agains
 the previous station departure and the last automatic passing, including timing points.
 Sensors can overlap by up to three minutes. The rollup accepts that overlap for
 automatic arrivals only and keeps the latest passing as the reference for the
-next stop. It keeps rejected observations with `valid_arrival` false. Times more than an hour
-early belong to another run of the train, so the rollup clears them. `train_movements`
-keeps them as Irish Rail sent them. Raise `RAIL_CALL_LOGIC`
+next stop. It keeps rejected observations with `valid_arrival` false. The rollup clears times
+that belong to another train or another run. Irish Rail files these itself, most often
+at Oranmore, where the train being crossed is recorded under both codes. A time
+more than an hour early is always cleared. From 20 minutes early it is cleared if it comes
+before the previous stop, or if the train would have lost 20 minutes by its next known
+time. Trains that run early all the way keep their times. `train_movements`
+keeps them all as Irish Rail sent them. Raise `RAIL_CALL_LOGIC`
 to reprocess days recorded in `rail_call_rollup_days` with an earlier version.
 The lookback and 04:00 cut-off follow the segment rollup.
 
