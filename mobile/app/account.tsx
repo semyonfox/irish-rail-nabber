@@ -1,4 +1,5 @@
-import { isClerkAPIResponseError, useAuth, useSignIn } from "@clerk/clerk-expo";
+import { isClerkAPIResponseError, useAuth } from "@clerk/expo";
+import { useSignIn } from "@clerk/expo/legacy";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 

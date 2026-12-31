@@ -1,5 +1,5 @@
-import { ClerkProvider, useAuth, useClerk } from "@clerk/clerk-expo";
-import { tokenCache } from "@clerk/clerk-expo/token-cache";
+import { ClerkProvider, useAuth, useClerk } from "@clerk/expo";
+import { tokenCache } from "@clerk/expo/token-cache";
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 import { createApi } from "./api";
@@ -14,8 +14,8 @@ const publicApi = createApi(async () => null);
 const ApiContext = createContext(publicApi);
 
 function ApiProvider({ children }: { children: ReactNode }) {
-  // clerk-expo's useAuth hands out a new getToken every render, which would
-  // rebuild the api and wipe every screen's cache. the clerk instance is stable
+  // take the token from the clerk instance, which stays the same between
+  // renders. rebuilding the api would wipe every screen's cache
   const clerk = useClerk();
   const { isSignedIn, userId } = useAuth();
   const api = useMemo(
