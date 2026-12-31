@@ -1328,12 +1328,6 @@ class WorkingTableExpiryTests(unittest.IsolatedAsyncioTestCase):
         # the archive check is bound to the batch's own time range
         self.assertEqual(len(archive_checks), 2)
         self.assertTrue(all(len(parameters) == 2 for parameters in archive_checks))
-        self.assertTrue(
-            any(
-                "max_parallel_workers_per_gather = 0" in statement
-                for statement, _ in connection.execute_calls
-            )
-        )
 
     async def test_unarchived_trips_do_not_block_later_ones(self) -> None:
         with self.assertLogs("bus.cleanup", "WARNING"):

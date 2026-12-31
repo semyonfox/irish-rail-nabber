@@ -179,10 +179,19 @@ trip archive only within their own time range. The earlier correlated check
 decompressed every archive chunk older than a week (5.7 s planning and 167 s
 per batch in November 2026), ran as a parallel query and failed on the
 database container's 64 MB `/dev/shm`. Most runs failed, so the table held
-9.5 days and 14 GB. Expiry now runs without parallel workers, and each pass
-keeps taking batches for up to two minutes, so a backlog after downtime clears
-within a few runs. Migration 021 vacuums the working tables after 2% of a
-table is dead rather than the default 20%.
+9.5 days and 14 GB. The batch now comes from the index on `last_seen_at`.
+The archive check runs inside a delete, so PostgreSQL 18 cannot parallelise
+it. The same applies to the segment rollup, which deletes finished stops
+and inserts the totals in one statement. Neither needs a worker override.
+Each expiry pass takes batches for up to two minutes, so a backlog after
+downtime clears within a few runs. Migration 021 vacuums the working tables
+after 2% of a table is dead rather than the default 20%.
+
+In [the synthetic benchmark](https://github.com/semyonfox/irish-rail-nabber/issues/156),
+three concurrent seven-day route rankings with parallel hash joins used
+65.7 MiB on a larger mount. One failed at 64 MiB. Bus Insights and the
+stop archive checksum used little shared memory alone, but both failed
+when the test left only 220 KiB free. Their serial plans still finished.
 
 A poll can finish after its timetable retires, which leaves those vehicles in
 `bus_vehicle_positions` with no active timetable to replace them. The same

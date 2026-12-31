@@ -162,8 +162,6 @@ async def prune_working_tables(pool: Any) -> None:
             )
             if (await legacy.fetchone())[0]:
                 return
-            # use the same shared-memory workaround as the expiry loop below
-            await connection.execute("SET LOCAL max_parallel_workers_per_gather = 0")
             live = await connection.execute(BUS_SEGMENT_ROLLUP_SQL)
             finished_stops, rolled_segments = await live.fetchone() or (0, 0)
 
@@ -239,10 +237,6 @@ async def _expire_trips(connection: Any) -> tuple[int, int]:
     after = datetime(1970, 1, 1, tzinfo=UTC)
     while True:
         async with connection.transaction():
-            # parallel workers exhausted the database container's 64 MB of shared memory
-            await connection.execute(
-                "SET LOCAL max_parallel_workers_per_gather = 0"
-            )
             await connection.execute(
                 """CREATE TEMP TABLE expired_bus_trips ON COMMIT DROP AS
                    SELECT feed_version_id, trip_instance_key, last_seen_at
