@@ -13,9 +13,14 @@ See [Bus data](buses.md) for sources, tables and GraphQL queries.
 | `NTA_VEHICLES_URL` | NTA v2 Vehicles JSON endpoint |
 | `NTA_GTFSR_URL` | deprecated fallback for `NTA_TRIP_UPDATES_URL` |
 | `BUS_GTFS_ARCHIVE_DIRECTORY` | optional outside Docker; `/data/gtfs` in Compose |
-| `BUS_STATIC_REFRESH_SECONDS` | `86400` |
 | `BUS_REALTIME_INTERVAL_SECONDS` | `60`, shared by both operations; values below 60 are clamped |
 | `BUS_WRITE_LEGACY_STOP_UPDATES` | `0`; `1` is only for rollback to a database that still has the legacy table |
+
+## Timetable import
+
+The collector checks for a new timetable when it starts, at 00:15 UTC and at 10:00 UTC. The times are in `bus/schedule.py`.
+
+NTA usually publishes around 23:20 UTC. The 00:15 import uses it before the morning buses and should finish before the 02:00 database backup. The 10:00 check catches a late file or a failed night import. It takes under a minute when the file hasn't changed.
 
 ## Checks
 

@@ -296,25 +296,36 @@ const clock = (value: number) =>
     .map((part) => String(part).padStart(2, "0"))
     .join(":");
 
+type Times = Pick<AlertSettings, "startsAt" | "endsAt">;
+
+export function suggestedDays(departure: string, { startsAt, endsAt }: Times) {
+  const at = new Date(departure);
+  const weekday = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Dublin",
+    weekday: "short",
+  }).format(at);
+  const day = names.indexOf(weekday) + 1;
+  const days = day > 5 ? [day] : [1, 2, 3, 4, 5];
+  const overnight = startsAt >= endsAt && dublinTime.format(at) < endsAt;
+  return overnight
+    ? days.map((d) => (d === 1 ? 7 : d - 1)).sort((a, b) => a - b)
+    : days;
+}
+
 export function defaultSettings(departure: string | undefined): AlertSettings {
-  const at = departure ? new Date(departure) : undefined;
-  if (!at)
+  if (!departure)
     return {
       days: [1, 2, 3, 4, 5],
       startsAt: "07:00",
       endsAt: "09:00",
       minDelayMinutes: 10,
     };
-  const start = Math.floor(minutes(dublinTime.format(at)) / 30) * 30 + 1440 - 30;
-  const weekday = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/Dublin",
-    weekday: "short",
-  }).format(at);
-  const day = names.indexOf(weekday) + 1;
+  const left = minutes(dublinTime.format(new Date(departure)));
+  const start = Math.floor(left / 30) * 30 + 1440 - 30;
+  const times = { startsAt: clock(start), endsAt: clock(start + 120) };
   return {
-    days: day > 5 ? [day] : [1, 2, 3, 4, 5],
-    startsAt: clock(start),
-    endsAt: clock(start + 120),
+    days: suggestedDays(departure, times),
+    ...times,
     minDelayMinutes: 10,
   };
 }
@@ -331,7 +342,7 @@ export function dayNames(days: number[]) {
 }
 
 export function insideQuietHours(
-  { startsAt, endsAt }: Pick<AlertSettings, "startsAt" | "endsAt">,
+  { startsAt, endsAt }: Times,
   quiet: Pick<AlertDevice, "quietStartsAt" | "quietEndsAt">,
 ) {
   const length = (from: string, to: string) =>

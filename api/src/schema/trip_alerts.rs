@@ -52,7 +52,7 @@ struct AlertDevice {
 
 #[derive(InputObject)]
 struct PushKeys {
-    #[graphql(secret)]
+    #[graphql(name = "p256dh", secret)]
     p256dh: String,
     #[graphql(secret)]
     auth: String,

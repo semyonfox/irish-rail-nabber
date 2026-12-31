@@ -5,7 +5,7 @@ from typing import List, Optional
 
 DAY = timedelta(days=1)
 CLOCK_SKEW = timedelta(minutes=1)
-# whole trains have run hours early, so this never drops a time by itself
+# times this early have come from another run of the train
 EARLY = timedelta(hours=1)
 
 
@@ -23,7 +23,7 @@ def _near(at: time, target: datetime) -> datetime:
 
 def drop_impossible_times(rows: List[tuple], now: datetime) -> List[tuple]:
     """clear each actual time that is still ahead of now (Irish local time), or
-    is well early and from before the train's earlier stops or its own day.
+    is more than an hour early.
 
     Irish Rail projects later stops from the last time filed, so estimates after
     a cleared time go back to the delay the train had before it"""
@@ -35,7 +35,7 @@ def drop_impossible_times(rows: List[tuple], now: datetime) -> List[tuple]:
         return rows
 
     cleaned = []
-    due = last = None
+    due = None
     delay = timedelta(0)
     projected = False
     for row in sorted(rows, key=lambda row: row[4]):
@@ -51,12 +51,10 @@ def drop_impossible_times(rows: List[tuple], now: datetime) -> List[tuple]:
             filed = _clock(values[actual])
             if filed is not None:
                 at = _near(filed, due)
-                early = due - at > EARLY and (at < day or (last is not None and at < last))
-                if early or at > now + CLOCK_SKEW:
+                if due - at > EARLY or at > now + CLOCK_SKEW:
                     values[actual], values[auto] = None, False
                     projected = True
                 else:
-                    last = max(last or at, at)
                     projected = False
 
             estimate = _clock(values[expected])

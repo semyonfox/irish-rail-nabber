@@ -1,6 +1,10 @@
 # Testing
 
-Verification recipes for the stack. Run these after first deploy, after a restore from backup ([deployment.md](deployment.md#backups-and-recovery)), and after any schema change.
+For a code change, run the [local checks](#local-checks). The other recipes check the deployed stack. They use its live database and services, and one restarts them. Run those after first deploy, after a restore from backup ([deployment.md](deployment.md#backups-and-recovery)), and after any schema change.
+
+## Local checks
+
+In `dashboard/`, run `vp check` and `vp test`. The tests need no running stack. The [mobile README](../mobile/README.md#checks) lists the app's checks, and [CI](../.github/workflows/ci.yml) has the ones for the API and the Python code.
 
 ## Sixty-second smoke test
 

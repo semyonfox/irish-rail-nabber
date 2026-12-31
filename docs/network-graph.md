@@ -68,14 +68,18 @@ The builder lives in the repo's Python scripts (`build_actual_network.py`, etc.)
 
 ## Outputs
 
+`build_actual_network.py` writes these files:
+
 ```
-network_graphs/irish_rail_network_actual.pkl              NetworkX pickle
-network_graphs/irish_rail_network_actual.gml              GML, importable by Gephi / Cytoscape
-network_graphs/irish_rail_network_actual_stats.json       node/edge counts, components, confidence histogram
-network_graphs/irish_rail_network_actual_confidence.csv   per-edge confidence
-network_graphs/irish_rail_network_actual_data_quality.md  human-readable quality report
-network_graphs/irish_rail_stations.json                   158 stations w/ coordinates
+network_graphs/irish_rail_network_actual.pkl                NetworkX pickle
+network_graphs/irish_rail_network_actual.gml                GML, importable by Gephi / Cytoscape
+network_graphs/irish_rail_network_actual_stats.json         node/edge counts, components, confidence histogram
+network_graphs/irish_rail_network_actual_confidence.csv     per-edge confidence
+network_graphs/irish_rail_network_actual_data_quality.json  quality report as data
+network_graphs/irish_rail_network_actual_data_quality.md    human-readable quality report
 ```
+
+It doesn't create its two input files, `network_graphs/irish_rail_stations.json` and `data/Rail_Network_Segment_-1920460442717953162.geojson`. Git ignores both folders, so a fresh clone has neither. Service evidence comes from the database in `DATABASE_URL`.
 
 ## Current quality (snapshot)
 

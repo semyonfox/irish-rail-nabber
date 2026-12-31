@@ -15,7 +15,6 @@ Runtime configuration:
 * NTA_GTFSR_URL: legacy name for the TripUpdates URL
 * NTA_ALERTS_URL: NTA v2 Alerts JSON URL, polled at most every 10 minutes
 * BUS_GTFS_ARCHIVE_DIRECTORY: optional directory for imported ZIP versions
-* BUS_STATIC_REFRESH_SECONDS: static refresh period, default 86400
 * BUS_REALTIME_INTERVAL_SECONDS: realtime period, clamped to at least 60
 * BUS_WRITE_LEGACY_STOP_UPDATES: optional rollback write to the old table, default 0
 
@@ -53,11 +52,14 @@ from bus.realtime import (
     ParsedVehiclePosition,
     parse_realtime_feed,
 )
-from bus.schedule import RATE_LIMIT_SAFETY_SECONDS, reserve_realtime_request
+from bus.schedule import (
+    RATE_LIMIT_SAFETY_SECONDS,
+    next_static_refresh,
+    reserve_realtime_request,
+)
 from bus.settings import (
     DEFAULT_ALERTS_URL,
     DEFAULT_GTFS_URL,
-    DEFAULT_STATIC_REFRESH_SECONDS,
     DEFAULT_TRIP_UPDATES_URL,
     DEFAULT_VEHICLES_URL,
     MIN_REALTIME_INTERVAL_SECONDS,
@@ -103,7 +105,6 @@ class NtaBusDaemon:
         trip_updates_url: str = DEFAULT_TRIP_UPDATES_URL,
         vehicles_url: str = DEFAULT_VEHICLES_URL,
         alerts_url: str | None = DEFAULT_ALERTS_URL,
-        static_refresh_seconds: int = DEFAULT_STATIC_REFRESH_SECONDS,
         realtime_interval_seconds: int = MIN_REALTIME_INTERVAL_SECONDS,
         write_legacy_stop_updates: bool = False,
         archive_directory: str | None = None,
@@ -115,7 +116,6 @@ class NtaBusDaemon:
         self.trip_updates_url = trip_updates_url
         self.vehicles_url = vehicles_url
         self.alerts_url = alerts_url
-        self.static_refresh_seconds = max(60, static_refresh_seconds)
         self.realtime_interval_seconds = max(
             MIN_REALTIME_INTERVAL_SECONDS, realtime_interval_seconds
         )
@@ -368,6 +368,16 @@ class NtaBusDaemon:
             finally:
                 if feed_file is not None:
                     feed_file.close()
+
+    async def refresh_static_feed_on_schedule(self) -> None:
+        while not self._shutdown.is_set():
+            due = next_static_refresh(datetime.now(UTC))
+            logger.info("next static GTFS refresh at %s", due.isoformat())
+            delay = (due - datetime.now(UTC)).total_seconds()
+            try:
+                await asyncio.wait_for(self._shutdown.wait(), timeout=delay)
+            except asyncio.TimeoutError:
+                await self.refresh_static_feed()
 
     async def _active_feed_version_id(self) -> int | None:
         async with self.pool.connection() as connection:
@@ -648,16 +658,7 @@ class NtaBusDaemon:
                 if self._shutdown.is_set():
                     return
 
-            workers = [
-                asyncio.create_task(
-                    self.schedule_task(
-                        "static GTFS",
-                        self.refresh_static_feed,
-                        self.static_refresh_seconds,
-                        initial_delay=True,
-                    )
-                )
-            ]
+            workers = [asyncio.create_task(self.refresh_static_feed_on_schedule())]
             if self.api_key is None:
                 logger.info("NTA_API_KEY is absent; running in static-only mode")
             else:
@@ -704,9 +705,6 @@ async def main() -> None:
         trip_updates_url=trip_updates_url_from_environment(),
         vehicles_url=vehicles_url_from_environment(),
         alerts_url=alerts_url_from_environment(),
-        static_refresh_seconds=positive_int_environment(
-            "BUS_STATIC_REFRESH_SECONDS", DEFAULT_STATIC_REFRESH_SECONDS
-        ),
         realtime_interval_seconds=positive_int_environment(
             "BUS_REALTIME_INTERVAL_SECONDS", MIN_REALTIME_INTERVAL_SECONDS
         ),

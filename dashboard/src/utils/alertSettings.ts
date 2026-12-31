@@ -9,21 +9,25 @@ const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.sl
 const clock = (value: number) =>
   [Math.floor(value / 60) % 24, value % 60].map((part) => String(part).padStart(2, "0")).join(":");
 
-export function defaultSettings(departure: string | undefined): AlertSettings {
-  const settings = { days: [1, 2, 3, 4, 5], minDelayMinutes: 10 };
-  if (!departure) return { ...settings, startsAt: "07:00", endsAt: "09:00" };
+type Times = Pick<AlertSettings, "startsAt" | "endsAt">;
+
+export function suggestedDays(departure: string, { startsAt, endsAt }: Times) {
   const weekday = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Europe/Dublin",
     weekday: "short",
   }).format(Date.parse(departure));
   const day = dayNames.indexOf(weekday) + 1;
+  const days = day > 5 ? [day] : [1, 2, 3, 4, 5];
+  const overnight = startsAt >= endsAt && tripTime(departure) < endsAt;
+  return overnight ? days.map((d) => (d === 1 ? 7 : d - 1)).sort((a, b) => a - b) : days;
+}
+
+export function defaultSettings(departure: string | undefined): AlertSettings {
+  if (!departure)
+    return { days: [1, 2, 3, 4, 5], startsAt: "07:00", endsAt: "09:00", minDelayMinutes: 10 };
   const start = Math.floor(minutes(tripTime(departure)) / 30) * 30 + 1440 - 30;
-  return {
-    ...settings,
-    days: day > 5 ? [day] : settings.days,
-    startsAt: clock(start),
-    endsAt: clock(start + 120),
-  };
+  const times = { startsAt: clock(start), endsAt: clock(start + 120) };
+  return { days: suggestedDays(departure, times), ...times, minDelayMinutes: 10 };
 }
 
 export function daySummary(days: number[]) {
@@ -36,7 +40,7 @@ export function daySummary(days: number[]) {
 }
 
 export function insideQuietHours(
-  { startsAt, endsAt }: Pick<AlertSettings, "startsAt" | "endsAt">,
+  { startsAt, endsAt }: Times,
   { quietStartsAt, quietEndsAt }: Pick<AlertDevice, "quietStartsAt" | "quietEndsAt">,
 ) {
   const length = (from: string, to: string) => (minutes(to) - minutes(from) + 1440) % 1440;
