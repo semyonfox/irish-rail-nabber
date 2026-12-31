@@ -15,6 +15,7 @@ Runtime configuration:
 * NTA_GTFSR_URL: legacy name for the TripUpdates URL
 * NTA_ALERTS_URL: NTA v2 Alerts JSON URL, polled at most every 10 minutes
 * BUS_GTFS_ARCHIVE_DIRECTORY: optional directory for imported ZIP versions
+* BUS_INCREMENTAL_TIMETABLE_ENABLED: 1 stores only changed stop times and shape points, default 0
 * BUS_REALTIME_INTERVAL_SECONDS: realtime period, clamped to at least 60
 * BUS_WRITE_LEGACY_STOP_UPDATES: optional rollback write to the old table, default 0
 

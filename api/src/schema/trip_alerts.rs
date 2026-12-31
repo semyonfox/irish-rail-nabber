@@ -334,8 +334,8 @@ impl TripAlertMutation {
             "SELECT count(*)=2 FROM stations WHERE station_code IN ($1,$2)"
         } else {
             "SELECT EXISTS(SELECT 1 FROM transit_feed_versions v
-             JOIN bus_stop_times f ON f.feed_version_id=v.id AND f.stop_id=$1
-             JOIN bus_stop_times t ON t.feed_version_id=v.id AND t.trip_id=f.trip_id
+             JOIN bus_timetable_stop_times f ON f.feed_version_id=v.id AND f.stop_id=$1
+             JOIN bus_timetable_stop_times t ON t.feed_version_id=v.id AND t.trip_id=f.trip_id
                  AND t.stop_id=$2 AND t.stop_sequence>f.stop_sequence
              WHERE v.source='nta_gtfs' AND v.is_active)"
         };

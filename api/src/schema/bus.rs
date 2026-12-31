@@ -276,7 +276,7 @@ impl BusQuery {
                    AND agency.agency_id = route.agency_id
                 LEFT JOIN LATERAL (
                     SELECT candidate.arrival_seconds, candidate.departure_seconds
-                    FROM bus_stop_times candidate
+                    FROM bus_timetable_stop_times candidate
                     WHERE candidate.feed_version_id = latest.feed_version_id
                       AND candidate.trip_id = latest.trip_id
                       AND (
@@ -486,7 +486,7 @@ impl BusQuery {
                         FROM transit_feed_versions feed
                         JOIN LATERAL (
                             SELECT DISTINCT stop_time.trip_id
-                            FROM bus_stop_times stop_time
+                            FROM bus_timetable_stop_times stop_time
                             WHERE stop_time.feed_version_id = feed.id
                               AND stop_time.stop_id = $1
                         ) serving_trip ON TRUE
@@ -565,7 +565,7 @@ impl BusQuery {
                                              selected.shape_id
                             ) AS point_count
                         FROM selected_shapes selected
-                        JOIN bus_shape_points point
+                        JOIN bus_timetable_shape_points point
                           ON point.feed_version_id = selected.feed_version_id
                          AND point.shape_id = selected.shape_id
                     )

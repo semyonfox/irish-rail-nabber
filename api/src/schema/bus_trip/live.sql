@@ -22,7 +22,7 @@ poll AS (
     FROM candidates c
     CROSS JOIN LATERAL (
         SELECT COALESCE(departure_seconds, arrival_seconds) AS start_seconds
-        FROM bus_stop_times
+        FROM bus_timetable_stop_times
         WHERE feed_version_id = $1 AND trip_id = c.trip_id
         ORDER BY stop_sequence LIMIT 1
     ) first_call

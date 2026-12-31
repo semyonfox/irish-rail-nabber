@@ -28,7 +28,7 @@ JOIN LATERAL (
         'arrival', COALESCE(s.arrival_seconds, s.departure_seconds),
         'departure', COALESCE(s.departure_seconds, s.arrival_seconds)
     ) ORDER BY s.stop_sequence) AS entries, MAX(s.stop_sequence) AS alighting
-    FROM bus_stop_times s
+    FROM bus_timetable_stop_times s
     CROSS JOIN LATERAL (
         SELECT stop_name FROM bus_stops WHERE feed_version_id = $1 AND stop_id = s.stop_id LIMIT 1
     ) b
