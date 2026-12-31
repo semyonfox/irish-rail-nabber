@@ -10,6 +10,7 @@ from rail.rollups import RAIL_SEGMENT_DAYS_PER_RUN, RAIL_SEGMENT_LOOKBACK_DAYS, 
 
 logger = logging.getLogger(__name__)
 RAIL_CALL_LOGIC = 4
+RAIL_CALL_RECHECK_DAYS = 3
 SENSOR_OVERLAP_SECONDS = 180
 MISFILED_SECONDS = 1200
 
@@ -24,6 +25,9 @@ WHERE train_date = %(service_date)s
 ORDER BY train_code, location_order, fetched_at DESC, id DESC
 """
 
+COLUMNS = """service_date, train_code, stop_order, station_code,
+    scheduled_arrival, scheduled_departure, actual_arrival, actual_departure,
+    arrival_delay_s, departure_delay_s, auto_arrival, valid_arrival"""
 
 SECTION_CHANGES = """
 INSERT INTO rail_section_changes (service_date, from_code, to_code, changes_s)
@@ -140,42 +144,53 @@ def final_calls(day, movements):
                    late, delay(departure, sd), bool(row.auto_arrival), valid)
 
 
+DAYS = """
+SELECT d::date, r.service_date IS NOT NULL
+FROM generate_series(
+    (NOW() AT TIME ZONE 'Europe/Dublin')::date - %(lookback)s,
+    (NOW() AT TIME ZONE 'Europe/Dublin' - INTERVAL '28 hours')::date,
+    INTERVAL '1 day'
+) d
+LEFT JOIN rail_call_rollup_days r ON r.service_date = d::date AND r.logic >= %(logic)s
+WHERE r.service_date IS NULL
+   OR (d::date >= (NOW() AT TIME ZONE 'UTC')::date - %(recheck)s
+       AND r.computed_at < (d::date + 2)::timestamp AT TIME ZONE 'UTC'
+       AND NOW() >= (d::date + 2)::timestamp AT TIME ZONE 'UTC'
+       AND EXTRACT(HOUR FROM NOW() AT TIME ZONE 'UTC') NOT BETWEEN 2 AND 5)
+ORDER BY d DESC LIMIT %(limit)s
+"""
+
+
 async def rollup_rail_calls(pool):
+    """Build finished days, then check each once more for arrivals filed after 04:00."""
     async with pool.connection() as conn:
-        days = await (await conn.execute(
-            """SELECT d::date
-               FROM generate_series(
-                   (NOW() AT TIME ZONE 'Europe/Dublin')::date - %s,
-                   (NOW() AT TIME ZONE 'Europe/Dublin' - INTERVAL '28 hours')::date,
-                   INTERVAL '1 day'
-               ) d
-               WHERE NOT EXISTS (
-                   SELECT 1 FROM rail_call_rollup_days r
-                   WHERE r.service_date = d::date AND r.logic >= %s
-               )
-               ORDER BY d DESC LIMIT %s""",
-            (RAIL_SEGMENT_LOOKBACK_DAYS, RAIL_CALL_LOGIC, RAIL_SEGMENT_DAYS_PER_RUN),
-        )).fetchall()
+        days = await (await conn.execute(DAYS, {
+            "lookback": RAIL_SEGMENT_LOOKBACK_DAYS, "recheck": RAIL_CALL_RECHECK_DAYS,
+            "logic": RAIL_CALL_LOGIC, "limit": RAIL_SEGMENT_DAYS_PER_RUN,
+        })).fetchall()
         await conn.commit()
 
-        for (day,) in days:
+        for day, built in days:
             async with conn.transaction():
                 rows = await (await conn.execute(
                     MOVEMENTS, rail_day_params(day), prepare=False
                 )).fetchall()
-                calls = final_calls(day, (Movement(*row) for row in rows))
+                calls = list(final_calls(day, (Movement(*row) for row in rows)))
+                if built:
+                    stored = await (await conn.execute(
+                        f"SELECT {COLUMNS} FROM rail_calls WHERE service_date = %s", (day,)
+                    )).fetchall()
+                    if set(calls) == set(stored):
+                        await conn.execute(
+                            "UPDATE rail_call_rollup_days SET computed_at = NOW() WHERE service_date = %s",
+                            (day,),
+                        )
+                        continue
                 await conn.execute("DELETE FROM rail_calls WHERE service_date = %s", (day,))
-                count = 0
                 async with conn.cursor() as cursor:
-                    async with cursor.copy(
-                        """COPY rail_calls (service_date, train_code, stop_order, station_code,
-                               scheduled_arrival, scheduled_departure, actual_arrival,
-                               actual_departure, arrival_delay_s, departure_delay_s,
-                               auto_arrival, valid_arrival) FROM STDIN"""
-                    ) as copy:
+                    async with cursor.copy(f"COPY rail_calls ({COLUMNS}) FROM STDIN") as copy:
                         for call in calls:
                             await copy.write_row(call)
-                            count += 1
                 await conn.execute("DELETE FROM rail_section_changes WHERE service_date = %s", (day,))
                 await conn.execute(SECTION_CHANGES, (day,), prepare=False)
                 await conn.execute(
@@ -184,6 +199,6 @@ async def rollup_rail_calls(pool):
                        ON CONFLICT (service_date) DO UPDATE SET
                            calls = EXCLUDED.calls, logic = EXCLUDED.logic,
                            computed_at = NOW()""",
-                    (day, count, RAIL_CALL_LOGIC),
+                    (day, len(calls), RAIL_CALL_LOGIC),
                 )
-            logger.info("rail calls %s: %s stops", day, count)
+            logger.info("rail calls %s: %s stops%s", day, len(calls), " with late arrivals" if built else "")
