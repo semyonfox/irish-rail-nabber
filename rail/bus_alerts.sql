@@ -25,6 +25,7 @@ poll AS (
     JOIN bus_timetable_stop_times t ON t.feed_version_id=l.feed_version_id AND t.trip_id=l.trip_id
         AND t.stop_id=p.to_codes[1] AND t.stop_sequence>f.stop_sequence
         AND COALESCE(t.arrival_seconds,t.departure_seconds)>=COALESCE(f.departure_seconds,f.arrival_seconds)
+    WHERE f.feed_version_id=(SELECT id FROM transit_feed_versions WHERE is_active AND source='nta_gtfs')
     ORDER BY l.trip_instance_key, p.from_codes, p.to_codes, f.stop_sequence, t.stop_sequence
 ), passed AS (
     SELECT feed_version_id,trip_instance_key,max(current_stop_sequence) AS seq
