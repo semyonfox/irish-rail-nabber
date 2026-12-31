@@ -3,13 +3,32 @@ import { InstrumentSerif_400Regular } from "@expo-google-fonts/instrument-serif/
 import { SchibstedGrotesk_400Regular } from "@expo-google-fonts/schibsted-grotesk/400Regular";
 import { SchibstedGrotesk_600SemiBold } from "@expo-google-fonts/schibsted-grotesk/600SemiBold";
 import { useFonts } from "expo-font";
+import { useRouter } from "expo-router";
 import { Tabs } from "expo-router/js-tabs";
 import { StatusBar } from "expo-status-bar";
+import { useEffect } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Icon } from "../src/icons";
+import { onAlertOpened } from "../src/notifications";
 import { accountEnabled, SessionProvider } from "../src/session";
 import { fonts, usePalette } from "../src/theme";
+
+// here rather than on a screen, so a tapped alert works whichever one is open
+function AlertOpener() {
+  const router = useRouter();
+  useEffect(
+    () =>
+      onAlertOpened((route) =>
+        router.navigate({
+          pathname: "/trip",
+          params: { ...route, visit: `${Date.now()}` },
+        }),
+      ),
+    [router],
+  );
+  return null;
+}
 
 export default function Layout() {
   const colours = usePalette();
@@ -52,15 +71,15 @@ export default function Layout() {
         <Tabs.Screen
           name="index"
           options={{
-            title: "My trip",
-            tabBarIcon: ({ color }) => <Icon name="trip" colour={color} />,
+            title: "Map",
+            tabBarIcon: ({ color }) => <Icon name="map" colour={color} />,
           }}
         />
         <Tabs.Screen
-          name="live"
+          name="trip"
           options={{
-            title: "Live",
-            tabBarIcon: ({ color }) => <Icon name="live" colour={color} />,
+            title: "My trip",
+            tabBarIcon: ({ color }) => <Icon name="trip" colour={color} />,
           }}
         />
         <Tabs.Screen
@@ -86,6 +105,7 @@ export default function Layout() {
           }}
         />
       </Tabs>
+      <AlertOpener />
     </SessionProvider>
   );
 }
