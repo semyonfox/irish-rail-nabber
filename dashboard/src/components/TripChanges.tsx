@@ -1,35 +1,11 @@
 import { Link } from "react-router-dom";
 import type { BusConnection, BusTrip, TripBus } from "../graphql/trip";
 import { servicePath } from "../utils/paths";
-import { busEstimate, positionLabel } from "../utils/tripBus";
+import { busEstimate, changeStatus, positionLabel } from "../utils/tripBus";
 import { dayLabel, tripTime } from "../utils/trip";
 import { Card } from "./ui";
 
 type Stop = BusTrip["from"];
-
-const UNKNOWN = "By the timetable. Live times are missing or out of date.";
-
-function changeStatus(change: BusConnection, now: number, stale: boolean) {
-  const old = [change.first, change.second].some((bus) => {
-    const age = bus.lastSeenAt ? now - Date.parse(bus.lastSeenAt) : Infinity;
-    return age >= 4 * 60_000;
-  });
-  if (stale || old) return { label: "Not known", tone: "neutral", reason: UNKNOWN };
-  const states = {
-    FINE: { label: "Fine", tone: "ok" },
-    TIGHT: { label: "Tight", tone: "warn" },
-    MISSED: { label: "Missed", tone: "bad" },
-    NOT_KNOWN: { label: "Not known", tone: "neutral" },
-  };
-  const minutes = Math.floor(change.spareSeconds / 60);
-  const spare = (change.state === "FINE" || change.state === "TIGHT") && minutes >= 0;
-  return {
-    ...states[change.state],
-    reason: spare
-      ? `${minutes ? `About ${minutes}` : "Under 1"} min to spare, by the times shown.`
-      : change.reason,
-  };
-}
 
 function legSource(bus: TripBus, departs: string | null, arrives: string | null) {
   if (!departs && !arrives) return "By the timetable";
@@ -117,13 +93,13 @@ export default function TripChanges({
             <header className="change-heading">
               <p>
                 {day}
-                <span> · one change</span>
+                <span> · {status.source}</span>
               </p>
               <span className="tone-block" data-tone={status.tone}>
                 {status.label}
               </span>
             </header>
-            <Leg bus={change.first} from={from} to={change.off} stale={stale} now={now} />
+            <Leg bus={change.first} from={from} to={change.off} stale={status.expired} now={now} />
             <div className="change-point">
               <strong>Change at {change.off.name}</strong>
               <p>
@@ -134,7 +110,7 @@ export default function TripChanges({
               </p>
               <p role="status">{status.reason}</p>
             </div>
-            <Leg bus={change.second} from={change.on} to={to} stale={stale} now={now} />
+            <Leg bus={change.second} from={change.on} to={to} stale={status.expired} now={now} />
           </Card>
         );
       })}

@@ -172,6 +172,7 @@
   font-weight: 400;
 }
 .change-heading > span {
+  white-space: nowrap;
   padding: 4px 10px;
 }
 .change-leg {

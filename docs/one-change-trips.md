@@ -6,33 +6,32 @@ You change at the same stop or walk up to 250 m in a straight line. We allow a s
 
 | Shown | Meaning |
 | --- | --- |
-| Fine | at least seven minutes to spare, on live times for both buses |
-| Tight | under seven minutes to spare |
-| Missed | the second bus is expected to leave before you could walk to it |
-| Not known | a leg has no live time, its live time is old, or the only good news is an estimate from an earlier stop |
+| Fine | at least seven minutes to spare after the change |
+| Tight | enough time to walk, but less than seven minutes to spare |
+| May miss it | the second bus may leave before you can reach it |
+| Not known | the extra time depends on an estimate carried from an earlier stop |
 
-NTA often sends a delay of zero for buses it isn't following, so a zero counts as no live time, the same as for direct buses. Nothing here says a bus will wait. We don't know that.
+The heading says where the two times at the change came from. Each uses a fresh estimate if there is one, otherwise the timetable. The page names both sources if they differ. NTA often sends a delay of zero for buses it isn't following. Like direct buses, we ignore that unless the bus is tracked or the estimate comes from its position. If the feed goes stale, the times and the verdict switch to the timetable together. We don't know whether a bus will wait.
 
-The seven minutes comes from replaying the search over eight recorded days in November and December 2026, using only what the collector had seen at each moment. GPS positions then showed whether the second bus left after you could have walked to it. That could be checked for 14,979 of the 35,325 changes.
+## Checking against GPS
 
-| Spare minutes shown | Really made |
-| --- | --- |
-| 0 to 3 | 69% |
-| 3 to 5 | 80% |
-| 5 to 7 | 85% |
-| 7 to 10 | 91% |
-| 10 to 15 | 94% |
+We rescored the same 35,325 changes returned at 43 moments on eight days in November and December 2026. Keeping the original search results lets us compare the labels on the same journeys. It doesn't test how the new ranking changes which three appear. The old five-minute rule gave a verdict on 193 changes. With seven minutes and the timetable fallback, 34,730 got a verdict (98.3%). The remaining 595 depended on an estimate from an earlier stop.
 
-Taking everything at or above a limit, 87% were made at 3 minutes, 91% at 5, 93% at 7 and 95% at 10. The rest of the changes had a bus with no usable GPS, and some of those buses may never have run, so the real figures could be lower.
+We could estimate both buses' times from GPS for 14,979 changes. The counts below show when the second bus left late enough to walk between stops at one metre a second. They don't tell us whether anyone boarded.
 
-The replay also found two weak spots:
+| Times at the change | Fine | Tight | May miss it |
+| --- | --- | --- | --- |
+| Both live | 8 of 8 | 51 of 63 | 16 of 38 |
+| One live, one scheduled | 42 of 44 | 717 of 991 | 204 of 505 |
+| Both scheduled | 3,592 of 3,857 | 6,848 of 9,190 | none shown |
 
-- Not known covered 99.5% of the changes. In almost all of them, at least one bus had no prediction or one of exactly zero.
-- 41% of the changes that looked missed, by the times shown, were made anyway. The first bus caught up, or the second ran late too.
+Only eight live Fine changes could be checked. The timetable figure is 93.1% for Fine and 74.5% for Tight. Buses with no usable GPS may never have run. These figures describe the sample, not the chance of catching a particular bus.
+
+The original replay put 85% of changes with five to seven spare minutes within reach, against 91% with seven to ten. That's why Fine starts at seven. Of 543 changes we warned about, 220 were still within reach, so the warning leaves room for the first bus to catch up or the second to run late.
 
 ## Which journeys
 
-The search covers buses leaving in the next 90 minutes and arriving within 12 hours, on days the calendar says they run. It keeps the four earliest arrivals for each first bus and looks up live times for at most 60 pairs. Cancelled buses and skipped stops drop out. So does any journey that a direct bus, or another change that is at least as safe, matches or beats on both leaving and arriving. Up to three are shown, with missed ones last. If there is a missed one, it keeps one of the three places.
+The search covers buses leaving in the next 90 minutes and arriving within 12 hours, on days the calendar says they run. It keeps the four earliest arrivals for each first bus and looks up live times for at most 60 pairs. Cancelled buses and skipped stops drop out. So does any journey that a direct bus, or another change that is at least as safe, matches or beats on both leaving and arriving. Up to three are shown, with “May miss it” last. If there is one such warning, it keeps one of the three places.
 
 A pair has to work by the timetable to be found. If the second bus is so late that you could now catch it, we don't notice.
 

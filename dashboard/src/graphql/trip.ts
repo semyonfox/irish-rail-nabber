@@ -144,6 +144,7 @@ export const BUS_TRIP = gql`
         walkingMetres
         changeSeconds
         spareSeconds
+        timetableState
         state
         reason
         first {
@@ -276,6 +277,7 @@ export interface BusConnection {
   walkingMetres: number;
   changeSeconds: number;
   spareSeconds: number;
+  timetableState: "FINE" | "TIGHT";
   state: "FINE" | "TIGHT" | "MISSED" | "NOT_KNOWN";
   reason: string;
 }

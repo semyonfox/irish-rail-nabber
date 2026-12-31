@@ -20,6 +20,7 @@ pub(super) struct BusConnection {
     change_seconds: i32,
     spare_seconds: i32,
     state: ChangeState,
+    timetable_state: ChangeState,
     reason: String,
 }
 
@@ -45,39 +46,40 @@ struct Path {
     change_seconds: i32,
 }
 
-fn shown(
-    scheduled: &str,
-    expected: Option<&str>,
-    source: BusTimeSource,
-    fresh: bool,
-) -> DateTime<Utc> {
-    let value = if fresh && source != BusTimeSource::None {
-        expected.unwrap_or(scheduled)
+fn shown(bus: &TripBus, arrival: bool, fresh: bool) -> (DateTime<Utc>, BusTimeSource) {
+    let (scheduled, expected, source, delay) = if arrival {
+        (
+            &bus.scheduled_arrival,
+            &bus.expected_arrival,
+            bus.arrival_source,
+            bus.arrival_delay_minutes,
+        )
     } else {
-        scheduled
+        (
+            &bus.scheduled_departure,
+            &bus.expected_departure,
+            bus.departure_source,
+            bus.departure_delay_minutes,
+        )
     };
+    let live = fresh
+        && source != BusTimeSource::None
+        && delay.is_some_and(|d| d != 0 || bus.tracked || source == BusTimeSource::Position);
     // these strings are produced by instant(), never by the client
-    value.parse().expect("internal trip instant")
+    let (value, source) = match expected {
+        Some(time) if live => (time, source),
+        _ => (scheduled, BusTimeSource::None),
+    };
+    (value.parse().expect("internal trip instant"), source)
 }
 
 /// `gap` runs from one bus arriving to the next leaving, `walk` is the walk alone, and
 /// `allowed` adds the two minutes we leave for getting off and finding the stop.
-fn change_state(
-    gap: i64,
-    walk: i64,
-    allowed: i64,
-    known: bool,
-    carried: bool,
-) -> (ChangeState, &'static str) {
-    if !known {
-        (
-            ChangeState::NotKnown,
-            "By the timetable. Live times are missing or out of date.",
-        )
-    } else if gap < walk {
+fn change_state(gap: i64, walk: i64, allowed: i64, carried: bool) -> (ChangeState, &'static str) {
+    if gap < walk {
         (
             ChangeState::Missed,
-            "The second bus leaves before you could reach it, by the times shown.",
+            "The second bus may leave before you can reach it.",
         )
     } else if gap < allowed {
         (
@@ -97,7 +99,7 @@ fn change_state(
     } else {
         (
             ChangeState::Fine,
-            "Enough time to change, by the live times shown.",
+            "At least 7 minutes to spare by the times shown.",
         )
     }
 }
@@ -278,33 +280,13 @@ pub(super) async fn load(
         };
         let first_fresh = fresh(first);
         let second_fresh = fresh(second);
-        let departure = shown(
-            &first.scheduled_departure,
-            first.expected_departure.as_deref(),
-            first.departure_source,
-            first_fresh,
-        );
+        let (departure, _) = shown(first, false, first_fresh);
         if departure < now {
             continue;
         }
-        let arrival = shown(
-            &first.scheduled_arrival,
-            first.expected_arrival.as_deref(),
-            first.arrival_source,
-            first_fresh,
-        );
-        let onward = shown(
-            &second.scheduled_departure,
-            second.expected_departure.as_deref(),
-            second.departure_source,
-            second_fresh,
-        );
-        let final_arrival = shown(
-            &second.scheduled_arrival,
-            second.expected_arrival.as_deref(),
-            second.arrival_source,
-            second_fresh,
-        );
+        let (arrival, arrival_source) = shown(first, true, first_fresh);
+        let (onward, onward_source) = shown(second, false, second_fresh);
+        let (final_arrival, _) = shown(second, true, second_fresh);
         if onward - arrival > Duration::minutes(60) {
             continue;
         }
@@ -313,45 +295,34 @@ pub(super) async fn load(
             .filter(|bus| bus.state != TripBusState::Cancelled)
             .any(|bus| {
                 let fresh = fresh(bus);
-                shown(
-                    &bus.scheduled_departure,
-                    bus.expected_departure.as_deref(),
-                    bus.departure_source,
-                    fresh,
-                ) >= departure
-                    && shown(
-                        &bus.scheduled_arrival,
-                        bus.expected_arrival.as_deref(),
-                        bus.arrival_source,
-                        fresh,
-                    ) <= final_arrival
+                shown(bus, false, fresh).0 >= departure
+                    && shown(bus, true, fresh).0 <= final_arrival
             });
         if dominated {
             continue;
         }
         let spare = (onward - arrival).num_seconds() - i64::from(path.change_seconds);
-        let usable = |bus: &TripBus, arrival: bool| {
-            let (source, delay) = if arrival {
-                (bus.arrival_source, bus.arrival_delay_minutes)
-            } else {
-                (bus.departure_source, bus.departure_delay_minutes)
-            };
-            source != BusTimeSource::None
-                && delay.is_some_and(|delay| {
-                    delay != 0 || bus.tracked || source == BusTimeSource::Position
-                })
-        };
-        let known = first_fresh && second_fresh && usable(first, true) && usable(second, false);
-        let carried = first.arrival_source == BusTimeSource::CarriedForward
-            || second.departure_source == BusTimeSource::CarriedForward;
+        let carried = [arrival_source, onward_source].contains(&BusTimeSource::CarriedForward);
+        let walk = i64::from(path.walking_metres);
         let allowed = i64::from(path.change_seconds);
-        let (state, reason) = change_state(
-            (onward - arrival).num_seconds(),
-            i64::from(path.walking_metres),
+        let (state, reason) =
+            change_state((onward - arrival).num_seconds(), walk, allowed, carried);
+        let timetable_state = change_state(
+            (path.second_departure - path.first_arrival).num_seconds(),
+            walk,
             allowed,
-            known,
-            carried,
-        );
+            false,
+        )
+        .0;
+        let leg = |bus: &TripBus, fresh: bool| {
+            let mut leg = bus.clone();
+            if !fresh {
+                leg.last_seen_at = None;
+                leg.expected_departure = None;
+                leg.expected_arrival = None;
+            }
+            leg
+        };
         journeys.push((
             Choice {
                 state,
@@ -359,8 +330,8 @@ pub(super) async fn load(
                 arrival: final_arrival,
             },
             BusConnection {
-                first: first.clone(),
-                second: second.clone(),
+                first: leg(first, first_fresh),
+                second: leg(second, second_fresh),
                 off: TripStop {
                     stop_id: path.off_id,
                     name: path.off_name,
@@ -373,6 +344,7 @@ pub(super) async fn load(
                 change_seconds: path.change_seconds,
                 spare_seconds: spare.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
                 state,
+                timetable_state,
                 reason: reason.into(),
             },
         ));
@@ -386,15 +358,13 @@ mod tests {
 
     #[test]
     fn a_change_never_gets_more_certainty_than_its_reports() {
-        let state = |gap, known, carried| change_state(gap, 100, 220, known, carried).0;
-        assert_eq!(state(640, true, false), ChangeState::Fine);
-        assert_eq!(state(639, true, false), ChangeState::Tight);
-        assert_eq!(state(100, true, false), ChangeState::Tight);
-        assert_eq!(state(99, true, false), ChangeState::Missed);
-        assert_eq!(state(820, false, false), ChangeState::NotKnown);
-        assert_eq!(state(-1, false, false), ChangeState::NotKnown);
-        assert_eq!(state(820, true, true), ChangeState::NotKnown);
-        assert_eq!(state(280, true, true), ChangeState::Tight);
+        let state = |gap, carried| change_state(gap, 100, 220, carried).0;
+        assert_eq!(state(640, false), ChangeState::Fine);
+        assert_eq!(state(639, false), ChangeState::Tight);
+        assert_eq!(state(100, false), ChangeState::Tight);
+        assert_eq!(state(99, false), ChangeState::Missed);
+        assert_eq!(state(820, true), ChangeState::NotKnown);
+        assert_eq!(state(280, true), ChangeState::Tight);
     }
 
     #[test]

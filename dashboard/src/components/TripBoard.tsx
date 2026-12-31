@@ -1,7 +1,13 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { arrivalAdvice, arrivalWindow, days } from "../utils/arriveBy";
-import { busEstimate, busStatus, positionLabel, scheduledOnly } from "../utils/tripBus";
+import {
+  busEstimate,
+  busStatus,
+  changeStatus,
+  positionLabel,
+  scheduledOnly,
+} from "../utils/tripBus";
 import type { BusTrip, TripBus, RailTrip, TripTrain } from "../graphql/trip";
 import {
   reportAge,
@@ -286,12 +292,16 @@ export default function TripBoard({
   const services = bus ? trip.buses : trip.trains;
   const { cancellations, next, later, recent } = tripBoard(services, now);
   const changes = bus ? trip.changes : [];
-  const firstChange = changes.find((change) => change.state !== "MISSED");
-  const changeFirst =
+  const firstChange = changes.find((change) => changeStatus(change, now, stale).state !== "MISSED");
+  const changeArrival =
     firstChange &&
+    ((!changeStatus(firstChange, now, stale).expired &&
+      busEstimate(firstChange.second, "arrival", now)) ||
+      firstChange.second.scheduledArrival);
+  const changeFirst =
+    changeArrival &&
     (!next ||
-      Date.parse(firstChange.second.expectedArrival ?? firstChange.second.scheduledArrival) <
-        Date.parse(next.expectedArrival ?? next.scheduledArrival));
+      Date.parse(changeArrival) < Date.parse(next.expectedArrival ?? next.scheduledArrival));
   const connections = bus && (
     <TripChanges changes={changes} from={trip.from} to={trip.to} stale={stale} now={now} />
   );
