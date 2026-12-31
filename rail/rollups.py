@@ -4,6 +4,8 @@ import logging
 from datetime import datetime, timedelta
 from typing import Dict
 
+from psycopg import sql
+
 logger = logging.getLogger(__name__)
 
 # rail segment rollups. a service day is final once its late trains have
@@ -12,6 +14,7 @@ RAIL_SEGMENT_DAYS_PER_RUN = 3
 # bump when the rollup SQL changes, days rolled up by an older version are redone
 RAIL_SEGMENT_LOGIC = 2
 RAIL_SEGMENT_LOOKBACK_DAYS = 400
+RAIL_RECHECK_DAYS = 3
 
 # ADR-0005
 _LATE = "((EXTRACT(EPOCH FROM {a} - {s})::int + 129600) %% 86400 - 43200)"
@@ -104,32 +107,45 @@ def rail_day_params(service_date) -> Dict:
     }
 
 
+RAIL_DAYS_DUE_SQL = """
+SELECT d::date, r.service_date IS NOT NULL
+FROM generate_series(
+    (NOW() AT TIME ZONE 'Europe/Dublin')::date - %(lookback)s,
+    (NOW() AT TIME ZONE 'Europe/Dublin' - INTERVAL '28 hours')::date,
+    INTERVAL '1 day'
+) d
+LEFT JOIN {table} r ON r.service_date = d::date AND r.logic >= %(logic)s
+WHERE r.service_date IS NULL
+   OR (d::date >= (NOW() AT TIME ZONE 'UTC')::date - %(recheck)s
+       AND r.computed_at < (d::date + 2)::timestamp AT TIME ZONE 'UTC'
+       AND NOW() >= (d::date + 2)::timestamp AT TIME ZONE 'UTC'
+       AND EXTRACT(HOUR FROM NOW() AT TIME ZONE 'UTC') NOT BETWEEN 2 AND 5)
+ORDER BY d DESC LIMIT %(limit)s
+"""
+
+
+async def rail_days_due(conn, table: str, logic: int):
+    """finished days not built yet, then each day once more when its late
+    arrivals are in. true marks a day that was built before"""
+    days = await (await conn.execute(
+        sql.SQL(RAIL_DAYS_DUE_SQL).format(table=sql.Identifier(table)),
+        {
+            "lookback": RAIL_SEGMENT_LOOKBACK_DAYS, "recheck": RAIL_RECHECK_DAYS,
+            "logic": logic, "limit": RAIL_SEGMENT_DAYS_PER_RUN,
+        },
+    )).fetchall()
+    # end the implicit transaction so each day commits on its own
+    # and its ON COMMIT DROP temp table goes with it
+    await conn.commit()
+    return days
+
+
 async def rollup_rail_segments(pool) -> None:
     """roll finished service days into segment and dwell totals, newest
     first, a few days per run so the backfill stays gentle"""
     async with pool.connection() as conn:
-        days = await (
-            await conn.execute(
-                """SELECT d::date
-                   FROM generate_series(
-                       (NOW() AT TIME ZONE 'Europe/Dublin')::date - %s,
-                       (NOW() AT TIME ZONE 'Europe/Dublin' - INTERVAL '28 hours')::date,
-                       INTERVAL '1 day'
-                   ) d
-                   WHERE NOT EXISTS (
-                       SELECT 1 FROM rail_segment_rollup_days r
-                       WHERE r.service_date = d::date AND r.logic >= %s
-                   )
-                   ORDER BY d DESC
-                   LIMIT %s""",
-                (RAIL_SEGMENT_LOOKBACK_DAYS, RAIL_SEGMENT_LOGIC, RAIL_SEGMENT_DAYS_PER_RUN),
-            )
-        ).fetchall()
-        # end the implicit transaction so each day below commits on its own
-        # and its ON COMMIT DROP temp table goes with it
-        await conn.commit()
-
-        for (service_date,) in days:
+        days = await rail_days_due(conn, "rail_segment_rollup_days", RAIL_SEGMENT_LOGIC)
+        for service_date, _ in days:
             params = rail_day_params(service_date)
             async with conn.transaction():
                 await conn.execute(

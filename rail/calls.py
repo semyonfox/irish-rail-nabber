@@ -6,11 +6,10 @@ from itertools import groupby
 from typing import NamedTuple
 
 from rail.filed_times import EARLY
-from rail.rollups import RAIL_SEGMENT_DAYS_PER_RUN, RAIL_SEGMENT_LOOKBACK_DAYS, rail_day_params
+from rail.rollups import rail_day_params, rail_days_due
 
 logger = logging.getLogger(__name__)
 RAIL_CALL_LOGIC = 4
-RAIL_CALL_RECHECK_DAYS = 3
 SENSOR_OVERLAP_SECONDS = 180
 MISFILED_SECONDS = 1200
 
@@ -144,31 +143,10 @@ def final_calls(day, movements):
                    late, delay(departure, sd), bool(row.auto_arrival), valid)
 
 
-DAYS = """
-SELECT d::date, r.service_date IS NOT NULL
-FROM generate_series(
-    (NOW() AT TIME ZONE 'Europe/Dublin')::date - %(lookback)s,
-    (NOW() AT TIME ZONE 'Europe/Dublin' - INTERVAL '28 hours')::date,
-    INTERVAL '1 day'
-) d
-LEFT JOIN rail_call_rollup_days r ON r.service_date = d::date AND r.logic >= %(logic)s
-WHERE r.service_date IS NULL
-   OR (d::date >= (NOW() AT TIME ZONE 'UTC')::date - %(recheck)s
-       AND r.computed_at < (d::date + 2)::timestamp AT TIME ZONE 'UTC'
-       AND NOW() >= (d::date + 2)::timestamp AT TIME ZONE 'UTC'
-       AND EXTRACT(HOUR FROM NOW() AT TIME ZONE 'UTC') NOT BETWEEN 2 AND 5)
-ORDER BY d DESC LIMIT %(limit)s
-"""
-
-
 async def rollup_rail_calls(pool):
     """Build finished days, then check each once more for arrivals filed after 04:00."""
     async with pool.connection() as conn:
-        days = await (await conn.execute(DAYS, {
-            "lookback": RAIL_SEGMENT_LOOKBACK_DAYS, "recheck": RAIL_CALL_RECHECK_DAYS,
-            "logic": RAIL_CALL_LOGIC, "limit": RAIL_SEGMENT_DAYS_PER_RUN,
-        })).fetchall()
-        await conn.commit()
+        days = await rail_days_due(conn, "rail_call_rollup_days", RAIL_CALL_LOGIC)
 
         for day, built in days:
             async with conn.transaction():

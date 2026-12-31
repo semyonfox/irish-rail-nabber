@@ -138,6 +138,7 @@ const Q_FETCH_STATUS: &str = r#"
 
 const DEFAULT_TOOL_RESULT_CHARS: usize = 3500;
 const CHAT_TOTAL_TIMEOUT_SECONDS: u64 = 110;
+const MESSAGE_LIMIT: usize = 2000;
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct ChatRequest {
@@ -434,11 +435,17 @@ fn chat_config() -> Result<ChatConfig, (StatusCode, Json<ErrorResponse>)> {
 }
 
 fn normalize_openai_base_url(base_url: &str) -> String {
-    let trimmed = base_url.trim_end_matches('/').to_string();
-    if trimmed.ends_with("/v1") {
-        format!("{}/chat/completions", trimmed)
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/chat/completions") {
+        return trimmed.to_string();
+    }
+    let has_path = trimmed
+        .split_once("://")
+        .is_some_and(|(_, rest)| rest.contains('/'));
+    if has_path {
+        format!("{trimmed}/chat/completions")
     } else {
-        format!("{}/v1/chat/completions", trimmed)
+        format!("{trimmed}/v1/chat/completions")
     }
 }
 
@@ -587,14 +594,36 @@ fn clamp(value: Option<i64>, min: i64, max: i64, default: i64) -> i64 {
 }
 
 fn summarize_result(result: &Value, max_chars: usize) -> (String, bool) {
-    let rendered = serde_json::to_string_pretty(result).unwrap_or_else(|_| "{}".to_string());
-    let truncated = rendered.chars().count() > max_chars;
-    if truncated {
-        let short = rendered.chars().take(max_chars).collect::<String>();
-        (format!("{short}…"), true)
-    } else {
-        (rendered, false)
+    let rendered = result.to_string();
+    if rendered.chars().count() <= max_chars {
+        return (rendered, false);
     }
+    if let Some(rows) = result.as_array() {
+        let mut kept = Vec::new();
+        let mut chars = 2;
+        for row in rows {
+            let size = row.to_string().chars().count() + usize::from(!kept.is_empty());
+            let note = format!("\nShowing {} of {} rows", kept.len() + 1, rows.len());
+            if chars + size + note.chars().count() > max_chars {
+                break;
+            }
+            kept.push(row.clone());
+            chars += size;
+        }
+        return (
+            format!(
+                "{}\nShowing {} of {} rows",
+                json!(kept),
+                kept.len(),
+                rows.len()
+            ),
+            true,
+        );
+    }
+    (
+        "Result omitted because it exceeds the tool response limit".to_string(),
+        true,
+    )
 }
 
 fn query_result_count(result: &Value, field: &str) -> usize {
@@ -938,12 +967,13 @@ async fn call_model(
     cfg: &ChatConfig,
     messages: &[ModelMessage],
     tools: &[Value],
+    tool_choice: &str,
 ) -> Result<ModelResponse, (StatusCode, Json<ErrorResponse>)> {
     let payload = OpenAiRequest {
         model: &cfg.model,
         messages,
         tools,
-        tool_choice: "auto",
+        tool_choice,
         temperature: 0.2,
         max_tokens: cfg.max_tokens,
     };
@@ -990,6 +1020,13 @@ async fn run_chat(
         ));
     }
 
+    if body.message.chars().count() > MESSAGE_LIMIT {
+        return Err(coded_json_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "message_too_long",
+            "message must be 2,000 characters or fewer",
+        ));
+    }
     let message = body.message.trim();
     if message.is_empty() {
         return Err(json_error(
@@ -1010,6 +1047,18 @@ async fn run_chat(
             )
         })?;
 
+    answer_with_tools(&state, &user, &client, cfg, message)
+        .await
+        .map(Json)
+}
+
+async fn answer_with_tools(
+    state: &AppState,
+    user: &AuthUser,
+    client: &Client,
+    cfg: ChatConfig,
+    message: &str,
+) -> Result<ChatResponse, (StatusCode, Json<ErrorResponse>)> {
     let tool_defs = tool_definitions();
     let mut messages = vec![
         ModelMessage {
@@ -1029,83 +1078,85 @@ async fn run_chat(
     ];
 
     let mut used_tools: Vec<ChatToolCallLog> = Vec::new();
-    for _ in 0..cfg.max_tool_iterations {
-        let response = call_model(&client, &cfg, &messages, &tool_defs).await?;
-        let assistant = match response.choices.first() {
-            Some(choice) => choice.message.clone(),
-            None => {
-                return Err(json_error(
+    for round in 0..=cfg.max_tool_iterations {
+        let final_round = round == cfg.max_tool_iterations;
+        let response = call_model(
+            client,
+            &cfg,
+            &messages,
+            &tool_defs,
+            if final_round { "none" } else { "auto" },
+        )
+        .await?;
+        let assistant = response
+            .choices
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                coded_json_error(
                     StatusCode::BAD_GATEWAY,
+                    "model_empty_reply",
                     "model response had no choices",
-                ))
-            }
-        };
-
-        if let Some(tool_calls) = &assistant.tool_calls {
-            if tool_calls.is_empty() {
-                if let Some(content) = &assistant.content {
-                    if !content.trim().is_empty() {
-                        return Ok(Json(ChatResponse {
-                            answer: content.clone(),
-                            tools: used_tools,
-                            model: cfg.model,
-                        }));
+                )
+            })?
+            .message;
+        let calls = assistant.tool_calls.as_deref().unwrap_or_default();
+        if calls.is_empty() {
+            let content = assistant
+                .content
+                .filter(|content| !content.trim().is_empty())
+                .ok_or_else(|| {
+                    coded_json_error(
+                        StatusCode::BAD_GATEWAY,
+                        "model_empty_reply",
+                        "model returned no answer",
+                    )
+                })?;
+            return Ok(ChatResponse {
+                answer: content,
+                tools: used_tools,
+                model: cfg.model,
+            });
+        }
+        if final_round {
+            return Err(coded_json_error(
+                StatusCode::BAD_GATEWAY,
+                "model_tool_limit",
+                "model did not answer after the final tool round",
+            ));
+        }
+        messages.push(assistant.clone());
+        for (index, call) in calls.iter().enumerate() {
+            let result = if index >= cfg.max_tool_calls_per_turn {
+                json!({"error": "tool call limit reached for this turn. Use the results already supplied"}).to_string()
+            } else {
+                match execute_tool(state, user, call, &cfg.limits, cfg.tool_result_max_chars).await
+                {
+                    Ok(log) => {
+                        let result = log.result.clone();
+                        used_tools.push(log);
+                        result
+                    }
+                    Err((status, Json(error))) => {
+                        let reason = if status == StatusCode::BAD_REQUEST {
+                            error.error
+                        } else {
+                            "data lookup failed. Do not invent a result".to_string()
+                        };
+                        json!({"error": reason}).to_string()
                     }
                 }
-            } else {
-                if tool_calls.len() > cfg.max_tool_calls_per_turn {
-                    return Err(json_error(
-                        StatusCode::BAD_REQUEST,
-                        "tool call limit exceeded for one model turn",
-                    ));
-                }
-
-                messages.push(ModelMessage {
-                    role: "assistant".to_string(),
-                    content: None,
-                    tool_calls: Some(tool_calls.clone()),
-                    tool_call_id: None,
-                    name: None,
-                });
-
-                for tool_call in tool_calls {
-                    let tool_result = execute_tool(
-                        &state,
-                        &user,
-                        tool_call,
-                        &cfg.limits,
-                        cfg.tool_result_max_chars,
-                    )
-                    .await?;
-                    used_tools.push(tool_result.clone());
-                    messages.push(ModelMessage {
-                        role: "tool".to_string(),
-                        content: Some(tool_result.result),
-                        tool_call_id: Some(tool_call.id.clone()),
-                        name: Some(tool_call.function.name.clone()),
-                        tool_calls: None,
-                    });
-                }
-
-                continue;
-            }
-        }
-
-        if let Some(content) = assistant.content {
-            if !content.trim().is_empty() {
-                return Ok(Json(ChatResponse {
-                    answer: content,
-                    tools: used_tools,
-                    model: cfg.model,
-                }));
-            }
+            };
+            messages.push(ModelMessage {
+                role: "tool".to_string(),
+                content: Some(result),
+                tool_calls: None,
+                tool_call_id: Some(call.id.clone()),
+                name: Some(call.function.name.clone()),
+            });
         }
     }
-
-    Err(json_error(
-        StatusCode::BAD_REQUEST,
-        "tool calls exceeded configured chat depth",
-    ))
+    unreachable!("the final round returns an answer or an error")
 }
 
 pub async fn chat(
@@ -1122,52 +1173,4 @@ pub async fn chat(
 }
 
 #[cfg(test)]
-mod tests {
-    use axum::http::StatusCode;
-
-    use super::{
-        chat_provider_unconfigured_error, chat_timeout_error, model_endpoint_error,
-        non_blank_env_value,
-    };
-
-    #[test]
-    fn non_blank_env_value_ignores_empty_or_whitespace() {
-        assert_eq!(non_blank_env_value(String::new()), None);
-        assert_eq!(non_blank_env_value("   ".to_string()), None);
-        assert_eq!(non_blank_env_value("\n\t".to_string()), None);
-    }
-
-    #[test]
-    fn non_blank_env_value_trims_config_values() {
-        assert_eq!(
-            non_blank_env_value("  https://api.moonshot.ai/v1  ".to_string()),
-            Some("https://api.moonshot.ai/v1".to_string())
-        );
-    }
-
-    #[test]
-    fn chat_provider_unconfigured_returns_service_unavailable() {
-        let (status, _) = chat_provider_unconfigured_error();
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    }
-
-    #[test]
-    fn provider_rate_limit_is_not_reported_as_user_quota() {
-        let (status, body) = model_endpoint_error(StatusCode::TOO_MANY_REQUESTS);
-
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(
-            body.error,
-            "the rail assistant's model provider is temporarily rate limited"
-        );
-        assert_eq!(body.code, Some("model_provider_rate_limited"));
-    }
-
-    #[test]
-    fn total_chat_timeout_has_a_typed_gateway_error() {
-        let (status, body) = chat_timeout_error();
-
-        assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
-        assert_eq!(body.code, Some("chat_timeout"));
-    }
-}
+mod tests;

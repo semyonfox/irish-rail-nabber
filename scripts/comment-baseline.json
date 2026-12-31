@@ -38,7 +38,7 @@
   "api/src/schema/types.rs": 3,
   "api/src/state.rs": 3,
   "bus/alerts.py": 5,
-  "bus/cleanup.py": 16,
+  "bus/cleanup.py": 14,
   "bus/common.py": 1,
   "bus/gtfs_archive.py": 2,
   "bus/identity.py": 5,
