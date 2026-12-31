@@ -158,6 +158,16 @@ class FinalCallTests(unittest.TestCase):
         _, simultaneous = final_calls(day, [origin, stop._replace(arrival=origin.departure)])
         self.assertTrue(simultaneous[-1])
 
+    def test_time_from_another_run_is_cleared_and_the_next_arrival_counts(self):
+        origin = Movement("A1", 1, "ATHRY", "O", None, time(9), None, time(9), False, True)
+        stop = Movement("A1", 2, "ATLNE", "S", time(9, 50), time(9, 52),
+                        time(7, 40), time(7, 42), True, True)
+        end = Movement("A1", 3, "HSTON", "D", time(11), None, time(11, 5), None, True, False)
+        _, early, arrival = final_calls(date(2026, 11, 3), [origin, stop, end])
+        self.assertEqual(early[4:], (time(9, 50), time(9, 52), None, None,
+                                     None, None, False, False))
+        self.assertEqual(arrival[8:], (300, None, True, True))
+
 
 class ArrivalRangeTests(unittest.TestCase):
     def test_midnight_replay_uses_the_whole_fetch_but_no_later_estimate(self):
