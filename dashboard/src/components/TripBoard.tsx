@@ -17,6 +17,7 @@ import {
 } from "../utils/trip";
 import { servicePath } from "../utils/paths";
 import { Card, Empty, Icon } from "./ui";
+import TripChanges from "./TripChanges";
 
 type Section = "headline" | "later" | "earlier" | "cancelled";
 
@@ -284,6 +285,16 @@ export default function TripBoard({
   const stale = updateMissing || interrupted;
   const services = bus ? trip.buses : trip.trains;
   const { cancellations, next, later, recent } = tripBoard(services, now);
+  const changes = bus ? trip.changes : [];
+  const firstChange = changes.find((change) => change.state !== "MISSED");
+  const changeFirst =
+    firstChange &&
+    (!next ||
+      Date.parse(firstChange.second.expectedArrival ?? firstChange.second.scheduledArrival) <
+        Date.parse(next.expectedArrival ?? next.scheduledArrival));
+  const connections = bus && (
+    <TripChanges changes={changes} from={trip.from} to={trip.to} stale={stale} now={now} />
+  );
   const notice = next && !bus && trip.hasTimetable && nextDayNotice(departure(next, now), now);
   const lastLikely = later.findLast(
     (train) => "trainCode" in train && arrivalAdvice(train, deadline, stale, now)?.veryLikely,
@@ -360,12 +371,13 @@ export default function TripBoard({
         </Card>
       )}
       {notice && <p className="font-semibold text-balance">{notice}</p>}
+      {changeFirst && connections}
       {next ? (
         <>
           <Card>{row(next, "headline")}</Card>
           {!stale && <ShareArrival text={shareText(next, trip.to.name, now)} />}
         </>
-      ) : (
+      ) : changes.length ? null : (
         <Card>
           <Empty>
             {bus
@@ -390,6 +402,7 @@ export default function TripBoard({
       {bus && !trip.hasTimetable && (
         <p className="text-sm text-muted">Only buses the NTA is reporting are shown.</p>
       )}
+      {!changeFirst && connections}
       {!bus && recent.length > 0 && (
         <Card title="Earlier trains">
           <div className="divide-y divide-line">

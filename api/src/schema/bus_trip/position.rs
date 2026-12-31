@@ -65,7 +65,7 @@ static RULES: LazyLock<HashMap<&str, Rule>> = LazyLock::new(|| {
         .collect()
 });
 
-#[derive(FromRow)]
+#[derive(Clone, FromRow)]
 pub(super) struct Route {
     pub agency_id: Option<String>,
     pub shape_id: Option<String>,
