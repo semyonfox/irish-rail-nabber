@@ -6,9 +6,12 @@ import hashlib
 import json
 from collections.abc import Mapping
 from datetime import date, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from bus.values import optional_text, parse_gtfs_time
+
+if TYPE_CHECKING:
+    from bus.realtime import ParsedStopUpdate, ParsedVehiclePosition
 
 
 def _json_hash_default(value: object) -> str:
@@ -70,81 +73,48 @@ def normalized_start_time(value: object) -> int | str | None:
 # ADR-0004
 
 
-def stop_update_fields_hash(
-    trip_id: str | None,
-    route_id: str | None,
-    service_date: date | None,
-    vehicle_id: str | None,
-    trip_instance_key: str,
-    stop_id: str | None,
-    stop_sequence: int | None,
-    schedule_relationship: str | None,
-    arrival_time: datetime | None,
-    departure_time: datetime | None,
-    arrival_delay_seconds: int | None,
-    departure_delay_seconds: int | None,
-) -> str:
+def stop_update_fields_hash(update: ParsedStopUpdate) -> str:
     return stable_payload_hash(
         {
-            "arrival_delay_seconds": arrival_delay_seconds,
-            "arrival_time": arrival_time,
-            "departure_delay_seconds": departure_delay_seconds,
-            "departure_time": departure_time,
-            "route_id": route_id,
-            "schedule_relationship": schedule_relationship,
-            "service_date": service_date,
-            "stop_id": stop_id,
-            "stop_sequence": stop_sequence,
-            "trip_id": trip_id,
-            "trip_instance_key": trip_instance_key,
-            "vehicle_id": vehicle_id,
+            "arrival_delay_seconds": update.arrival_delay_seconds,
+            "arrival_time": update.arrival_time,
+            "departure_delay_seconds": update.departure_delay_seconds,
+            "departure_time": update.departure_time,
+            "route_id": update.route_id,
+            "schedule_relationship": update.schedule_relationship,
+            "service_date": update.service_date,
+            "stop_id": update.stop_id,
+            "stop_sequence": update.stop_sequence,
+            "trip_id": update.trip_id,
+            "trip_instance_key": update.trip_instance_key,
+            "vehicle_id": update.vehicle_id,
         },
         presorted=True,
     )
 
 
-def vehicle_position_fields_hash(
-    vehicle_instance_key: str,
-    vehicle_id: str | None,
-    vehicle_label: str | None,
-    license_plate: str | None,
-    trip_instance_key: str,
-    trip_id: str | None,
-    route_id: str | None,
-    service_date: date | None,
-    schedule_relationship: str,
-    latitude: float | None,
-    longitude: float | None,
-    bearing: float | None,
-    speed: float | None,
-    current_stop_sequence: int | None,
-    stop_id: str | None,
-    current_status: str | None,
-    congestion_level: str | None,
-    occupancy_status: str | None,
-    occupancy_percentage: int | None,
-) -> str:
+def vehicle_position_fields_hash(position: ParsedVehiclePosition) -> str:
     return stable_payload_hash(
         {
-            "bearing": bearing,
-            "congestion_level": congestion_level,
-            "current_status": current_status,
-            "current_stop_sequence": current_stop_sequence,
-            "latitude": latitude,
-            "license_plate": license_plate,
-            "longitude": longitude,
-            "occupancy_percentage": occupancy_percentage,
-            "occupancy_status": occupancy_status,
-            "route_id": route_id,
-            "schedule_relationship": schedule_relationship,
-            "service_date": service_date,
-            "speed": speed,
-            "stop_id": stop_id,
-            "trip_id": trip_id,
-            "trip_instance_key": trip_instance_key,
-            "vehicle_id": vehicle_id,
-            "vehicle_instance_key": vehicle_instance_key,
-            "vehicle_label": vehicle_label,
+            "bearing": position.bearing,
+            "congestion_level": position.congestion_level,
+            "current_status": position.current_status,
+            "current_stop_sequence": position.current_stop_sequence,
+            "latitude": position.latitude,
+            "license_plate": position.license_plate,
+            "longitude": position.longitude,
+            "occupancy_percentage": position.occupancy_percentage,
+            "occupancy_status": position.occupancy_status,
+            "route_id": position.route_id,
+            "schedule_relationship": position.schedule_relationship,
+            "service_date": position.service_date,
+            "speed": position.speed,
+            "stop_id": position.stop_id,
+            "trip_id": position.trip_id,
+            "trip_instance_key": position.trip_instance_key,
+            "vehicle_id": position.vehicle_id,
+            "vehicle_instance_key": position.vehicle_instance_key,
+            "vehicle_label": position.vehicle_label,
         },
         presorted=True,
     )

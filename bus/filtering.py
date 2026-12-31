@@ -7,7 +7,6 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from bus.common import BUS_ROUTE_TYPES
-from bus.identity import stop_update_fields_hash, vehicle_position_fields_hash
 from bus.realtime import (
     ParsedRealtimeFeed,
     ParsedStopUpdate,
@@ -76,29 +75,10 @@ def filter_bus_realtime_feed(
         route_id = accepted_trip_keys.get(update.trip_instance_key)
         if route_id is None:
             continue
-        if update.route_id == route_id:
-            stop_updates.append(update)
-            continue
         stop_updates.append(
-            replace(
-                update,
-                route_id=route_id,
-                update_hash=stop_update_fields_hash(
-                    update.trip_id,
-                    route_id,
-                    update.service_date,
-                    update.vehicle_id,
-                    update.trip_instance_key,
-                    update.stop_id,
-                    update.stop_sequence,
-                    update.schedule_relationship,
-                    update.arrival_time,
-                    update.departure_time,
-                    update.arrival_delay_seconds,
-                    update.departure_delay_seconds,
-                ),
-            )
+            update if update.route_id == route_id else replace(update, route_id=route_id)
         )
+
     vehicle_positions: list[ParsedVehiclePosition] = []
     for position in feed.vehicle_positions:
         route_id = _resolve_bus_route(
@@ -109,35 +89,8 @@ def filter_bus_realtime_feed(
         )
         if route_id is None:
             continue
-        if position.route_id == route_id:
-            vehicle_positions.append(position)
-            continue
         vehicle_positions.append(
-            replace(
-                position,
-                route_id=route_id,
-                update_hash=vehicle_position_fields_hash(
-                    position.vehicle_instance_key,
-                    position.vehicle_id,
-                    position.vehicle_label,
-                    position.license_plate,
-                    position.trip_instance_key,
-                    position.trip_id,
-                    route_id,
-                    position.service_date,
-                    position.schedule_relationship,
-                    position.latitude,
-                    position.longitude,
-                    position.bearing,
-                    position.speed,
-                    position.current_stop_sequence,
-                    position.stop_id,
-                    position.current_status,
-                    position.congestion_level,
-                    position.occupancy_status,
-                    position.occupancy_percentage,
-                ),
-            )
+            position if position.route_id == route_id else replace(position, route_id=route_id)
         )
 
     return ParsedRealtimeFeed(
