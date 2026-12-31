@@ -19,9 +19,8 @@ export function deadlineFor(time: string | undefined, now: number) {
     const matches = [date - hour, date].filter(
       (at) => dublinTime.format(at) === time,
     );
-    const deadline = matches.find((at) => at >= now) ?? matches.at(-1);
-    if (deadline !== undefined && deadline >= now - 3 * hour)
-      return new Date(deadline).toISOString();
+    const deadline = matches.find((at) => at >= now - 3 * hour);
+    if (deadline !== undefined) return new Date(deadline).toISOString();
     if (date === wallTime && !matches.length && time > dublinTime.format(now))
       return null;
   }

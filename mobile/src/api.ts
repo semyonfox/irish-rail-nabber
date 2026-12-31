@@ -21,6 +21,14 @@ const train = z.object({
   fetchedAt: text,
 });
 
+const boardTrain = z.object({
+  trainCode: z.string(),
+  trainDate: text,
+  origin: text,
+  destination: text,
+  lateMinutes: z.int().nullable(),
+});
+
 const station = z.object({
   stationCode: z.string(),
   mainCode: z.string(),
@@ -268,6 +276,9 @@ const me = z.object({
 });
 
 export type Station = z.infer<typeof station>;
+export type LiveTrain = Awaited<
+  ReturnType<ReturnType<typeof createApi>["trains"]>
+>["trains"][number];
 export type JourneyStop = z.infer<typeof journeyStop>;
 export type BusStop = z.infer<typeof busStop>;
 export type TokenGetter = () => Promise<string | null>;
@@ -445,12 +456,21 @@ export function createApi(getToken: TokenGetter) {
   return {
     async trains(signal: AbortSignal) {
       const field = await query(queries.LIVE_TRAINS, {}, signal);
+      const board = decode(z.array(boardTrain), field("countryBoard"));
       return {
-        trains: decode(z.array(train), field("liveTrains")),
-        delays: decode(
-          z.array(z.object({ lateMinutes: z.int().nullable() })),
-          field("countryBoard"),
-        ).map(({ lateMinutes }) => lateMinutes ?? 0),
+        // a board's delay is for one stop, so a train only borrows its ends
+        trains: decode(z.array(train), field("liveTrains")).map((item) => {
+          const named = board.find(
+            ({ trainCode, trainDate }) =>
+              trainCode === item.trainCode && trainDate === item.trainDate,
+          );
+          return {
+            ...item,
+            origin: named?.origin ?? null,
+            destination: named?.destination ?? null,
+          };
+        }),
+        delays: board.map(({ lateMinutes }) => lateMinutes ?? 0),
         stale: feedIsStale(field("railFeedStatus"), "getCurrentTrainsXML"),
       };
     },

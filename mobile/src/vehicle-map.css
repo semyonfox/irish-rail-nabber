@@ -1,6 +1,8 @@
 .traein-map {
   position: absolute;
   inset: 0;
+  /* leaflet's own layers would cover the search bar and pop-up */
+  isolation: isolate;
   font-family: Schibsted, system-ui, sans-serif;
   --rail-pin: #0b6b4d;
   --rail-ink: #fff;
@@ -28,8 +30,7 @@
 .traein-map-retry {
   position: absolute;
   z-index: 1001;
-  bottom: 24px;
-  left: 10px;
+  left: 12px;
   min-height: 44px;
   padding-inline: 10px;
   border: 1px solid var(--map-ink);
@@ -39,50 +40,65 @@
   font: inherit;
   cursor: pointer;
 }
-.traein-map .leaflet-control-zoom a {
-  width: 44px;
-  height: 44px;
-  line-height: 44px;
-  background: var(--map-card);
-  color: var(--map-ink);
-  border-color: var(--map-ink);
-}
-.traein-map .leaflet-control-zoom a:focus-visible,
 .traein-pin:focus-visible {
   outline: 2px solid var(--rail-pin);
   outline-offset: -2px;
 }
-.traein-map .leaflet-control-attribution {
-  background: var(--map-card);
-  color: var(--map-ink);
-  font-size: 12px;
-}
-.traein-map .leaflet-control-attribution a {
-  color: var(--map-ink);
-  text-decoration: underline;
+.traein-pin > div {
+  display: contents;
 }
 .traein-pin {
   display: grid;
   place-items: center;
 }
 .traein-pin span {
+  display: grid;
   box-sizing: border-box;
-  width: 14px;
-  height: 14px;
+  width: 28px;
+  height: 28px;
+  place-items: center;
   border: 2px solid var(--map-card);
   border-radius: 50%;
   background: var(--rail-pin);
   color: var(--rail-ink);
+}
+.traein-pin svg {
+  width: 15px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .traein-pin.bus span {
   background: var(--bus-pin);
   color: #18120a;
 }
 .traein-pin.cluster span {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
+  width: 34px;
+  height: 34px;
   font-family: GeistMono, monospace;
-  font-size: 12px;
+  font-size: 13px;
+}
+.traein-pin.selected span {
+  width: 44px;
+  height: 44px;
+  border: 3px solid var(--map-ink);
+}
+.traein-pin.selected svg {
+  width: 22px;
+}
+.traein-pin em {
+  position: absolute;
+  top: 38px;
+  box-sizing: border-box;
+  max-width: 116px;
+  padding-inline: 3px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--map-card);
+  color: var(--map-ink);
+  font: 600 11px/15px SchibstedSemiBold, sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

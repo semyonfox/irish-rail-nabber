@@ -1,9 +1,7 @@
-import { useRef, useState, type PointerEvent, type ReactNode, type Ref } from "react";
+import { useState, type ReactNode, type Ref } from "react";
+import { useSheetDrag } from "../utils/useSheetDrag";
 import { Icon } from "./ui";
 import "./pocket.css";
-
-// how far a finger travels before a drag on the grip counts
-const swipe = 48;
 
 /** the details beside the map, as a sheet along the bottom on phones */
 export default function Pocket({
@@ -18,39 +16,28 @@ export default function Pocket({
   children: ReactNode;
 }) {
   const [tall, setTall] = useState(false);
-  const start = useRef<number | null>(null);
-  const dragged = useRef(false);
-
-  function endDrag(event: PointerEvent<HTMLButtonElement>) {
-    if (start.current === null) return;
-    const distance = event.clientY - start.current;
-    start.current = null;
-    dragged.current = Math.abs(distance) > 8;
-    if (distance < -swipe) setTall(true);
-    else if (distance > swipe && tall) setTall(false);
-    else if (distance > swipe) onClose();
-  }
+  const drag = useSheetDrag({
+    bar: ".pocket-grip, .pocket-close, .pocket-body > header:first-child",
+    onClose,
+    tall,
+    onTall: setTall,
+  });
 
   return (
-    <section ref={ref} className="pocket" data-tall={tall} aria-label={label} tabIndex={-1}>
+    <section
+      ref={ref}
+      className="pocket"
+      data-tall={tall}
+      aria-label={label}
+      tabIndex={-1}
+      {...drag}
+    >
       <button
         type="button"
         className="pocket-grip"
         aria-expanded={tall}
         aria-label={tall ? "Show less" : "Show more"}
-        onPointerDown={(event) => {
-          start.current = event.clientY;
-          dragged.current = false;
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerUp={endDrag}
-        onPointerCancel={() => {
-          start.current = null;
-        }}
-        onClick={() => {
-          if (!dragged.current) setTall(!tall);
-          dragged.current = false;
-        }}
+        onClick={() => setTall(!tall)}
       />
       <button
         type="button"

@@ -4,7 +4,7 @@ export type DelayStatus = {
 };
 
 // same steps as the website's delayTone, up to 5 minutes counts as to time
-function delayTone(minutes: number): DelayStatus["tone"] {
+export function delayTone(minutes: number): DelayStatus["tone"] {
   if (minutes <= 0) return "ok";
   if (minutes <= 5) return "secondary";
   return minutes < 15 ? "warn" : "bad";

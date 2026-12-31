@@ -5,7 +5,7 @@ import { usePollingQuery } from "./usePollingQuery";
 export interface StoredDelayPoint {
   bucket: string;
   avgLateMinutes: number;
-  p95LateMinutes: number;
+  p95LateMinutes: number | null;
   maxLateMinutes: number;
   onTimePct: number;
   eventCount: number;

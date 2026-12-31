@@ -11,7 +11,6 @@ DEFAULT_TRIP_UPDATES_URL = "https://api.nationaltransport.ie/gtfsr/v2/gtfsr?form
 DEFAULT_VEHICLES_URL = "https://api.nationaltransport.ie/gtfsr/v2/Vehicles?format=json"
 DEFAULT_ALERTS_URL = "https://api.nationaltransport.ie/gtfsr/v2/Alerts?format=json"
 MIN_REALTIME_INTERVAL_SECONDS = 60
-DEFAULT_STATIC_REFRESH_SECONDS = 86_400
 
 
 def positive_int_environment(name: str, default: int) -> int:

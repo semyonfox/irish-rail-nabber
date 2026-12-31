@@ -21,6 +21,13 @@ mobile board, calculate countdowns from the Dublin clock and wrap to the
 board window across midnight. The collector stores a row on change, so the
 reported dueIn can be stale and is tied to arrivals.
 
+The dashboard's service page counts real minutes when the clocks change between
+now and the time shown. Bus times carry their offset. Train times don't, so the
+page dates them from the train's own day, as My trip does. A stop before 06:00
+timed earlier than the train's origin is on the next day. A time from 01:00 to
+01:59 on the night the clocks go back could be either hour, and the page leaves
+out its minutes.
+
 Reject an hour gained between neighbouring stations as a bad reported actual.
 A zero-second run also indicates a copied arrival, observed at Ashtown,
 Pelletstown and Broombridge since June 2026. A copied arrival would count the

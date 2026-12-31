@@ -23,11 +23,11 @@ export function spokenStatus(label: string, delay: number | null) {
 function stopStatus(
   call: Call,
   stale: boolean,
-  bus: boolean,
+  silent: boolean,
 ): DelayStatus | null {
   if (call.skipped) return { label: "Skipped", tone: "bad" };
   if (call.delay === null) return null;
-  if (call.delay === 0 && (stale || bus))
+  if (call.delay === 0 && (stale || silent))
     return { label: "No delay reported", tone: "secondary" };
   return delayStatus(call.delay);
 }
@@ -52,6 +52,10 @@ export function StopList({
   const colours = usePalette();
   const accent = bus ? "busDeep" : "brand";
   const start = calls.findIndex((call) => call.id === from);
+  // with nothing reported the feed repeats the timetable, so a delay of 0
+  // before the first report or at a passed stop doesn't mean on time
+  const silent =
+    bus || !calls.some(({ event }) => event === "Left" || event === "Arrived");
   const end = calls.findIndex((call, index) => index > start && call.id === to);
   return (
     <Card>
@@ -59,7 +63,8 @@ export function StopList({
         const endpoint = index === start ? "From" : index === end ? "To" : null;
         const here = index === position && !stale;
         const { delay, change, source } = call;
-        const status = stopStatus(call, stale, bus);
+        const unreported = index < position && call.event === "Expected";
+        const status = stopStatus(call, stale, silent || unreported);
         const heading = [endpoint, here && marker].filter(Boolean).join(" · ");
         const scheduled = call.scheduled && `Scheduled ${call.scheduled}`;
         const event = call.event && `${call.event} ${call.time}`;

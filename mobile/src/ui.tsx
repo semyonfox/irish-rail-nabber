@@ -16,13 +16,14 @@ import {
   type PressableProps,
   type TextInputProps,
   type TextProps,
+  type TextStyle,
   type ViewStyle,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { delayStatus, type DelayStatus } from "./delay";
-import { Icon } from "./icons";
+import { Icon, type paths } from "./icons";
 import { fonts, usePalette } from "./theme";
 
 const styles = StyleSheet.create({
@@ -123,7 +124,7 @@ type ButtonProps = {
   primary?: boolean;
   busy?: boolean;
   disabled?: boolean;
-  icon?: "refresh" | "close" | "swap";
+  icon?: keyof typeof paths;
 };
 
 export function Button({
@@ -177,14 +178,11 @@ export function Screen({
   title,
   refresh,
   refreshing = false,
-  pull = true,
   children,
 }: {
   title: string;
   refresh?: () => Promise<void>;
   refreshing?: boolean;
-  // android takes a downward drag on a map for a pull to refresh
-  pull?: boolean;
   children: ReactNode;
 }) {
   const colours = usePalette();
@@ -198,7 +196,7 @@ export function Screen({
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         refreshControl={
-          refresh && pull && Platform.OS !== "web" ? (
+          refresh && Platform.OS !== "web" ? (
             <RefreshControl
               refreshing={refreshing}
               onRefresh={refresh}
@@ -366,10 +364,12 @@ export function Notice({
   );
 }
 
-// boards are in-tab state, not routes, so android back has to close them
-export function useBack(onBack: () => void) {
+// boards are in-tab state, not routes, so android back has to close them.
+// with nothing to close it goes back to doing what it normally does
+export function useBack(onBack?: () => void) {
   useFocusEffect(
     useCallback(() => {
+      if (!onBack) return;
       const sub = BackHandler.addEventListener("hardwareBackPress", () => {
         onBack();
         return true;
@@ -413,13 +413,7 @@ export function useReducedMotion() {
   return reduced;
 }
 
-export function Skeleton({
-  label,
-  mapHeight,
-}: {
-  label: string;
-  mapHeight?: number;
-}) {
+export function Skeleton({ label }: { label: string }) {
   const colours = usePalette();
   const reduced = useReducedMotion();
   const [slow, setSlow] = useState(false);
@@ -474,42 +468,25 @@ export function Skeleton({
       accessibilityRole="progressbar"
       accessibilityState={{ busy: true }}
     >
-      {mapHeight ? (
-        <View
-          style={{
-            height: mapHeight,
-            overflow: "hidden",
-            backgroundColor: colours.map,
-          }}
-        >
-          {!reduced && !slow ? shimmer : null}
-        </View>
-      ) : (
-        <Card>
-          {[0, 1, 2].map((row) => (
-            <Row key={row} first={row === 0}>
-              <View
-                style={{
-                  height: 12,
-                  width: row === 1 ? "62%" : "46%",
-                  backgroundColor: colours.line,
-                  borderRadius: 4,
-                  overflow: "hidden",
-                }}
-              >
-                {!reduced && !slow ? shimmer : null}
-              </View>
-            </Row>
-          ))}
-        </Card>
-      )}
+      <Card>
+        {[0, 1, 2].map((row) => (
+          <Row key={row} first={row === 0}>
+            <View
+              style={{
+                height: 12,
+                width: row === 1 ? "62%" : "46%",
+                backgroundColor: colours.line,
+                borderRadius: 4,
+                overflow: "hidden",
+              }}
+            >
+              {!reduced && !slow ? shimmer : null}
+            </View>
+          </Row>
+        ))}
+      </Card>
       {slow ? (
-        <Copy
-          variant="small"
-          tone="secondary"
-          accessibilityLiveRegion="polite"
-          style={mapHeight ? { padding: 13 } : undefined}
-        >
+        <Copy variant="small" tone="secondary" accessibilityLiveRegion="polite">
           {label}…
         </Copy>
       ) : null}
@@ -538,11 +515,13 @@ export function Delay({
   cancelled = false,
   scheduled = false,
   gone,
+  style,
 }: {
   minutes: number | null;
   cancelled?: boolean;
   scheduled?: boolean;
   gone?: "Departed" | "Arrived";
+  style?: TextStyle;
 }) {
   const { label, tone }: DelayStatus = cancelled
     ? { label: "Cancelled", tone: "bad" }
@@ -559,7 +538,7 @@ export function Delay({
     <Figures
       variant="small"
       tone={tone}
-      style={{ textAlign: "right", maxWidth: "30%" }}
+      style={[{ textAlign: "right", maxWidth: "30%" }, style]}
     >
       {label}
     </Figures>

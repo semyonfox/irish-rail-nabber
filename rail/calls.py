@@ -5,11 +5,13 @@ from datetime import time
 from itertools import groupby
 from typing import NamedTuple
 
-from rail.rollups import RAIL_SEGMENT_DAYS_PER_RUN, RAIL_SEGMENT_LOOKBACK_DAYS, rail_day_params
+from rail.filed_times import EARLY
+from rail.rollups import rail_day_params, rail_days_due
 
 logger = logging.getLogger(__name__)
 RAIL_CALL_LOGIC = 4
 SENSOR_OVERLAP_SECONDS = 180
+MISFILED_SECONDS = 1200
 
 MOVEMENTS = """
 SELECT DISTINCT ON (train_code, location_order)
@@ -22,6 +24,9 @@ WHERE train_date = %(service_date)s
 ORDER BY train_code, location_order, fetched_at DESC, id DESC
 """
 
+COLUMNS = """service_date, train_code, stop_order, station_code,
+    scheduled_arrival, scheduled_departure, actual_arrival, actual_departure,
+    arrival_delay_s, departure_delay_s, auto_arrival, valid_arrival"""
 
 SECTION_CHANGES = """
 INSERT INTO rail_section_changes (service_date, from_code, to_code, changes_s)
@@ -65,11 +70,45 @@ def delay(actual: time | None, scheduled: time | None) -> int | None:
     return (seconds(actual) - seconds(scheduled) + 43200) % 86400 - 43200
 
 
+def clear_misfiled(journey):
+    """Clear times that belong to another train or another run, often the train it crosses.
+
+    A time 20 minutes early is only kept if the rest of the journey agrees with it."""
+    times = []
+    for index, row in enumerate(journey):
+        for end, ignored in (("arrival", "O"), ("departure", "D")):
+            actual, scheduled = getattr(row, end), getattr(row, f"scheduled_{end}")
+            if row.kind != ignored and actual and scheduled and time(0) not in (actual, scheduled):
+                times.append((index, end, actual, delay(actual, scheduled)))
+
+    kept, wrong = [], []
+    previous = None
+    for item in times:
+        _, _, actual, late = item
+        backwards = previous is not None and delay(actual, previous) < -SENSOR_OVERLAP_SECONDS
+        if late < -EARLY.total_seconds() or late <= -MISFILED_SECONDS and backwards:
+            wrong.append(item)
+        else:
+            kept.append(item)
+            previous = actual
+    following = None
+    for item in reversed(kept):
+        late = item[3]
+        if late <= -MISFILED_SECONDS and following is not None and following - late >= MISFILED_SECONDS:
+            wrong.append(item)
+        else:
+            following = late
+
+    for index, end, _, _ in wrong:
+        journey[index] = journey[index]._replace(**{end: None, f"auto_{end}": False})
+    return journey
+
+
 def final_calls(day, movements):
     """Include automatic passes at timing points when checking the next arrival."""
     for train, journey in groupby(movements, key=lambda row: row.train):
         last_auto = previous_departure = previous_schedule = None
-        for row in journey:
+        for row in clear_misfiled(list(journey)):
             sa = row.scheduled_arrival if row.kind != "O" else None
             sd = row.scheduled_departure if row.kind != "D" else None
             arrival = row.arrival if row.kind != "O" else None
@@ -105,41 +144,31 @@ def final_calls(day, movements):
 
 
 async def rollup_rail_calls(pool):
+    """Build finished days, then check each once more for arrivals filed after 04:00."""
     async with pool.connection() as conn:
-        days = await (await conn.execute(
-            """SELECT d::date
-               FROM generate_series(
-                   (NOW() AT TIME ZONE 'Europe/Dublin')::date - %s,
-                   (NOW() AT TIME ZONE 'Europe/Dublin' - INTERVAL '28 hours')::date,
-                   INTERVAL '1 day'
-               ) d
-               WHERE NOT EXISTS (
-                   SELECT 1 FROM rail_call_rollup_days r
-                   WHERE r.service_date = d::date AND r.logic >= %s
-               )
-               ORDER BY d DESC LIMIT %s""",
-            (RAIL_SEGMENT_LOOKBACK_DAYS, RAIL_CALL_LOGIC, RAIL_SEGMENT_DAYS_PER_RUN),
-        )).fetchall()
-        await conn.commit()
+        days = await rail_days_due(conn, "rail_call_rollup_days", RAIL_CALL_LOGIC)
 
-        for (day,) in days:
+        for day, built in days:
             async with conn.transaction():
                 rows = await (await conn.execute(
                     MOVEMENTS, rail_day_params(day), prepare=False
                 )).fetchall()
-                calls = final_calls(day, (Movement(*row) for row in rows))
+                calls = list(final_calls(day, (Movement(*row) for row in rows)))
+                if built:
+                    stored = await (await conn.execute(
+                        f"SELECT {COLUMNS} FROM rail_calls WHERE service_date = %s", (day,)
+                    )).fetchall()
+                    if set(calls) == set(stored):
+                        await conn.execute(
+                            "UPDATE rail_call_rollup_days SET computed_at = NOW() WHERE service_date = %s",
+                            (day,),
+                        )
+                        continue
                 await conn.execute("DELETE FROM rail_calls WHERE service_date = %s", (day,))
-                count = 0
                 async with conn.cursor() as cursor:
-                    async with cursor.copy(
-                        """COPY rail_calls (service_date, train_code, stop_order, station_code,
-                               scheduled_arrival, scheduled_departure, actual_arrival,
-                               actual_departure, arrival_delay_s, departure_delay_s,
-                               auto_arrival, valid_arrival) FROM STDIN"""
-                    ) as copy:
+                    async with cursor.copy(f"COPY rail_calls ({COLUMNS}) FROM STDIN") as copy:
                         for call in calls:
                             await copy.write_row(call)
-                            count += 1
                 await conn.execute("DELETE FROM rail_section_changes WHERE service_date = %s", (day,))
                 await conn.execute(SECTION_CHANGES, (day,), prepare=False)
                 await conn.execute(
@@ -148,6 +177,6 @@ async def rollup_rail_calls(pool):
                        ON CONFLICT (service_date) DO UPDATE SET
                            calls = EXCLUDED.calls, logic = EXCLUDED.logic,
                            computed_at = NOW()""",
-                    (day, count, RAIL_CALL_LOGIC),
+                    (day, len(calls), RAIL_CALL_LOGIC),
                 )
-            logger.info("rail calls %s: %s stops", day, count)
+            logger.info("rail calls %s: %s stops%s", day, len(calls), " with late arrivals" if built else "")

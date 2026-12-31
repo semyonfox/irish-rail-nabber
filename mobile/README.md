@@ -29,6 +29,8 @@ The file lands in `android/app/build/outputs/apk/release`. It is signed with the
 
 The basemap comes from [OpenFreeMap](https://openfreemap.org), which needs no key and allows use in public apps, with no uptime guarantee. The credits on the map are a licence condition, so keep them visible.
 
+The track drawn on the map comes from `src/rail-lines.gen.json`, a smaller copy of the dashboard's rail geometry. Run `node scripts/build-rail-lines.mjs` from `mobile/` after that geometry changes. It also reads the station list in `network_graphs/`, which Git ignores, so run it in a checkout that has one.
+
 - `EXPO_PUBLIC_API_URL` defaults to `https://traein.semyon.ie`. For a local API, use an address the phone can reach.
 - `EXPO_PUBLIC_ENABLE_ACCOUNT` turns the Account tab on when set to `true`. It is off by default. Once an allowlist is set, the API rejects Clerk tokens without an allowed `azp` claim, as Clerk's own backend SDK does, and nobody has checked what a native session token carries yet. Sign in on a device and decode a token first. If it has an `azp`, add that value to `CLERK_AUTHORIZED_PARTIES`. If it has none, native sign-in needs a different design, because accepting a missing `azp` is the gap Clerk closed in July 2026.
 - `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` is only read when the account flag is on, and is optional for public transport data. Set it to the publishable key for the API’s Clerk instance and enable email code sign-in for existing accounts. The app stores the native Clerk session in SecureStore and sends its bearer token to `/auth/me` and GraphQL. Before turning the flag on, check that the API accepts native sessions. Registration, other sign-in methods and billing are handled by the dashboard.
@@ -64,11 +66,11 @@ pnpm dlx eas-cli build --profile preview --platform all
 pnpm dlx eas-cli build --profile production --platform all
 ```
 
-Publishing an update:
+Publishing an update needs the [environment](https://docs.expo.dev/eas/environment-variables/usage/#using-environment-variables-with-expo-update) the build used. The update takes its `EXPO_PUBLIC_` values from there and ignores your local `.env` files.
 
 ```sh
-pnpm run update:preview               # every preview install
-pnpm run update:production            # 10% of production installs
+pnpm run update:preview --environment preview          # every preview install
+pnpm run update:production --environment production    # 10% of production installs
 pnpm dlx eas-cli update:edit         # raise the rollout percentage
 pnpm dlx eas-cli update:republish    # roll back to an earlier update
 ```

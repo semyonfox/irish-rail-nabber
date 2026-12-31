@@ -38,10 +38,11 @@ const moved: Record<string, string> = {
 
 export function movedTo(pathname: string, search: string, stopId?: string) {
   if (stopId) return stopPath("bus", stopId);
-  const station = new URLSearchParams(search).get("station");
-  if (pathname === "/stations" && station) return stopPath("rail", station);
-  const [path, own] = (moved[pathname.replace(/\/+$/, "")] ?? "/").split("?");
+  const route = pathname.replace(/\/+$/, "");
   const params = new URLSearchParams(search);
+  const station = params.get("station");
+  if (route === "/stations" && station) return stopPath("rail", station);
+  const [path, own] = (moved[route] ?? "/").split("?");
   for (const [name, value] of new URLSearchParams(own)) params.set(name, value);
   const query = params.toString();
   return query ? `${path}?${query}` : path;
