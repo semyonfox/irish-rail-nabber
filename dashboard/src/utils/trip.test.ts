@@ -427,7 +427,7 @@ test("train changes use actual times across midnight and ignore changes under a 
     locationOrder: 2,
     locationType: "S",
     scheduledArrival: "00:10:00",
-    actualArrival: "00:16:00",
+    actualArrival: "00:15:00",
     actualDeparture: null,
   };
   const end = {
@@ -443,8 +443,9 @@ test("train changes use actual times across midnight and ignore changes under a 
   };
   const rows = railStops([origin, middle, end]);
   expect(rows[0]).toMatchObject({ label: "Left", time: "00:00", change: null });
-  expect(rows[1]).toMatchObject({ label: "Arrived", time: "00:16", change: null });
-  expect(rows[2]).toMatchObject({ label: "Expected", delay: 4, change: "−2 since Clara" });
+  expect(rows[1]).toMatchObject({ label: "Arrived", time: "00:15", change: null });
+  expect(rows[2]).toMatchObject({ label: "Expected", delay: 4, change: "−1 since Clara" });
+  expect(railStops([origin, end])[1].change).toBe("−2 since Athlone");
   const cancelled = railStops([origin, middle, end], "ATHLN", true);
   expect(cancelled[1]).toEqual(rows[1]);
   expect(cancelled[2]).toMatchObject({ scheduled: "01:00", time: null, delay: null, change: null });

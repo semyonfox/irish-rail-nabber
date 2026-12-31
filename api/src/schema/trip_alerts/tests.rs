@@ -64,7 +64,7 @@ async fn alert_ownership_and_device_erasure() {
                 .data(TripAlertConfig {
                     enabled: !q.contains("deleteAlertDevice"),
                     android_push: true,
-                    web_push_public_key: None,
+                    web_push_public_key: Some("test-only".into()),
                 })
                 .data(AlertIp("test-only".into())),
         )
@@ -127,6 +127,9 @@ async fn alert_ownership_and_device_erasure() {
         .await
         .unwrap();
     assert!(run(register, again).await.errors.is_empty());
+    let keys = json!({"p256dh":format!("B{}", "A".repeat(86)),"auth":"A".repeat(22)});
+    let web = json!({"input":{"kind":"WEB","endpoint":"https://web.push.apple.com/x","keys":keys}});
+    assert!(run(register, web).await.errors.is_empty());
     assert!(run(read, json!({"token":tokens[1]})).await.errors[0].message == "Alert not found");
     let moved = run(
         "mutation($token:String!,$to:String!){setAlertAddress(token:$token,endpoint:$to)}",

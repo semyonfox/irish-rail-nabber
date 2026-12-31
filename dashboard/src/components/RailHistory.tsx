@@ -74,7 +74,7 @@ function aggregateHistory(points: StoredDelayPoint[], hours: number, bucket: Buc
 
   return [...groups.entries()].map(([groupBucket, values]) => {
     const events = values.reduce((sum, value) => sum + value.eventCount, 0);
-    const weighted = (field: "avgLateMinutes" | "p95LateMinutes" | "onTimePct") =>
+    const weighted = (field: "avgLateMinutes" | "onTimePct") =>
       events === 0
         ? 0
         : values.reduce((sum, value) => sum + value[field] * value.eventCount, 0) / events;
@@ -82,7 +82,7 @@ function aggregateHistory(points: StoredDelayPoint[], hours: number, bucket: Buc
       bucket: groupBucket,
       label: bucketLabel(groupBucket, bucket),
       avgLateMinutes: weighted("avgLateMinutes"),
-      p95LateMinutes: weighted("p95LateMinutes"),
+      p95LateMinutes: bucket === "hour" && values.length === 1 ? values[0].p95LateMinutes : null,
       maxLateMinutes: Math.max(...values.map((value) => value.maxLateMinutes)),
       onTimePct: weighted("onTimePct"),
       eventCount: events,
@@ -115,9 +115,11 @@ export default function RailHistory() {
       ? 0
       : chartData.reduce((total, point) => total + point.onTimePct * point.eventCount, 0) /
         totalEvents;
-  const peak = chartData.reduce<(typeof chartData)[number] | undefined>(
+  const peak = chartData.reduce<{ label: string; p95: number } | undefined>(
     (highest, point) =>
-      !highest || point.p95LateMinutes > highest.p95LateMinutes ? point : highest,
+      point.p95LateMinutes != null && (!highest || point.p95LateMinutes > highest.p95)
+        ? { label: point.label, p95: point.p95LateMinutes }
+        : highest,
     undefined,
   );
   const scopeName =
@@ -184,7 +186,7 @@ export default function RailHistory() {
               {formatPct(onTime)} of trains were within 5 minutes of the timetable for {scopeName},
               and the average was {avgDelay.toFixed(1)} minutes late.
               {peak
-                ? ` The worst spell was ${peak.label}, when 1 in 20 was over ${peak.p95LateMinutes.toFixed(0)} minutes late.`
+                ? ` The worst spell was ${peak.label}, when 1 in 20 was over ${peak.p95.toFixed(1)} minutes late.`
                 : ""}
             </p>
           ) : null}

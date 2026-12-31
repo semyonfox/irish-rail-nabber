@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
-import { TRAIN_JOURNEY } from "../graphql/queries";
 import { useTheme } from "../theme";
-import { usePollingQuery } from "../utils/usePollingQuery";
+import type { Movement } from "../utils/journeyStops";
 import { loadRailLines, trackPathThrough, type RailCoordinate } from "../utils/railGeometry";
 import {
   applyIrelandMapTheme,
@@ -37,16 +36,6 @@ export interface RailStation {
   longitude: number | null;
 }
 
-interface Movement {
-  locationCode: string | null;
-  locationFullName: string | null;
-  locationOrder: number;
-}
-
-interface TrainJourneyData {
-  trainJourney: Movement[];
-}
-
 export interface MapStationSelection {
   stationCode: string;
   stationDesc: string;
@@ -69,7 +58,7 @@ interface Props {
   trains: LiveTrain[];
   stations: RailStation[];
   selectedTrainCode?: string | null;
-  selectedTrainDate?: string | null;
+  journey?: Movement[];
   selectedStationCode?: string | null;
   /** zoom in on the selection, for places picked by name rather than tapped */
   closer?: boolean;
@@ -141,7 +130,7 @@ export default function TrainMap({
   trains,
   stations,
   selectedTrainCode,
-  selectedTrainDate,
+  journey,
   selectedStationCode,
   closer = false,
   onTrainClick,
@@ -183,16 +172,6 @@ export default function TrainMap({
   useEffect(() => {
     onRouteClickRef.current = onRouteClick;
   }, [onRouteClick]);
-
-  const [{ data: journeyData }] = usePollingQuery<TrainJourneyData>({
-    query: TRAIN_JOURNEY,
-    variables: {
-      trainCode: selectedTrainCode ?? "",
-      trainDate: selectedTrainDate ?? null,
-    },
-    pause: !selectedTrainCode,
-    pollInterval: 15000,
-  });
 
   const stationsByCode = useMemo(() => {
     const byCode = new Map<string, RailStation>();
@@ -601,9 +580,7 @@ export default function TrainMap({
 
   const selectedRouteCoordinates = useMemo(() => {
     const coordinates: [number, number][] = [];
-    const stops = [...(journeyData?.trainJourney ?? [])].sort(
-      (a, b) => a.locationOrder - b.locationOrder,
-    );
+    const stops = [...(journey ?? [])].sort((a, b) => a.locationOrder - b.locationOrder);
 
     for (const stop of stops) {
       if (!stop.locationCode) continue;
@@ -613,7 +590,7 @@ export default function TrainMap({
     }
 
     return trackPathThrough(railLines, coordinates);
-  }, [journeyData, railLines, stationsByCode]);
+  }, [journey, railLines, stationsByCode]);
 
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
@@ -628,8 +605,8 @@ export default function TrainMap({
         : [];
 
     const stopFeatures =
-      selectedTrainCode && journeyData?.trainJourney
-        ? [...journeyData.trainJourney]
+      selectedTrainCode && journey
+        ? [...journey]
             .sort((a, b) => a.locationOrder - b.locationOrder)
             .map((stop) => {
               if (!stop.locationCode) return null;
@@ -647,7 +624,7 @@ export default function TrainMap({
 
     setSourceData(mapRef.current, SELECTED_ROUTE_SOURCE_ID, featureCollection(routeFeatures));
     setSourceData(mapRef.current, SELECTED_STOP_SOURCE_ID, featureCollection(stopFeatures));
-  }, [journeyData, mapReady, selectedRouteCoordinates, selectedTrainCode, stationsByCode]);
+  }, [journey, mapReady, selectedRouteCoordinates, selectedTrainCode, stationsByCode]);
 
   const selectedTrain = trains.find((train) => train.trainCode === selectedTrainCode);
   const selectedStation = selectedStationCode ? stationsByCode.get(selectedStationCode) : undefined;

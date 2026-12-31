@@ -4,6 +4,7 @@ import { movedTo } from "./paths";
 describe("old links", () => {
   test.each([
     ["/stations", "?station=GALWY", "/stop/rail/GALWY"],
+    ["/stations/", "?station=GALWY", "/stop/rail/GALWY"],
     ["/stations", "", "/?find="],
     ["/history", "", "/data?mode=rail"],
     ["/analytics/", "", "/data?mode=rail&view=compare"],
