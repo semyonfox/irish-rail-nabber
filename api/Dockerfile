@@ -7,7 +7,7 @@ COPY src/ src/
 # git's file times can be older than the empty build above, and cargo goes by time
 RUN touch src/main.rs && cargo build --release --locked
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 RUN apt-get update && apt-get install -y ca-certificates curl && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /app/target/release/irish-rail-api /usr/local/bin/
 EXPOSE 8000
