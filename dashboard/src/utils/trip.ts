@@ -27,10 +27,38 @@ export function dublinDay(at: number) {
   return dublinCalendar.format(at);
 }
 
-export function minutesUntil(time: string, now: number) {
+function clockGap(time: string, from: string) {
   const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
-  const gap = minutes(time) - minutes(clock.format(now));
+  const gap = minutes(time) - minutes(from);
   return gap < -720 ? gap + 1440 : gap > 720 ? gap - 1440 : gap;
+}
+
+export function minutesUntil(time: string, now: number) {
+  return clockGap(time, clock.format(now));
+}
+
+// ADR-0005
+export function minutesToStop(
+  stop: { scheduled: string | null; time: string | null },
+  day: string | null | undefined,
+  origin: string | null | undefined,
+  now: number,
+): number[] {
+  const scheduled = stop.scheduled ?? stop.time;
+  const time = stop.time ?? scheduled;
+  if (!day || !scheduled || !time) return [];
+  const smallHours = scheduled < "06:00";
+  if (smallHours && (!origin || (origin < "06:00" && scheduled < origin))) return [];
+  const nextDay = smallHours && origin && origin >= "06:00" ? 1440 : 0;
+  const local =
+    wholeMinutes(Date.parse(`${day}T${scheduled}:00Z`)) + nextDay + clockGap(time, scheduled);
+  return [local - 60, local]
+    .filter((minute) => clock.format(minute * 60_000) === time)
+    .map((minute) => minute - wholeMinutes(now));
+}
+
+export function wholeMinutes(at: number) {
+  return Math.floor(at / 60_000);
 }
 
 export function validTime(value: unknown): value is string {

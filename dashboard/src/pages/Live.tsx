@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Link,
   Outlet,
@@ -34,6 +34,7 @@ import { readTrips } from "../utils/savedTrips";
 import { stopMeta, stopName, useBusStops, type BusStop } from "../utils/useBusStops";
 import { useLiveRail } from "../utils/useLiveRail";
 import { usePollingQuery } from "../utils/usePollingQuery";
+import { useTrainJourney, type TrainJourney } from "../utils/useTrainJourney";
 import "./live.css";
 
 const TrainMap = lazy(() => import("../components/TrainMap"));
@@ -45,6 +46,8 @@ type Station = RailStation & { mainCode: string };
 export interface LiveMapData {
   trains: LiveTrain[];
   vehicles: BusVehicle[];
+  journey: TrainJourney;
+  journeyNotice: ReactNode;
 }
 
 interface BusLive {
@@ -213,6 +216,29 @@ function outOfDate(kind: string, updatedAt: string | null | undefined, now: numb
   return `${kind} positions are out of date.${known ? ` Last update: ${busUpdateAge(updatedAt, now)}.` : ""}`;
 }
 
+function JourneyNotice({ journey, now }: { journey: TrainJourney; now: number }) {
+  const { stops, askedAt, late, error, retry } = journey;
+  const minutes = askedAt === undefined ? 0 : Math.floor((now - askedAt) / 60_000);
+  return (
+    <>
+      {error ? (
+        <RequestError
+          error={error}
+          title={stops ? "Couldn’t refresh. Showing the last report." : "Train unavailable"}
+          onRetry={retry}
+        />
+      ) : null}
+      {late && (stops || !error) ? (
+        <p className="tone-block px-4 py-3 text-sm" data-tone="warn" role="status">
+          {stops
+            ? `These times may be out of date. Last checked ${minutes || 1} min ago.`
+            : "This train is taking a while to load. Still trying."}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 function Departures({
   mode,
   now,
@@ -289,9 +315,16 @@ export default function Live() {
   const trains = useMemo(() => rail?.liveTrains ?? [], [rail?.liveTrains]);
   const vehicles = useMemo(() => bus?.busVehicles ?? [], [bus?.busVehicles]);
   const stations = useMemo(() => stationData?.stations ?? [], [stationData?.stations]);
-  const shared = useMemo<LiveMapData>(() => ({ trains, vehicles }), [trains, vehicles]);
 
   const trainCode = buses ? undefined : serviceId?.toUpperCase();
+  const journey = useTrainJourney(
+    trainCode,
+    params.get("date") ?? undefined,
+    trains.find((item) => item.trainCode === trainCode)?.trainDate,
+    now,
+  );
+  const journeyNotice = trainCode ? <JourneyNotice journey={journey} now={now} /> : null;
+  const shared: LiveMapData = { trains, vehicles, journey, journeyNotice };
   const stationCode = buses ? undefined : stopId?.toUpperCase();
   const vehicle = buses ? vehicles.find((item) => item.tripId === serviceId) : undefined;
   const [{ data: stopData }] = usePollingQuery<{ busStops: BusStop[] }>({
@@ -434,7 +467,14 @@ export default function Live() {
                 retry={() => retryStations({ requestPolicy: "network-only" })}
               />
             ) : (
-              <Suspense fallback={<Empty>Loading…</Empty>}>
+              <Suspense
+                fallback={
+                  <>
+                    {journeyNotice}
+                    <Empty>Loading…</Empty>
+                  </>
+                }
+              >
                 <Outlet context={shared} />
               </Suspense>
             )}
@@ -456,9 +496,7 @@ export default function Live() {
             trains={trains}
             stations={stations}
             selectedTrainCode={trainCode}
-            selectedTrainDate={
-              params.get("date") ?? trains.find((item) => item.trainCode === trainCode)?.trainDate
-            }
+            journey={journey.stops}
             selectedStationCode={
               stations.find((item) => item.stationCode === stationCode)?.mainCode ?? stationCode
             }
