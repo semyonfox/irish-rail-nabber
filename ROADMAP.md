@@ -1,6 +1,6 @@
 # Roadmap
 
-Goal: €5k/month by Q4 2026.
+What to improve next is in [docs/goals.md](docs/goals.md). Paid plans, the rail assistant and Insights are parked with fixes only, so the phases below that cover them are not being worked on and have no revenue target.
 
 Phase status reflects the current state of the codebase, not the original plan.
 
@@ -27,16 +27,12 @@ Phase status reflects the current state of the codebase, not the original plan.
 - Activate and verify Polar sandbox, then production products and webhooks ([docs/auth-billing.md#polarsh-flow](docs/auth-billing.md#polarsh-flow))
 - Public launch on r/ireland
 
-Target MRR after Phase 2 launch: **€100–250** (5–10 paying users).
-
 ## Phase 3 — AI chatbot and analytics
 
 - Add persistent multi-turn chat sessions and streaming responses ([docs/chatbot.md](docs/chatbot.md))
 - Extend the assistant with network-path and service-summary tools
 - Continuous aggregates for delay/punctuality (Timescale materialised views)
 - Predictive delay model fed by `train_movements` history
-
-Target MRR: **€750**.
 
 ## Phase 4 — Specialisation
 
@@ -51,8 +47,6 @@ Add datasets that justify the Pro tier on their own:
 
 Industry-specific GraphQL extensions (proptech, newsroom, researcher).
 
-Target MRR: **€1 500**.
-
 ## Phase 5 — Scale
 
 - Read replicas (split analytics from collector)
@@ -60,8 +54,6 @@ Target MRR: **€1 500**.
 - WebSocket subscriptions for real-time feeds
 - Custom data exports (Parquet / CSV)
 - SLA (99.9%) with Railway + Fly failover ([docs/deployment.md#cloud-options](docs/deployment.md#cloud-options))
-
-Target MRR: **€5 000**.
 
 ## Positioning
 
@@ -75,8 +67,7 @@ Target users: indie devs, proptech, researchers, newsrooms.
 |-----------|------|------|
 | Day 7 | post-MVP | 3 k+ train snapshots, 171 stations, docker compose works first-try |
 | Day 30 | public beta | GraphQL live, 50 k+ snapshots, 4 free-trial signups |
-| Day 90 | Phase 2 launch | €100–250 MRR, 500 k+ snapshots, <1% API failure rate |
-| Month 6 | Phase 5 | €5 k MRR |
+| Day 90 | Phase 2 launch | 500 k+ snapshots, <1% API failure rate |
 
 ## Tech stack
 

@@ -139,18 +139,9 @@ vp build             # production bundle
 
 ### Vite dev proxy
 
-`dashboard/vite.config.ts` proxies the API paths so local development remains same-origin:
+`dashboard/vite.config.ts` proxies `/graphql`, `/live/rail`, `/auth`, `/billing` and `/api/chat` so local development remains same-origin. It rewrites `/api/chat` to `/chat`.
 
-```ts
-server: {
-  proxy: {
-    "/graphql": "http://localhost:8001",
-    "^/live/rail$": "http://localhost:8001",
-    "/auth":    "http://localhost:8001",
-    "/billing": "http://localhost:8001",
-  },
-},
-```
+The proxy uses port 8001, where the local compose file puts the API. An API started with [`cargo run`](api.md#building-and-running) listens on 8000 instead, so start the dashboard with `API_PORT=8000 vp dev`.
 
 ## Production
 
