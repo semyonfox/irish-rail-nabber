@@ -1,24 +1,21 @@
-import { BUS_LIVE_CONDITIONS } from "../graphql/queries";
-import {
-  noticeCategoryLabel,
-  noticesForRoute,
-  type BusServiceNotice,
-} from "../utils/busConditions";
+import { BUS_SERVICE_NOTICES } from "../graphql/queries";
+import { noticeCategoryLabel, type BusServiceNotice } from "../utils/busConditions";
 import { usePollingQuery } from "../utils/usePollingQuery";
 import { Card } from "./ui";
 
-export default function BusNotices({ routeIds }: { routeIds: (string | null)[] }) {
+export default function BusNotices({ routeId }: { routeId: string | null }) {
   const [{ data }] = usePollingQuery<{ busServiceNotices: BusServiceNotice[] }>({
-    query: BUS_LIVE_CONDITIONS,
+    query: BUS_SERVICE_NOTICES,
     pollInterval: 60_000,
   });
-  const notices = new Set(
-    routeIds.flatMap((routeId) => noticesForRoute(data?.busServiceNotices ?? [], routeId)),
+  if (!routeId) return null;
+  const notices = (data?.busServiceNotices ?? []).filter((notice) =>
+    notice.routeIds.includes(routeId),
   );
-  if (notices.size === 0) return null;
+  if (!notices.length) return null;
   return (
     <Card title="Service notices">
-      {[...notices].map((notice) => (
+      {notices.map((notice) => (
         <details key={notice.noticeId} className="notice-row">
           <summary>
             <small>

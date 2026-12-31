@@ -350,7 +350,7 @@ function BusService({
           warning={stale ? "Live times may be out of date." : undefined}
         />
       ) : null}
-      <BusNotices routeIds={[routeId]} />
+      <BusNotices routeId={routeId} />
       {list?.stops.length ? (
         <Stops bus stops={list.stops} mine={stop} to={to} position={list.next} stale={stale} />
       ) : missing && day + 1 === days.length ? (
