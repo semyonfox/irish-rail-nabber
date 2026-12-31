@@ -53,25 +53,22 @@ def classify_service_alert(head: str, body: str) -> str:
     return "other"
 
 
-def _local_iso_or_none(val) -> Optional[str]:
-    """upstream sends naive Europe/Dublin times, postgres converts them on insert"""
-    if not isinstance(val, str):
-        return None
-    try:
-        return datetime.fromisoformat(val).isoformat(timespec="minutes")
-    except ValueError:
-        return None
-
-
 def parse_service_alert(raw) -> Optional[Dict]:
-    """turn one /realtime/messages item into a row, or None if it is unusable"""
+    """skip unusable items and keep Dublin times local until the insert"""
     if not isinstance(raw, dict):
         return None
-    head = (raw.get("head") or "").strip()
-    body = (raw.get("text") or "").strip()
-    starts = _local_iso_or_none(raw.get("start"))
-    ends = _local_iso_or_none(raw.get("end"))
-    if not head or not starts or not ends:
+    head, body = raw.get("head"), raw.get("text")
+    if not isinstance(head, str) or not isinstance(body, str | None):
+        return None
+    head, body = head.strip(), (body or "").strip()
+    list_fields = ("locationCodes", "products", "eventStops")
+    if not head or any(not isinstance(raw.get(key), list | None) for key in list_fields):
+        return None
+    try:
+        starts, ends = (
+            datetime.fromisoformat(raw.get(key)).isoformat(timespec="minutes") for key in ("start", "end")
+        )
+    except (TypeError, ValueError):
         return None
 
     codes = sorted(

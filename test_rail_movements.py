@@ -365,8 +365,10 @@ class ServiceAlertParsingTest(unittest.TestCase):
         self.assertEqual(first["category"], "delay")
 
     def test_unusable_items_are_skipped(self):
-        self.assertIsNone(parse_service_alert({**self.RAW, "start": None}))
-        self.assertIsNone(parse_service_alert({**self.RAW, "head": " "}))
+        for field, value in (("start", None), ("head", " "), ("head", 7), ("text", True),
+                             ("locationCodes", "TEST"), ("products", 7), ("eventStops", True)):
+            with self.subTest(field=field, value=value):
+                self.assertIsNone(parse_service_alert({**self.RAW, field: value}))
         self.assertIsNone(parse_service_alert("not a dict"))
 
     def test_categories_from_live_notices(self):
