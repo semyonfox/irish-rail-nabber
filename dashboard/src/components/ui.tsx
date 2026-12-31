@@ -185,7 +185,7 @@ export function DelayPill({
   precise?: boolean;
 }) {
   return (
-    <span className="pill" data-tone={delayTone(minutes)} aria-label={delayLabel(minutes)}>
+    <span className="pill" data-tone={delayTone(minutes)} aria-label={delayLabel(minutes, precise)}>
       {shortDelay(minutes, precise)}
     </span>
   );
