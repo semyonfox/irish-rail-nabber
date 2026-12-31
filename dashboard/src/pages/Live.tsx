@@ -78,20 +78,14 @@ function Search({
   const [params, setParams] = useSearchParams();
   const [open, setOpen] = useState(params.has("find"));
   const [search, setSearch] = useState("");
-  const {
-    data: stopData,
-    error: stopError,
-    fetching,
-    settledSearch,
-  } = useBusStops(search, !open || !search.trim());
-  const [{ data: routeData }] = usePollingQuery<{ busRoutes: BusRoute[] }>({
+  const typed = search.trim();
+  const stopQuery = useBusStops(search, !open || !typed);
+  const [routeQuery] = usePollingQuery<{ busRoutes: BusRoute[] }>({
     query: BUS_ROUTES,
-    variables: { search: settledSearch, limit: 12 },
-    pause: !open || !settledSearch,
+    variables: { search: stopQuery.settledSearch, limit: 12 },
+    pause: !open || !stopQuery.settledSearch,
   });
   const place = useBusPlaces(!open);
-  const typed = search.trim();
-  const settled = typed === settledSearch;
 
   const saved: PickerOption[] = (["rail", "bus"] as const).flatMap((mode) =>
     readStations(mode).map((item) => ({
@@ -132,22 +126,24 @@ function Search({
         },
       ];
     });
-    const stops = settled
-      ? (stopData?.busStops ?? []).slice(0, 12).map((stop) => ({
-          value: stopPath("bus", stop.stopId),
-          label: stopName(stop),
-          meta: stopMeta(stop),
-          group: "Bus stops",
-        }))
-      : [];
-    const routes = settled
-      ? (routeData?.busRoutes ?? []).map((route) => ({
-          value: busRoutePath(route.feedVersionId, route.routeId),
-          label: `${route.routeShortName || "Bus"} ${route.routeLongName ?? ""}`,
-          meta: route.operatorName ?? undefined,
-          group: "Bus routes and how late they run",
-        }))
-      : [];
+    const stops =
+      stopQuery.operation?.variables?.search === typed
+        ? (stopQuery.data?.busStops ?? []).slice(0, 12).map((stop) => ({
+            value: stopPath("bus", stop.stopId),
+            label: stopName(stop),
+            meta: stopMeta(stop),
+            group: "Bus stops",
+          }))
+        : [];
+    const routes =
+      routeQuery.operation?.variables?.search === typed
+        ? (routeQuery.data?.busRoutes ?? []).map((route) => ({
+            value: busRoutePath(route.feedVersionId, route.routeId),
+            label: `${route.routeShortName || "Bus"} ${route.routeLongName ?? ""}`,
+            meta: route.operatorName ?? undefined,
+            group: "Bus routes and how late they run",
+          }))
+        : [];
     const live = searchOptions(buses, typed, true).slice(0, 40);
     const number = /^\d/.test(typed);
     const rail = [
@@ -160,7 +156,10 @@ function Search({
   }
 
   const options = open ? found() : [];
-  const waiting = typed && options.length === 0 && (!settled || fetching) && !stopError;
+  const waiting =
+    typed &&
+    options.length === 0 &&
+    (typed !== stopQuery.settledSearch || stopQuery.fetching || routeQuery.fetching);
   return (
     <Picker
       ordered
