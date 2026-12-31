@@ -48,19 +48,21 @@ export function tripKey(trip: Trip) {
     : JSON.stringify([trip.from.stationCode, trip.to.stationCode].sort());
 }
 
-export async function loadSavedTrips(): Promise<Trip[]> {
+export async function loadSavedList<T>(key: string, item: z.ZodType<T>) {
   try {
     const value = await AsyncStorage.getItem(key);
     const saved: unknown = value ? JSON.parse(value) : [];
     if (!Array.isArray(saved)) return [];
     return saved.flatMap((entry: unknown) => {
-      const trip = schema.element.safeParse(entry);
-      return trip.success ? [trip.data] : [];
+      const parsed = item.safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
     });
   } catch {
     return [];
   }
 }
+
+export const loadSavedTrips = () => loadSavedList(key, schema.element);
 
 export function storeTrips(trips: Trip[]) {
   return AsyncStorage.setItem(key, JSON.stringify(schema.parse(trips)));
