@@ -5,6 +5,7 @@ from datetime import time
 from itertools import groupby
 from typing import NamedTuple
 
+from rail.filed_times import EARLY
 from rail.rollups import RAIL_SEGMENT_DAYS_PER_RUN, RAIL_SEGMENT_LOOKBACK_DAYS, rail_day_params
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,14 @@ def delay(actual: time | None, scheduled: time | None) -> int | None:
     return (seconds(actual) - seconds(scheduled) + 43200) % 86400 - 43200
 
 
+def _clear_early(actual: time | None, scheduled: time | None, auto: bool | None):
+    """Older reports still hold times from another run of the train."""
+    if actual and scheduled and time(0) not in (actual, scheduled):
+        if delay(actual, scheduled) < -EARLY.total_seconds():
+            return None, False
+    return actual, auto
+
+
 def final_calls(day, movements):
     """Include automatic passes at timing points when checking the next arrival."""
     for train, journey in groupby(movements, key=lambda row: row.train):
@@ -74,20 +83,22 @@ def final_calls(day, movements):
             sd = row.scheduled_departure if row.kind != "D" else None
             arrival = row.arrival if row.kind != "O" else None
             departure = row.departure if row.kind != "D" else None
+            arrival, auto_arrival = _clear_early(arrival, sa, row.auto_arrival)
+            departure, auto_departure = _clear_early(departure, sd, row.auto_departure)
             late = delay(arrival, sa)
             valid = late is not None
-            overlap = SENSOR_OVERLAP_SECONDS if row.auto_arrival else 0
+            overlap = SENSOR_OVERLAP_SECONDS if auto_arrival else 0
             if valid and last_auto is not None:
                 valid = delay(arrival, last_auto) >= -overlap
             if valid and previous_departure is not None:
                 run = delay(arrival, previous_departure)
-                valid = run >= -overlap if row.auto_arrival else run > 0
+                valid = run >= -overlap if auto_arrival else run > 0
                 if valid and previous_schedule is not None:
                     gain = late - delay(previous_departure, previous_schedule)
                     scheduled_run = (seconds(sa) - seconds(previous_schedule)) % 86400
                     valid = abs(gain) <= 3600 and scheduled_run <= 21600
 
-            for automatic, passing in ((row.auto_arrival, arrival), (row.auto_departure, departure)):
+            for automatic, passing in ((auto_arrival, arrival), (auto_departure, departure)):
                 if automatic and passing is not None:
                     if last_auto is None or delay(passing, last_auto) > 0:
                         last_auto = passing
@@ -101,7 +112,7 @@ def final_calls(day, movements):
                 continue
             previous_departure, previous_schedule = departure, sd
             yield (day, train, row.order, row.station, sa, sd, arrival, departure,
-                   late, delay(departure, sd), bool(row.auto_arrival), valid)
+                   late, delay(departure, sd), bool(auto_arrival), valid)
 
 
 async def rollup_rail_calls(pool):
