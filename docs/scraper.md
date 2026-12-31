@@ -165,7 +165,8 @@ The lookback and 04:00 cut-off follow the segment rollup.
 
 Some final arrivals are filed later that morning. Once a day is two days old in UTC,
 the rollup compares it with the saved reports again and rebuilds it if they differ.
-It skips this from 02:00 to 06:00 UTC and for days more than three days old.
+It always rebuilds that day's segment and dwell totals. Neither happens from 02:00
+to 06:00 UTC or for days more than three days old.
 
 The same transaction saves the change in delay between consecutive booked
 stops in `rail_section_changes`. Each day keeps all qualifying observations
