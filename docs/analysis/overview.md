@@ -95,8 +95,7 @@ See `docs/analysis/bottleneck.md` for the full case.
 benchmarking revealed the upstream data pipeline and its limitations:
 
 - the API is backed by HACON/Siemens Mobility middleware feeding a SQL Server database
-- the backend runs a ~60 second bulk refresh cycle for station boards, with event-driven trickles in between
-- train positions refresh every ~10 seconds server-side
+- train positions and station boards refresh together every 10 seconds (remeasured in December 2026, which corrected an earlier 60 second figure for boards)
 - trains report position via signal block track circuits, not continuous GPS
 - GPS is only available on newer rolling stock (DART, newer InterCity) and updates bundled with signaling data
 - western/rural lines (Galway, Westport, Cork-Cobh) frequently show lat=0,lon=0 between signal blocks

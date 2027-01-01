@@ -17,7 +17,7 @@ supplies cancellations for these trips.
 ```
 track circuits / signal blocks
   → Irish Rail CTC                              centralised traffic control
-    → HACON / Siemens Mobility middleware       enriches, GPS overlay, ~60s bulk refresh
+    → HACON / Siemens Mobility middleware       enriches, GPS overlay, 10s refresh
       → SQL Server                              backing store
         → ASP.NET ASMX API                      thin wrapper, no HTTP cache
 ```
@@ -161,10 +161,19 @@ About **9.8%** of movement stops in the dataset are signal block IDs rather than
 
 | Data type | Server-side refresh | Notes |
 |-----------|---------------------|-------|
-| `getCurrentTrainsXML` | ~10s | 8–25% of polls bring new data |
-| `getStationDataByCodeXML` | ~60s bulk flush + trickles | 80%+ of stations refresh in sync every ~60s |
-| `getTrainMovementsXML` | event-driven | changes only when a train arrives or departs a stop |
-| `getHaconTrainsXML` | ~10s | same feed as current trains, richer fields |
+| `getCurrentTrainsXML` | 10s | most daytime refreshes bring new positions |
+| `getStationDataByCodeXML` | 10s | about 30 of the 171 boards change per refresh in the morning peak |
+| `getTrainMovementsXML` | event-driven | changes when a train arrives, departs or passes a timing point |
+| `getHaconTrainsXML` | 10s | same feed as current trains, richer fields |
+| `getAllStationsXML` | no change seen | 171 stations in March and December 2026 |
+
+Measured in December 2026 from the poll log for 7 to 13 and 27 to 29 December, plus a live probe
+of about one request a second on 29 December. Refreshes land on every tenth second of the clock
+(:00, :10, :20) and are visible within about a second. A few changes appear between refreshes.
+Almost nothing changes between 01:00 and 04:00 UTC.
+
+The April 2026 benchmark reported a 60 second bulk flush of station boards. That was `Duein`, the
+minutes countdown, which changes on every board once a minute. The board fingerprint leaves it out.
 
 `daemon.py` strips `<Servertime>` and `<Querytime>` before the station-board hash only. The other hashes do not strip them. See [scraper.md](scraper.md#the-servertimequerytime-trap).
 
