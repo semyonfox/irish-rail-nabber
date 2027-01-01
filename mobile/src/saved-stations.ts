@@ -3,13 +3,12 @@ import { useEffect, useSyncExternalStore } from "react";
 import { z } from "zod";
 
 import type { Station } from "./api";
+import { loadSavedList } from "./saved-trips";
 
 export type SavedStation = Pick<Station, "stationCode" | "stationDesc">;
 
 const key = "saved-stations";
-const schema = z.array(
-  z.object({ stationCode: z.string(), stationDesc: z.string() }),
-);
+const schema = z.object({ stationCode: z.string(), stationDesc: z.string() });
 
 let saved: SavedStation[] = [];
 let loading: Promise<SavedStation[]> | undefined;
@@ -22,13 +21,11 @@ function set(next: SavedStation[]) {
 }
 
 export function loadSavedStations() {
-  loading ??= AsyncStorage.getItem(key)
-    .then((value) => {
-      if (value) set(schema.parse(JSON.parse(value)));
-      return saved;
-    })
-    // an unreadable list is the same as none, and must not stop the app opening
-    .catch(() => saved);
+  // losing good entries here would overwrite them on the next save
+  loading ??= loadSavedList(key, schema).then((items) => {
+    set(items);
+    return items;
+  });
   return loading;
 }
 
