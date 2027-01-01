@@ -222,6 +222,24 @@ recreate its bootstrap `irish_data` role. The full database restore took about
 - Daemon uses JSON log driver, 10MB × 3 files retained.
 - API logs through `tracing` to stdout (`RUST_LOG=irish_rail_api=info`).
 
+## Daily goal check
+
+`scripts/daily-goal-check.sh` records goals 3 and 4 from [goals.md](goals.md) once a day, on the first run after 09:00 UTC. It adds one line to `~/.local/share/traein-daily-check/results.log` on the server and never edits an old one. The line says `ok` or `FAIL` with the reason, and a day without a check gets its own `FAIL` line. A failed day also leaves `transit-freshness.service` failed until the next check.
+
+Goal 4 looks at the 24 hours of the day before. An hour without bus history counts as a hole unless the collector got answers from NTA in that hour and all of them listed no buses, as on Christmas Day.
+
+The server runs an installed copy from the existing two-minute freshness timer, so install it again after changing the script:
+
+```bash
+install -Dm755 scripts/daily-goal-check.sh ~/.local/share/traein-daily-check/daily-goal-check.sh
+mkdir -p ~/.config/systemd/user/transit-freshness.service.d
+printf '[Service]\nExecStart=%%h/.local/share/traein-daily-check/daily-goal-check.sh\n' \
+  > ~/.config/systemd/user/transit-freshness.service.d/daily-goal-check.conf
+systemctl --user daemon-reload
+```
+
+To remove it, delete `daily-goal-check.conf` and run `systemctl --user daemon-reload`.
+
 ## Migrations
 
 Migrations are SQL files under `migrations/`, applied in numeric order. Apply on demand:
