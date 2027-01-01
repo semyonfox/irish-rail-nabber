@@ -5,7 +5,7 @@ WITH days AS MATERIALIZED (
 ), a AS MATERIALIZED (
     SELECT s.trip_id, s.stop_sequence, d.service_date, d.base,
            d.base + make_interval(secs => COALESCE(s.departure_seconds, s.arrival_seconds)) AS departure
-    FROM bus_stop_times s
+    FROM bus_timetable_stop_times s
     JOIN bus_trips t ON t.feed_version_id = $1 AND t.trip_id = s.trip_id
     JOIN bus_service_dates calendar ON calendar.feed_version_id = $1 AND calendar.service_id = t.service_id
     JOIN days d USING (service_date)
@@ -15,7 +15,7 @@ WITH days AS MATERIALIZED (
 ), b AS MATERIALIZED (
     SELECT s.trip_id, s.stop_sequence, d.service_date, d.base,
            d.base + make_interval(secs => COALESCE(s.arrival_seconds, s.departure_seconds)) AS arrival
-    FROM bus_stop_times s
+    FROM bus_timetable_stop_times s
     JOIN bus_trips t ON t.feed_version_id = $1 AND t.trip_id = s.trip_id
     JOIN bus_service_dates calendar ON calendar.feed_version_id = $1 AND calendar.service_id = t.service_id
     JOIN days d USING (service_date)
@@ -25,13 +25,13 @@ WITH days AS MATERIALIZED (
 ), o AS MATERIALIZED (
     SELECT a.*, s.stop_id, s.stop_sequence AS alighting,
            a.base + make_interval(secs => COALESCE(s.arrival_seconds, s.departure_seconds)) AS arrival
-    FROM a JOIN bus_stop_times s ON s.feed_version_id = $1 AND s.trip_id = a.trip_id
+    FROM a JOIN bus_timetable_stop_times s ON s.feed_version_id = $1 AND s.trip_id = a.trip_id
          AND s.stop_sequence > a.stop_sequence
     WHERE s.stop_id <> $3
 ), i AS MATERIALIZED (
     SELECT b.*, s.stop_id, s.stop_sequence AS boarding,
            b.base + make_interval(secs => COALESCE(s.departure_seconds, s.arrival_seconds)) AS departure
-    FROM b JOIN bus_stop_times s ON s.feed_version_id = $1 AND s.trip_id = b.trip_id
+    FROM b JOIN bus_timetable_stop_times s ON s.feed_version_id = $1 AND s.trip_id = b.trip_id
          AND s.stop_sequence < b.stop_sequence
     WHERE s.stop_id <> $2
 ), near AS MATERIALIZED (
