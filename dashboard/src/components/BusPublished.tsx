@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   CartesianGrid,
@@ -49,7 +49,9 @@ function decimal(value: number | null, unit = "") {
 function PublishedRecords({ dataset }: { dataset: BusPublishedDataset }) {
   const [params, setParams] = useSearchParams();
   const search = params.get("q") ?? "";
-  const [input, setInput] = useState(search);
+  const [draft, setDraft] = useState<{ params: URLSearchParams; value: string }>();
+  const q = draft?.params === params ? draft.value.trim() : search;
+  const input = draft?.value.trim() === q ? draft.value : q;
   const [chosenMetric, setMetric] = useState<PublishedMetric>();
   const operatorName = params.get("operator") || undefined;
   const routeShortName = params.get("route") || undefined;
@@ -58,38 +60,25 @@ function PublishedRecords({ dataset }: { dataset: BusPublishedDataset }) {
   const offsetParam = Number(params.get("offset"));
   const requestedOffset = Number.isSafeInteger(offsetParam) && offsetParam > 0 ? offsetParam : 0;
 
-  const update = (changes: Record<string, string | undefined>) =>
-    setParams(
-      (previous) => {
-        const next = new URLSearchParams(previous);
-        for (const [name, value] of Object.entries(changes)) {
-          if (value) next.set(name, value);
-          else next.delete(name);
-        }
-        if (!("offset" in changes)) next.delete("offset");
-        return next;
-      },
-      { replace: true },
-    );
+  const update = useCallback(
+    (changes: Record<string, string | undefined> = {}) => {
+      const next = new URLSearchParams(params);
+      const filters = q === search ? changes : { ...changes, q, route: undefined };
+      for (const [name, value] of Object.entries(filters)) {
+        if (value) next.set(name, value);
+        else next.delete(name);
+      }
+      if (q !== search || !("offset" in changes)) next.delete("offset");
+      setParams(next, { replace: true });
+    },
+    [params, q, search, setParams],
+  );
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      const next = input.trim();
-      if (next === search) return;
-      setParams(
-        (previous) => {
-          const params = new URLSearchParams(previous);
-          if (next) params.set("q", next);
-          else params.delete("q");
-          params.delete("route");
-          params.delete("offset");
-          return params;
-        },
-        { replace: true },
-      );
-    }, 250);
+    if (q === search) return;
+    const timer = setTimeout(update, 250);
     return () => clearTimeout(timer);
-  }, [input, search, setParams]);
+  }, [q, search, update]);
 
   const oneRoute = operatorName !== undefined && routeShortName !== undefined;
   // the route trend chart is drawn from this page, so a single route keeps its
@@ -133,7 +122,7 @@ function PublishedRecords({ dataset }: { dataset: BusPublishedDataset }) {
             <span className="field-label">Route or contract</span>
             <SearchInput
               value={input}
-              onChange={setInput}
+              onChange={(value) => setDraft({ params, value })}
               label="Search published routes"
               placeholder="409 or Dublin Bus"
               className="w-full"
