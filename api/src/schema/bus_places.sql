@@ -15,7 +15,7 @@ WITH vehicles AS MATERIALIZED (
 ), calls AS MATERIALIZED (
     SELECT vehicle.*, call.stop_sequence, call.stop_id
     FROM vehicles vehicle
-    JOIN bus_stop_times call
+    JOIN bus_timetable_stop_times call
       ON call.feed_version_id = vehicle.feed_version_id
      AND call.trip_id = vehicle.trip_id
 ), near AS MATERIALIZED (

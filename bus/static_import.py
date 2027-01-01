@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import os
 import zipfile
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
@@ -13,6 +14,16 @@ from itertools import islice
 from typing import Any
 
 from bus.common import FEED_SOURCE, DatabaseRow
+from bus.timetable_delta import (
+    SHAPE_POINTS,
+    STOP_TIMES,
+    baseline,
+    drop_staging,
+    stage,
+    too_many_changes,
+    write_changes,
+    write_full,
+)
 from bus.gtfs_archive import (
     BusCalendar,
     StaticFeedSelection,
@@ -31,6 +42,7 @@ PRUNE_STOP_TIMES_SQL = """DELETE FROM bus_stop_times
          AND NOT EXISTS (
              SELECT 1 FROM bus_stop_live live WHERE live.feed_version_id = version.id
          )
+         AND NOT EXISTS (SELECT FROM transit_feed_versions child WHERE child.timetable_base_id = version.id)
    )"""
 
 
@@ -47,6 +59,9 @@ class StaticImportResult:
     shape_points: int = 0
     pruned_stop_times: int = 0
     service_dates: int = 0
+    timetable_rows_written: int = 0
+    staged_rows: int = 0
+    removed_rows: int = 0
 
 
 def _prefixed_rows(
@@ -105,7 +120,7 @@ async def find_imported_version(
     cursor = await connection.execute(
         """SELECT id, imported_at,
                   EXISTS (
-                      SELECT 1 FROM bus_stop_times
+                      SELECT 1 FROM bus_timetable_stop_times
                       WHERE feed_version_id = transit_feed_versions.id
                   ),
                   shapes_imported,
@@ -247,6 +262,11 @@ async def load_new_version(
     content_sha256: str,
     downloaded_at: datetime,
 ) -> StaticImportResult:
+    previous = (
+        await baseline(connection)
+        if os.getenv("BUS_INCREMENTAL_TIMETABLE_ENABLED") == "1"
+        else None
+    )
     version_cursor = await connection.execute(
         """INSERT INTO transit_feed_versions
            (source, content_sha256, downloaded_at, imported_at,
@@ -316,12 +336,50 @@ async def load_new_version(
         ),
         _prefixed_rows(version_id, selection.trips),
     )
-    shape_point_count = await _copy_shape_points(
-        connection, version_id, archive, selection, "reading"
-    )
-    stop_time_count = await _copy_stop_times(
-        connection, version_id, archive, selection, "reading"
-    )
+    staged_rows = removed_rows = 0
+    if previous is None:
+        shape_point_count = await _copy_shape_points(
+            connection, version_id, archive, selection, "reading"
+        )
+        stop_time_count = await _copy_stop_times(
+            connection, version_id, archive, selection, "reading"
+        )
+        written = shape_point_count + stop_time_count
+    else:
+        shapes = await stage(
+            connection,
+            SHAPE_POINTS,
+            _prefixed_rows(version_id, iter_bus_shape_points(archive, selection.shape_ids)),
+            previous.previous_id,
+            _copy_rows,
+        )
+        calls = await stage(
+            connection,
+            STOP_TIMES,
+            _prefixed_rows(version_id, iter_bus_stop_times(archive, selection.trip_ids)),
+            previous.previous_id,
+            _copy_rows,
+        )
+        shape_point_count, stop_time_count = shapes.rows, calls.rows
+        if (shape_point_count, stop_time_count) != (
+            selection.shape_point_count,
+            selection.stop_time_count,
+        ):
+            raise RuntimeError("row count changed while reading the static archive")
+        staged_rows = shapes.rows + calls.rows
+        removed_rows = shapes.removed + calls.removed
+        if too_many_changes(previous, (shapes, calls)):
+            written = await write_full(connection, SHAPE_POINTS)
+            written += await write_full(connection, STOP_TIMES)
+        else:
+            written = await write_changes(connection, SHAPE_POINTS, previous.base_id, version_id)
+            written += await write_changes(connection, STOP_TIMES, previous.base_id, version_id)
+            await connection.execute(
+                """UPDATE transit_feed_versions
+                   SET timetable_base_id = %s, timetable_changes = %s WHERE id = %s""",
+                (previous.base_id, previous.changes + shapes.changed + calls.changed, version_id),
+            )
+        await drop_staging(connection)
 
     await connection.execute(
         """UPDATE transit_feed_versions
@@ -332,14 +390,16 @@ async def load_new_version(
     return StaticImportResult(
         feed_version_id=version_id,
         imported=True,
+        timetable_rows_written=written,
+        staged_rows=staged_rows,
+        removed_rows=removed_rows,
         row_count=(
             date_count
             + agency_count
             + route_count
             + stop_count
             + trip_count
-            + stop_time_count
-            + shape_point_count
+            + written
         ),
         service_dates=date_count,
         agencies=agency_count,
@@ -365,14 +425,17 @@ async def activate_version(connection: Any, version_id: int) -> int:
     await connection.execute(
         """UPDATE transit_feed_versions
            SET shapes_imported = FALSE
-           WHERE source = %s AND id <> %s""",
+           WHERE source = %s AND id <> %s
+             AND timetable_base_id IS NULL
+             AND NOT EXISTS (SELECT FROM transit_feed_versions child WHERE child.timetable_base_id = transit_feed_versions.id)""",
         (FEED_SOURCE, version_id),
     )
     await connection.execute(
         """DELETE FROM bus_shape_points
            WHERE feed_version_id IN (
                SELECT id FROM transit_feed_versions
-               WHERE source = %s AND id <> %s
+               WHERE source = %s AND id <> %s AND timetable_base_id IS NULL
+                 AND NOT EXISTS (SELECT FROM transit_feed_versions child WHERE child.timetable_base_id = transit_feed_versions.id)
            )""",
         (FEED_SOURCE, version_id),
     )
@@ -380,6 +443,6 @@ async def activate_version(connection: Any, version_id: int) -> int:
     # the planner expects one row for a version its statistics lack, and trip searches time out
     await connection.execute(
         """ANALYZE bus_service_dates (feed_version_id), bus_stop_times (feed_version_id),
-                   bus_stops (feed_version_id), bus_trips (feed_version_id)"""
+                   bus_stops (feed_version_id), bus_trips (feed_version_id), transit_feed_versions"""
     )
     return max(0, cursor.rowcount)

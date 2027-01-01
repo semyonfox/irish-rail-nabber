@@ -151,6 +151,90 @@
 .bus-page .trip-open {
   color: var(--color-bus-deep);
 }
+.trip-changes {
+  display: grid;
+  gap: 16px;
+}
+.change-card {
+  overflow: hidden;
+}
+.change-day {
+  padding: 16px 20px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.change-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 4px;
+}
+.change-heading .tone-block {
+  padding: 2px 10px;
+  font-weight: 600;
+}
+.change-heading [data-tone="neutral"] {
+  background: var(--color-card);
+}
+.change-leg {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+}
+.change-leg-route {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.change-leg-stops {
+  display: grid;
+  gap: 8px;
+}
+.change-leg-stops p {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: baseline;
+  gap: 16px;
+}
+.change-leg-stops time {
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+.change-leg-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.change-leg-meta a {
+  color: var(--color-bus-deep);
+  padding: 5px 0;
+  margin: -5px 0;
+  font-weight: 600;
+}
+.change-point {
+  border-block: 1px solid var(--color-line);
+  border-left: 3px solid var(--color-bus-deep);
+  background: var(--color-wash);
+  padding: 14px 20px 14px 17px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+@media (max-width: 639px) {
+  .change-day {
+    padding-inline: 16px;
+  }
+  .change-leg {
+    padding: 16px;
+  }
+  .change-point {
+    padding-inline: 13px 16px;
+  }
+}
 .trip-open::after {
   position: absolute;
   inset: 0;

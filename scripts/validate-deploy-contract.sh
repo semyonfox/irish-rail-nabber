@@ -45,6 +45,13 @@ grep -Fq 'COPY nginx.conf /etc/nginx/conf.d/default.conf' dashboard/Dockerfile
 grep -Fq 'apk add --no-cache wget' dashboard/Dockerfile
 grep -Fq 'HEALTHCHECK' dashboard/Dockerfile
 
+# with incremental imports a version can reuse an earlier copy's rows, so reading
+# the raw tables by version would miss some
+if grep -rnE '(FROM|JOIN) bus_(stop_times|shape_points)\b' api/src rail bus/trip_updates.py; then
+  echo "Read bus_timetable_stop_times or bus_timetable_shape_points instead" >&2
+  exit 1
+fi
+
 # the migrator replays schema.sql and every migration on each deploy against
 # the live collector. Keep numbering ordered and reject statements that delete
 # or rewrite rows. List reviewed exceptions by file and statement

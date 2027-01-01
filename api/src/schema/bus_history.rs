@@ -433,7 +433,7 @@ impl BusHistoryQuery {
                             END AS schedule_relationship,
                             to_char(latest.observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS last_updated
                      FROM latest
-                     LEFT JOIN bus_stop_times stop_time
+                     LEFT JOIN bus_timetable_stop_times stop_time
                         ON latest.stop_id IS NULL
                        AND stop_time.feed_version_id = latest.feed_version_id
                        AND stop_time.trip_id = latest.trip_id
