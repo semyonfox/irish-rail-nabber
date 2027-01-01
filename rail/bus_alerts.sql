@@ -20,11 +20,12 @@ poll AS (
     SELECT DISTINCT ON (l.trip_instance_key, p.from_codes, p.to_codes)
            l.*, p.*, f.stop_sequence AS boarding, t.stop_sequence AS alighting,
            l.base + make_interval(secs => COALESCE(f.departure_seconds,f.arrival_seconds)) AS departure
-    FROM live l JOIN bus_stop_times f USING (feed_version_id,trip_id)
+    FROM live l JOIN bus_timetable_stop_times f USING (feed_version_id,trip_id)
     JOIN pairs p ON p.from_codes[1]=f.stop_id
-    JOIN bus_stop_times t ON t.feed_version_id=l.feed_version_id AND t.trip_id=l.trip_id
+    JOIN bus_timetable_stop_times t ON t.feed_version_id=l.feed_version_id AND t.trip_id=l.trip_id
         AND t.stop_id=p.to_codes[1] AND t.stop_sequence>f.stop_sequence
         AND COALESCE(t.arrival_seconds,t.departure_seconds)>=COALESCE(f.departure_seconds,f.arrival_seconds)
+    WHERE f.feed_version_id=(SELECT id FROM transit_feed_versions WHERE is_active AND source='nta_gtfs')
     ORDER BY l.trip_instance_key, p.from_codes, p.to_codes, f.stop_sequence, t.stop_sequence
 ), passed AS (
     SELECT feed_version_id,trip_instance_key,max(current_stop_sequence) AS seq
@@ -58,7 +59,7 @@ poll AS (
         FROM bus_stop_live b
         JOIN LATERAL (
             SELECT stop_sequence, departure_seconds, arrival_seconds, count(*) OVER () AS matches
-            FROM bus_stop_times WHERE feed_version_id=d.feed_version_id AND trip_id=d.trip_id
+            FROM bus_timetable_stop_times WHERE feed_version_id=d.feed_version_id AND trip_id=d.trip_id
               AND stop_id=b.stop_id AND (b.stop_sequence IS NULL OR stop_sequence=b.stop_sequence)
         ) s ON s.matches=1 AND s.stop_sequence<=d.boarding
         WHERE b.feed_version_id=d.feed_version_id AND b.trip_instance_key=d.trip_instance_key

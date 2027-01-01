@@ -13,6 +13,7 @@ See [Bus data](buses.md) for sources, tables and GraphQL queries.
 | `NTA_VEHICLES_URL` | NTA v2 Vehicles JSON endpoint |
 | `NTA_GTFSR_URL` | deprecated fallback for `NTA_TRIP_UPDATES_URL` |
 | `BUS_GTFS_ARCHIVE_DIRECTORY` | optional outside Docker; `/data/gtfs` in Compose |
+| `BUS_INCREMENTAL_TIMETABLE_ENABLED` | `0`. `1` stores only changed timetable rows, see `incremental-bus-import.md` |
 | `BUS_REALTIME_INTERVAL_SECONDS` | `60`, shared by both operations; values below 60 are clamped |
 | `BUS_WRITE_LEGACY_STOP_UPDATES` | `0`; `1` is only for rollback to a database that still has the legacy table |
 

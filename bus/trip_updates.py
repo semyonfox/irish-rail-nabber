@@ -56,7 +56,7 @@ LEGACY_UPDATE_SQL = """INSERT INTO bus_stop_updates
         )"""
 
 LIVE_SQL = """WITH timetable_stop AS (
-    SELECT stop_id FROM bus_stop_times
+    SELECT stop_id FROM bus_timetable_stop_times
     WHERE feed_version_id = %s AND trip_id = %s AND stop_sequence = %s
 )
     INSERT INTO bus_stop_live

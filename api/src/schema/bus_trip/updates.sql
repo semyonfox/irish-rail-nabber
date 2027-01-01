@@ -9,7 +9,7 @@ CROSS JOIN LATERAL (
     FROM bus_stop_live l
     JOIN LATERAL (
         SELECT stop_sequence, arrival_seconds, departure_seconds, COUNT(*) OVER () AS matches
-        FROM bus_stop_times
+        FROM bus_timetable_stop_times
         WHERE feed_version_id = $1 AND trip_id = r.trip_id AND stop_id = l.stop_id
           AND (l.stop_sequence IS NULL OR stop_sequence = l.stop_sequence)
     ) s ON s.matches = 1 AND s.stop_sequence <= alighting

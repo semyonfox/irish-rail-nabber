@@ -33,13 +33,13 @@ JOIN bus_trips t ON t.feed_version_id = $1 AND t.trip_id = r.trip_id
 JOIN bus_routes route ON route.feed_version_id = $1 AND route.route_id = t.route_id
 LEFT JOIN bus_agencies agency ON agency.feed_version_id = $1 AND agency.agency_id = route.agency_id
 CROSS JOIN LATERAL (
-    SELECT stop_id FROM bus_stop_times
+    SELECT stop_id FROM bus_timetable_stop_times
     WHERE feed_version_id = $1 AND trip_id = r.trip_id
     ORDER BY stop_sequence LIMIT 1
 ) first_call
 JOIN bus_stops origin ON origin.feed_version_id = $1 AND origin.stop_id = first_call.stop_id
 CROSS JOIN LATERAL (
-    SELECT stop_id FROM bus_stop_times
+    SELECT stop_id FROM bus_timetable_stop_times
     WHERE feed_version_id = $1 AND trip_id = r.trip_id
     ORDER BY stop_sequence DESC LIMIT 1
 ) last_call

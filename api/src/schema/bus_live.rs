@@ -133,7 +133,7 @@ pub async fn shape_geometry(
         let shape_ids: Vec<String> = shape_ids.into_iter().collect();
         let rows = sqlx::query_as::<_, (String, f64, f64)>(
             "SELECT shape_id, shape_pt_lat, shape_pt_lon
-             FROM bus_shape_points
+             FROM bus_timetable_shape_points
              WHERE feed_version_id = $1 AND shape_id = ANY($2)
              ORDER BY shape_id, shape_pt_sequence",
         )
@@ -383,7 +383,7 @@ impl BusLiveQuery {
                                  AS start_seconds,
                              MAX(COALESCE(stop_time.arrival_seconds, stop_time.departure_seconds))
                                  AS end_seconds
-                         FROM bus_stop_times stop_time
+                         FROM bus_timetable_stop_times stop_time
                          WHERE stop_time.feed_version_id = trip.feed_version_id
                            AND stop_time.trip_id = trip.trip_id
                      ) timing ON timing.start_seconds IS NOT NULL

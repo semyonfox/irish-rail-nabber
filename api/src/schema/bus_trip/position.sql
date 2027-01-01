@@ -10,7 +10,7 @@ SELECT v.trip_id, v.latitude, v.longitude, v.last_seen_at, v.source_timestamp, t
            SELECT json_agg(json_build_array(s.stop_sequence, s.stop_id,
                       s.arrival_seconds, s.departure_seconds, b.stop_lat, b.stop_lon)
                       ORDER BY s.stop_sequence)
-           FROM bus_stop_times s
+           FROM bus_timetable_stop_times s
            CROSS JOIN LATERAL (
                SELECT stop_lat, stop_lon FROM bus_stops
                WHERE feed_version_id = $1 AND stop_id = s.stop_id LIMIT 1
@@ -19,7 +19,7 @@ SELECT v.trip_id, v.latitude, v.longitude, v.last_seen_at, v.source_timestamp, t
        ) END AS stops,
        CASE WHEN t.shape_id = ANY($6::text[]) THEN (
            SELECT json_agg(json_build_array(shape_pt_lat, shape_pt_lon) ORDER BY shape_pt_sequence)
-           FROM bus_shape_points
+           FROM bus_timetable_shape_points
            WHERE feed_version_id = $1 AND shape_id = t.shape_id
        ) END AS points
 FROM vehicles v

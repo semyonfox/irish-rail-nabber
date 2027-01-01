@@ -93,6 +93,7 @@ services:
       NTA_GTFSR_URL: ${NTA_GTFSR_URL:-}
       NTA_ALERTS_URL: ${NTA_ALERTS_URL-https://api.nationaltransport.ie/gtfsr/v2/Alerts?format=json}
       BUS_GTFS_ARCHIVE_DIRECTORY: /data/gtfs
+      BUS_INCREMENTAL_TIMETABLE_ENABLED: ${BUS_INCREMENTAL_TIMETABLE_ENABLED:-0}
       BUS_REALTIME_INTERVAL_SECONDS: ${BUS_REALTIME_INTERVAL_SECONDS:-60}
     volumes:
       - bus_gtfs_archives:/data/gtfs

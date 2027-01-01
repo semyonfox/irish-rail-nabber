@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from bus.common import FEED_SOURCE, STATIC_IMPORT_LOCK, UTC
+from bus.timetable_delta import retire_lineages
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,9 @@ RETIRED_TIMETABLES_SQL = """SELECT version.id FROM transit_feed_versions version
      AND EXISTS (SELECT 1 FROM bus_stop_times st WHERE st.feed_version_id = version.id)
      AND NOT EXISTS (
          SELECT 1 FROM bus_stop_live live WHERE live.feed_version_id = version.id
-     )"""
+     )
+     AND version.timetable_base_id IS NULL
+     AND NOT EXISTS (SELECT FROM transit_feed_versions child WHERE child.timetable_base_id = version.id)"""
 
 # ADR-0004
 BUS_GAIN_BUCKET_EDGES = [-300, -120, -60, -30, 0, 30, 60, 120, 300]
@@ -74,7 +77,7 @@ WITH finished AS (
     JOIN bus_trip_update_freshness seen
       ON seen.feed_version_id = f.feed_version_id
      AND seen.trip_instance_key = f.trip_instance_key
-    JOIN bus_stop_times st
+    JOIN bus_timetable_stop_times st
       ON st.feed_version_id = f.feed_version_id
      AND st.trip_id = f.trip_id
      AND st.stop_sequence = f.stop_sequence
@@ -195,6 +198,7 @@ async def _drop_retired_timetables(connection: Any) -> None:
     if not locked or not locked[0]:
         return
 
+    await retire_lineages(connection)
     retired_ids = await connection.execute(
         RETIRED_TIMETABLES_SQL, (FEED_SOURCE,)
     )
