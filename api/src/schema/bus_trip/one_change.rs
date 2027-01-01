@@ -295,8 +295,12 @@ pub(super) async fn load(
             .filter(|bus| bus.state != TripBusState::Cancelled)
             .any(|bus| {
                 let fresh = fresh(bus);
-                shown(bus, false, fresh).0 >= departure
-                    && shown(bus, true, fresh).0 <= final_arrival
+                let leaves = shown(bus, false, fresh).0;
+                // no point changing onto a bus they can still catch at the first stop
+                let same_bus =
+                    bus.trip_id == second.trip_id && bus.service_date == second.service_date;
+                (same_bus && leaves >= now)
+                    || (leaves >= departure && shown(bus, true, fresh).0 <= final_arrival)
             });
         if dominated {
             continue;
