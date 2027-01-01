@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
@@ -78,8 +78,11 @@ class ParsedStopUpdate:
     departure_time: datetime | None
     arrival_delay_seconds: int | None
     departure_delay_seconds: int | None
-    update_hash: str
+    update_hash: str = field(init=False)
     source_timestamp: datetime | None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "update_hash", stop_update_fields_hash(self))
 
     @property
     def state_key(self) -> tuple[object, ...]:
@@ -146,8 +149,11 @@ class ParsedVehiclePosition:
     congestion_level: str | None
     occupancy_status: str | None
     occupancy_percentage: int | None
-    update_hash: str
+    update_hash: str = field(init=False)
     source_timestamp: datetime | None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "update_hash", vehicle_position_fields_hash(self))
 
     def database_row(self, feed_version_id: int, fetched_at: datetime) -> DatabaseRow:
         return (
@@ -254,20 +260,6 @@ def _parse_trip_update_entity(
                 departure_time=departure_time,
                 arrival_delay_seconds=arrival_delay,
                 departure_delay_seconds=departure_delay,
-                update_hash=stop_update_fields_hash(
-                    trip_id,
-                    route_id,
-                    service_date,
-                    vehicle_id,
-                    instance_key,
-                    stop_id,
-                    stop_sequence,
-                    relationship,
-                    arrival_time,
-                    departure_time,
-                    arrival_delay,
-                    departure_delay,
-                ),
                 source_timestamp=source_timestamp,
             )
         )
@@ -341,27 +333,6 @@ def _parse_vehicle_position_entity(
         congestion_level=congestion_level,
         occupancy_status=occupancy_status,
         occupancy_percentage=occupancy_percentage,
-        update_hash=vehicle_position_fields_hash(
-            vehicle_key,
-            vehicle_id,
-            vehicle_label,
-            license_plate,
-            trip_key,
-            trip_id,
-            route_id,
-            service_date,
-            schedule_relationship,
-            latitude,
-            longitude,
-            bearing,
-            speed,
-            current_stop_sequence,
-            stop_id,
-            current_status,
-            congestion_level,
-            occupancy_status,
-            occupancy_percentage,
-        ),
         source_timestamp=source_timestamp,
     )
 
