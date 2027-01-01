@@ -135,7 +135,7 @@ vp test              # unit tests
 vp build             # production bundle
 ```
 
-`vp build` fails when the first load, the MapLibre chunk or the other pages go over their size budget in `dashboard/vite.config.ts`. The budgets are minified kB, about 5% above the build of 24 December 2026. They replace Vite's single chunk limit, which had to be large enough for MapLibre. Raise a budget only when the extra JavaScript is intended.
+`vp build` fails when the first load, the MapLibre chunk or the other pages go over their size budget in `dashboard/vite.config.ts`. The budgets are minified kB, about 5% above the build of 24 December 2026. They replace Vite's single chunk limit, which had to be large enough for MapLibre. Raise a budget only when the extra JavaScript is intended. The build also fails when `index.html` and the scripts and styles it links go over 200 kB compressed, which is goal 5 in [goals.md](goals.md).
 
 ### Vite dev proxy
 
