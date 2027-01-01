@@ -367,6 +367,10 @@ impl BusTripQuery {
             .await?
             .ok_or_else(|| Error::new("Unknown stop ID"))?;
         let limit = limit.unwrap_or(6).clamp(1, 12);
+        let one_change = stops.has_timetable
+            && std::env::var("ONE_CHANGE_TRIPS_ENABLED").as_deref() == Ok("true");
+        // a change is pointless if any direct bus does as well, including ones past the list
+        let compared = if one_change { 60 } else { limit };
         let runs = sqlx::query_as::<_, Run>(concat!(
             include_str!("bus_trip/calls.sql"),
             include_str!("bus_trip/live.sql"),
@@ -380,7 +384,7 @@ impl BusTripQuery {
         .bind(after)
         .bind(stops.has_timetable)
         .bind(stops.day)
-        .bind(i64::from(limit))
+        .bind(i64::from(compared))
         .persistent(false)
         .fetch_all(pool);
         let (runs, operators) = tokio::join!(runs, live_operators(ctx));
@@ -394,16 +398,15 @@ impl BusTripQuery {
         });
         let mut seen = HashSet::new();
         buses.retain(|bus| seen.insert((bus.trip_id.clone(), bus.service_date.clone())));
-        buses.truncate(limit as usize);
+        buses.truncate(compared as usize);
         let stale = live_stale(stops.live_updated_at, now);
         apply_positions(ctx, stops.version, now, stale, &mut buses).await?;
-        let changes = if std::env::var("ONE_CHANGE_TRIPS_ENABLED").as_deref() == Ok("true")
-            && stops.has_timetable
-        {
+        let changes = if one_change {
             one_change::load(ctx, &stops, &from, &to, after, now, &operators, &buses).await?
         } else {
             Vec::new()
         };
+        buses.truncate(limit as usize);
         Ok(BusTrip {
             from: TripStop {
                 stop_id: from,

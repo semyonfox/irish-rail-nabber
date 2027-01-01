@@ -31,7 +31,7 @@ The original replay put 85% of changes with five to seven spare minutes within r
 
 ## Which journeys
 
-The search covers buses leaving in the next 90 minutes and arriving within 12 hours, on days the calendar says they run. It keeps the four earliest arrivals for each first bus and looks up live times for at most 60 pairs. Cancelled buses and skipped stops drop out. So does any journey that a direct bus, or another change that is at least as safe, matches or beats on both leaving and arriving. Up to three are shown, with “May miss it” last. If there is one such warning, it keeps one of the three places.
+The search covers buses leaving in the next 90 minutes and arriving within 12 hours, on days the calendar says they run. It keeps the four earliest arrivals for each first bus and looks up live times for at most 60 pairs. Cancelled buses and skipped stops drop out. So does any journey that a direct bus, or another change that is at least as safe, matches or beats on both leaving and arriving. The direct buses compared go past the six on the page. A change onto a direct bus that hasn't left the first stop yet drops out too. Up to three are shown, with “May miss it” last. If there is one such warning, it keeps one of the three places.
 
 A pair has to work by the timetable to be found. If the second bus is so late that you could now catch it, we don't notice.
 
