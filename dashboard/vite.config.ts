@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vite-plus";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -9,6 +10,9 @@ const MINIFIED_KB_BUDGETS = {
   map: 1045,
   otherPages: 745,
 };
+
+// goal 5 in docs/goals.md
+const HOMEPAGE_GZIP_KB_BUDGET = 200;
 
 function bundleBudgets(): Plugin {
   return {
@@ -37,6 +41,24 @@ function bundleBudgets(): Plugin {
         this.error(`JavaScript bundle is over budget: ${report.join(", ")}`);
       }
       this.info(`JavaScript bundle: ${report.join(", ")}`);
+    },
+    // index.html joins the bundle after generateBundle has run here
+    writeBundle(_options, bundle) {
+      const page = bundle["index.html"];
+      if (page?.type !== "asset") this.error("index.html is missing from the build");
+      const html = page.source.toString();
+      const linked = new Set(html.match(/assets\/[^"]+\.(js|css)/g));
+      let bytes = gzipSync(html).length;
+      for (const fileName of linked) {
+        const file = bundle[fileName];
+        if (!file) this.error(`index.html links ${fileName}, which is not in the build`);
+        bytes += gzipSync(file.type === "chunk" ? file.code : file.source).length;
+      }
+      const report = `${(bytes / 1000).toFixed(1)} of ${HOMEPAGE_GZIP_KB_BUDGET} kB compressed`;
+      if (bytes / 1000 > HOMEPAGE_GZIP_KB_BUDGET) {
+        this.error(`homepage is over budget: ${report}`);
+      }
+      this.info(`homepage: ${report} in ${linked.size + 1} files`);
     },
   };
 }

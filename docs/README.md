@@ -36,4 +36,4 @@ The original rail network design spec lives under [superpowers/](superpowers/). 
 ## Top-level pointers
 
 - [../README.md](../README.md). Project pitch and links into this folder. There is no quick-start section.
-- [../ROADMAP.md](../ROADMAP.md) — phases and revenue plan
+- [../ROADMAP.md](../ROADMAP.md). What each phase has finished and what is left. [goals.md](goals.md) decides what comes next.

@@ -20,21 +20,21 @@ Guardrail: share of checks where Traein says "in time" does not fall by more tha
 ## G3. Live information is live
 Metric: feeds that are stale when checked
 Measure: `curl -sS -m 20 -H 'Content-Type: application/json' -d '{"query":"{ railFeedStatus { stale } busRealtimeStatus { isLive } }"}' https://traein.semyon.ie/graphql | jq -r '.data | "\([.railFeedStatus[]|select(.stale)]|length) of \(.railFeedStatus|length) rail feeds stale, buses live: \(.busRealtimeStatus.isLive)"'`
-Now: 0 of 5 rail feeds stale, buses live: true (2026-12-30, one check)
+Now: 1 good daily check in a row, 0 of 5 rail feeds stale, buses live: true (2027-01-01). The daily results are described in [deployment.md](deployment.md#daily-goal-check)
 Target: 0 stale and buses live on 30 daily checks in a row by 2027-01-31
 Guardrail: no source's request limit is exceeded
 
 ## G4. The history has no holes
 Metric: hours with bus delay data in the last 72. A full window reads 72 or 73, because the first and last hours are partial
 Measure: `curl -sS -m 25 -H 'Content-Type: application/json' -d '{"query":"{ busDelayHistory(hours:72) { bucket } }"}' https://traein.semyon.ie/graphql | jq -r '[.data.busDelayHistory[].bucket[0:13]] | unique | "\(length) of 72 hours, first \(first), last \(last)"'`
-Now: 73 of 72 hours, first 2026-12-27T01, last 2026-12-30T01 (2026-12-30). The 67 read on 2026-12-28 had nothing before 03:00 on 26 December, most likely because buses don't run on Christmas Day
+Now: 1 day without a missing hour, 2026-12-31, from the daily check. The command reads 70 of 72 hours, first 2026-12-29T09, last 2027-01-01T08 (2027-01-01). 18:00 and 19:00 UTC on 30 December are missing because the server was switched off from about 17:54 to 20:27. Christmas Day has gaps because the NTA feed listed no buses
 Target: no missing hour while buses are running, for 30 days by 2027-01-31
 Guardrail: stored rows are not changed to fill a hole
 
 ## G5. The first page is light enough for a phone on the move
 Metric: compressed kB of the homepage and the scripts and styles it links, not counting what loads later
 Measure: `u=https://traein.semyon.ie; { echo /; curl -s $u/ | grep -oE '/assets/[^"]+\.(js|css)'; } | sort -u | while read -r p; do curl -s -o /dev/null -H 'Accept-Encoding: gzip' -w '%{size_download}\n' "$u$p"; done | awk '{s+=$1} END {printf "%.0f kB\n", s/1000}'`
-Now: 181 kB (2026-12-30)
+Now: 183 kB (2027-01-01). The dashboard build fails above 200 kB
 Target: stay at or under 200 kB through 2027-03-31
 Guardrail: G1 does not get worse
 
