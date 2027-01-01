@@ -4,21 +4,9 @@ export interface BusServiceNotice {
   description: string;
   url: string | null;
   category: string;
-  startsAt: string | null;
-  endsAt: string | null;
+  /** match by route ID because operators can share a route number */
   routeIds: string[];
   routeShortNames: string[];
-  stopCount: number;
-}
-
-export interface BusBunch {
-  routeId: string;
-  routeShortName: string | null;
-  headsign: string | null;
-  /** in order along the route, matching `BusVehicle.tripId` */
-  tripIds: string[];
-  spreadMetres: number;
-  scheduledGapMinutes: number;
 }
 
 const categoryLabels: Record<string, string> = {
@@ -32,8 +20,4 @@ const categoryLabels: Record<string, string> = {
 
 export function noticeCategoryLabel(category: string) {
   return categoryLabels[category] ?? "Notice";
-}
-
-export function noticesForRoute(notices: BusServiceNotice[], routeId: string | null) {
-  return routeId ? notices.filter((notice) => notice.routeIds.includes(routeId)) : [];
 }

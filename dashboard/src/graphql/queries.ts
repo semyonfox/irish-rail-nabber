@@ -200,27 +200,16 @@ export const BUS_SCHEDULED_ROUTE_SHAPES = gql`
   }
 `;
 
-export const BUS_LIVE_CONDITIONS = gql`
-  query BusLiveConditions {
+export const BUS_SERVICE_NOTICES = gql`
+  query BusServiceNotices {
     busServiceNotices {
       noticeId
       header
       description
       url
       category
-      startsAt
-      endsAt
       routeIds
       routeShortNames
-      stopCount
-    }
-    busBunching {
-      routeId
-      routeShortName
-      headsign
-      tripIds
-      spreadMetres
-      scheduledGapMinutes
     }
   }
 `;
