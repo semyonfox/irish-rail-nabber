@@ -132,6 +132,62 @@ export const BUS_TRIP = gql`
         lastSeenAt
         tracked
       }
+      changes {
+        off {
+          code: stopId
+          name
+        }
+        on {
+          code: stopId
+          name
+        }
+        walkingMetres
+        changeSeconds
+        spareSeconds
+        timetableState
+        state
+        reason
+        first {
+          tripId
+          serviceDate
+          routeShortName
+          operatorName
+          operatorHasLive
+          headsign
+          destination
+          state
+          scheduledDeparture
+          expectedDeparture
+          departureDelayMinutes
+          departureSource(position: true)
+          scheduledArrival
+          expectedArrival
+          arrivalDelayMinutes
+          arrivalSource(position: true)
+          lastSeenAt
+          tracked
+        }
+        second {
+          tripId
+          serviceDate
+          routeShortName
+          operatorName
+          operatorHasLive
+          headsign
+          destination
+          state
+          scheduledDeparture
+          expectedDeparture
+          departureDelayMinutes
+          departureSource(position: true)
+          scheduledArrival
+          expectedArrival
+          arrivalDelayMinutes
+          arrivalSource(position: true)
+          lastSeenAt
+          tracked
+        }
+      }
     }
   }
 `;
@@ -166,6 +222,7 @@ export interface BusTrip {
   liveStale: boolean;
   hasTimetable: boolean;
   buses: TripBus[];
+  changes: BusConnection[];
 }
 
 export const BUS_TRIP_STOPS = gql`
@@ -211,3 +268,16 @@ export type BusTripStops = Pick<
   liveStale: boolean;
   stops: BusTripStop[];
 };
+
+export interface BusConnection {
+  first: TripBus;
+  second: TripBus;
+  off: { code: string; name: string };
+  on: { code: string; name: string };
+  walkingMetres: number;
+  changeSeconds: number;
+  spareSeconds: number;
+  timetableState: "FINE" | "TIGHT";
+  state: "FINE" | "TIGHT" | "MISSED" | "NOT_KNOWN";
+  reason: string;
+}

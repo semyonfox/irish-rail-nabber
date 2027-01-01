@@ -10,6 +10,7 @@ use crate::state::QueryCache;
 use detail::BusTripStops;
 
 mod detail;
+mod one_change;
 pub(crate) mod position;
 mod projection;
 
@@ -20,20 +21,23 @@ pub struct BusTripQuery;
 struct BusTrip {
     from: TripStop,
     to: TripStop,
+    #[graphql(complexity = "child_complexity * 12")]
     buses: Vec<TripBus>,
+    #[graphql(complexity = "child_complexity * 3")]
+    changes: Vec<one_change::BusConnection>,
     has_timetable: bool,
     timetable_updated_at: Option<String>,
     live_updated_at: Option<String>,
     live_stale: bool,
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 struct TripStop {
     stop_id: String,
     name: String,
 }
 
-#[derive(SimpleObject)]
+#[derive(Clone, SimpleObject)]
 #[graphql(complex)]
 struct TripBus {
     #[graphql(skip)]
@@ -271,6 +275,47 @@ impl Run {
     }
 }
 
+async fn apply_positions(
+    ctx: &Context<'_>,
+    version: i64,
+    now: DateTime<Utc>,
+    stale: bool,
+    buses: &mut [TripBus],
+) -> Result<()> {
+    if !stale {
+        let today = now.date_naive().to_string();
+        let requests = buses
+            .iter()
+            .filter(|b| {
+                b.service_date == today
+                    && b.state == TripBusState::Live
+                    && (b.departure_source == BusTimeSource::CarriedForward
+                        || b.arrival_source == BusTimeSource::CarriedForward)
+            })
+            .filter_map(|b| b.route.request(&b.trip_id, b.route_short_name.as_deref()));
+        let times = position::load(ctx, version, now, requests).await?;
+        for bus in buses.iter_mut().filter(|b| b.service_date == today) {
+            if let Some(t) = times.get(&bus.trip_id) {
+                t.apply(&mut [
+                    position::Shown {
+                        sequence: bus.boarding,
+                        source: &mut bus.departure_source,
+                        expected: &mut bus.expected_departure,
+                        minutes: &mut bus.departure_delay_minutes,
+                    },
+                    position::Shown {
+                        sequence: bus.alighting,
+                        source: &mut bus.arrival_source,
+                        expected: &mut bus.expected_arrival,
+                        minutes: &mut bus.arrival_delay_minutes,
+                    },
+                ]);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[Object]
 impl BusTripQuery {
     #[graphql(complexity = "100 + child_complexity * 12")]
@@ -290,7 +335,7 @@ impl BusTripQuery {
         detail::load(ctx, trip, day, to.as_deref()).await
     }
 
-    #[graphql(complexity = "100 + child_complexity * 12")]
+    #[graphql(complexity = "100 + child_complexity")]
     async fn bus_trip(
         &self,
         ctx: &Context<'_>,
@@ -326,6 +371,7 @@ impl BusTripQuery {
             include_str!("bus_trip/calls.sql"),
             include_str!("bus_trip/live.sql"),
             include_str!("bus_trip/direct.sql"),
+            include_str!("bus_trip/select.sql"),
             include_str!("bus_trip/updates.sql")
         ))
         .bind(stops.version)
@@ -350,37 +396,14 @@ impl BusTripQuery {
         buses.retain(|bus| seen.insert((bus.trip_id.clone(), bus.service_date.clone())));
         buses.truncate(limit as usize);
         let stale = live_stale(stops.live_updated_at, now);
-        if !stale {
-            let today = now.date_naive().to_string();
-            let requests = buses
-                .iter()
-                .filter(|b| {
-                    b.service_date == today
-                        && b.state == TripBusState::Live
-                        && (b.departure_source == BusTimeSource::CarriedForward
-                            || b.arrival_source == BusTimeSource::CarriedForward)
-                })
-                .filter_map(|b| b.route.request(&b.trip_id, b.route_short_name.as_deref()));
-            let times = position::load(ctx, stops.version, now, requests).await?;
-            for bus in buses.iter_mut().filter(|b| b.service_date == today) {
-                if let Some(t) = times.get(&bus.trip_id) {
-                    t.apply(&mut [
-                        position::Shown {
-                            sequence: bus.boarding,
-                            source: &mut bus.departure_source,
-                            expected: &mut bus.expected_departure,
-                            minutes: &mut bus.departure_delay_minutes,
-                        },
-                        position::Shown {
-                            sequence: bus.alighting,
-                            source: &mut bus.arrival_source,
-                            expected: &mut bus.expected_arrival,
-                            minutes: &mut bus.arrival_delay_minutes,
-                        },
-                    ]);
-                }
-            }
-        }
+        apply_positions(ctx, stops.version, now, stale, &mut buses).await?;
+        let changes = if std::env::var("ONE_CHANGE_TRIPS_ENABLED").as_deref() == Ok("true")
+            && stops.has_timetable
+        {
+            one_change::load(ctx, &stops, &from, &to, after, now, &operators, &buses).await?
+        } else {
+            Vec::new()
+        };
         Ok(BusTrip {
             from: TripStop {
                 stop_id: from,
@@ -391,6 +414,7 @@ impl BusTripQuery {
                 name: stops.to_name,
             },
             buses,
+            changes,
             has_timetable: stops.has_timetable,
             timetable_updated_at: stops.imported_at.map(instant),
             live_updated_at: stops.live_updated_at.map(instant),
