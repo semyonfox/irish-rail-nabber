@@ -16,6 +16,8 @@ use crate::state::QueryCache;
 #[derive(Default)]
 pub struct AnalyticsQuery;
 
+pub type DelayHistoryKey = (String, i32, String, Option<chrono::NaiveDateTime>);
+
 fn ensure_premium(ctx: &Context<'_>) -> Result<()> {
     let user = ctx.data_opt::<Option<AuthUser>>().and_then(|u| u.as_ref());
     match user {
@@ -54,15 +56,8 @@ impl AnalyticsQuery {
             })
             .transpose()?;
 
-        let station_code = station_code.map(|code| code.trim().to_uppercase());
-        let cache_key = format!(
-            "{}:{}:{}:{}",
-            station_code.as_deref().unwrap_or("*"),
-            hours,
-            bucket,
-            since.map(|value| value.to_string()).unwrap_or_default()
-        );
-        let scope_code = station_code.unwrap_or_default();
+        let scope_code = station_code.unwrap_or_default().trim().to_uppercase();
+        let cache_key = (scope_code.clone(), hours, bucket.clone(), since);
         let pool = pool.clone();
         let result = cache.delay_history.try_get_with(cache_key, async move {
             let rows = sqlx::query_as::<_, DelayHistoryRow>(

@@ -5,6 +5,7 @@ use moka::future::Cache;
 use sqlx::PgPool;
 
 use crate::geometry::LatLon;
+use crate::schema::analytics::DelayHistoryKey;
 use crate::schema::bus_history::{
     BusHistoryPoint, BusJourney, BusRoute, BusRouteStopDelay, BusStopStats,
 };
@@ -33,7 +34,7 @@ pub struct QueryCache {
     pub bus_route_stop_delays: Cache<String, Arc<Vec<BusRouteStopDelay>>>,
     pub bus_published_dataset: Cache<(), Arc<Option<BusPublishedDataset>>>,
     pub bus_published_performance: Cache<String, Arc<BusPublishedPage>>,
-    pub delay_history: Cache<String, Arc<Vec<DelayHistoryPoint>>>,
+    pub delay_history: Cache<DelayHistoryKey, Arc<Vec<DelayHistoryPoint>>>,
     pub station_delay_stats: Cache<String, Arc<Vec<StationDelayStats>>>,
     pub network_summary: Cache<(), Arc<NetworkSummary>>,
     pub route_reliability: Cache<String, Arc<Vec<RouteReliability>>>,
